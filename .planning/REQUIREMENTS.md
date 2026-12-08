@@ -1,0 +1,161 @@
+# Requirements: Wholesale Ordering App
+
+**Defined:** 2026-12-08
+**Core Value:** Approved retailers can place correct bulk orders from their phones. Nobody without a valid login can see or call anything.
+**Source:** PRD v1.0 (https://claude.ai/artifact/R9WhQDSzU6fTrmNNHCWaor) plus decisions recorded in PROJECT.md.
+
+## v1 Requirements
+
+### Authentication & Accounts
+
+- [ ] **AUTH-01**: Admin can create a member account with a username, a temporary password and business details (name, contact, phone, GSTIN, address, state). There is no public sign-up path.
+- [ ] **AUTH-02**: A member can log in with a username and password. The username maps to the Supabase email `username@members.invalid`.
+- [ ] **AUTH-03**: A member with a temporary password is forced to set a new password (at least 10 characters) before any other API works. After that the temporary password no longer works.
+- [ ] **AUTH-04**: Admin can deactivate a member, which blocks login and every API call immediately.
+- [ ] **AUTH-05**: Admin can reset a member's password, which sets a new temporary password and forces a change again.
+- [ ] **AUTH-06**: The member app stays signed in between launches. The session is held in secure device storage (Keychain or Keystore).
+- [ ] **AUTH-07**: Admin users log into the admin panel with the same login system, and only accounts with the admin role are admitted.
+
+### Security
+
+- [ ] **SEC-01**: Every API route requires a valid Supabase JWT (signature, expiry, issuer and audience checked) except `GET /health` and the signature-verified Razorpay webhook. This is enforced at the router level, and a test fails if any route is reachable without a token.
+- [ ] **SEC-02**: Every `/admin/*` route returns 403 for non-admin users.
+- [ ] **SEC-03**: A member can read or modify only their own cart, orders, payments and invoices. Requests for another member's records return 404.
+- [ ] **SEC-04**: Prices, totals, GST, stock and payment status are always computed on the server. Values sent by the client are ignored.
+- [ ] **SEC-05**: Login attempts and the API are rate-limited. `/docs` and `/openapi.json` are disabled in production. Errors never leak internals, and logs never contain passwords or tokens.
+- [ ] **SEC-06**: No secret (Supabase service key, Razorpay secret, DB password) appears in the mobile or admin bundles. Secrets live only in the server environment.
+- [ ] **SEC-07**: The Android release build has cleartext traffic disabled, app backup disabled, and is not debuggable.
+- [ ] **SEC-08**: CORS allows only the admin panel origin.
+
+### Catalogue
+
+- [ ] **CAT-01**: A member can browse categories, then sub-categories, then products.
+- [ ] **CAT-02**: A member can view a product's details:
+  - name and SKU
+  - images and description
+  - unit and pack size
+  - MOQ and quantity step
+  - price ex-GST, MRP and GST rate
+  - stock status
+- [ ] **CAT-03**: A member can search products by name or SKU with typo tolerance (pg_trgm) and filter by category. Lists are paged.
+- [ ] **CAT-04**: Inactive products and categories are hidden from members but kept for historical orders.
+- [ ] **CAT-05**: Admin can create, edit and deactivate categories and sub-categories, with sort order.
+- [ ] **CAT-06**: Admin can create, edit and deactivate products, and upload images. Images are resized on the server.
+- [ ] **CAT-07**: Admin can bulk import and export products as CSV, with row-level validation errors reported.
+
+### Stock
+
+- [ ] **STK-01**: Admin can set each product's stock quantity, and every change is recorded as a stock movement.
+- [ ] **STK-02**: A member sees "out of stock" and cannot add or order more than the available stock.
+- [ ] **STK-03**: Placing an order reserves (decrements) stock atomically under a row lock, so two members can't both buy the last units. Cancelling an order restores the stock.
+
+### Cart & Checkout
+
+- [ ] **CART-01**: A member can add a product to a server-side cart. The quantity must be at least the MOQ and in multiples of the quantity step.
+- [ ] **CART-02**: A member can change quantities, remove items and clear the cart. The cart survives logout and reinstall.
+- [ ] **CART-03**: The cart and checkout show server-calculated subtotal, GST and total. Example: 24 Premium Tea + 24 Basmati Rice = ₹4,680 + ₹234 GST = ₹4,914.
+- [ ] **CART-04**: At checkout a member confirms the delivery address (pre-filled from the profile, editable per order) and can add notes.
+
+### Orders
+
+- [ ] **ORD-01**: Placing an order re-validates active status, price, MOQ, step and stock on the server, then stores a snapshot of product names, prices and the address.
+- [ ] **ORD-02**: A member can see their order history and order details with status and payment status.
+- [ ] **ORD-03**: A member can cancel an order while it is still `placed`.
+- [ ] **ORD-04**: A member can reorder: the items of a past order are copied into the cart.
+- [ ] **ORD-05**: Admin can list all orders, filter them by status, member and date, open the details, and export them to CSV.
+- [ ] **ORD-06**: Admin can move an order through `placed → confirmed → packed → dispatched → delivered`, or to `cancelled`. Only valid transitions are allowed.
+
+### Payments
+
+- [ ] **PAY-01**: A member can pay for an order through Razorpay checkout (UPI, cards, net banking). The backend creates the Razorpay order.
+- [ ] **PAY-02**: An order is marked `paid` only after the backend verifies the Razorpay signature or a signed webhook. Duplicate webhooks are ignored.
+- [ ] **PAY-03**: Payment status (pending, paid, failed, refunded) is visible to the member and the admin.
+- [ ] **PAY-04**: Admin can turn on "pay later on credit" for a member. It is off by default. Credit orders are recorded as unpaid for offline settlement.
+
+### GST Invoices
+
+- [ ] **INV-01**: Admin can set business details in settings: legal name, GSTIN, address, state code and invoice prefix.
+- [ ] **INV-02**: A GST tax invoice PDF is generated for each paid order (or each confirmed credit order). It includes HSN codes, per-line GST, the amount in words, and CGST+SGST when the buyer's state matches the seller's, otherwise IGST.
+- [ ] **INV-03**: Invoice numbers are sequential with no gaps within each Indian financial year, for example `INV/2026-27/0001`.
+- [ ] **INV-04**: A member can download their own invoices from the app. Admin can download any invoice.
+
+### Promotions
+
+- [ ] **PRM-01**: Admin can manage home banners (image, title, link to a product or category, start and end dates, sort order, on/off).
+- [ ] **PRM-02**: Admin can set a product of the day and featured products, with optional discount labels and date ranges.
+- [ ] **PRM-03**: The app home screen loads banners, the product of the day, featured products and categories from one `/home` call, showing only active items.
+
+### Notifications
+
+- [ ] **NTF-01**: A member gets a push notification (through the Expo push service) when their order status changes.
+- [ ] **NTF-02**: The admin gets an email for each new order, and the admin dashboard shows a new-orders counter.
+
+### Admin Panel
+
+- [ ] **ADM-01**: The dashboard shows orders today, pending orders, new orders and recent orders.
+- [ ] **ADM-02**: The admin panel is a custom React web app built from scratch. Shared table, form, filter, image-upload, dialog and toast components are used across all screens.
+- [ ] **ADM-03**: Every admin change is written to an audit log (actor, action, entity, details, time), which admins can browse and filter.
+
+### Member App UX
+
+- [ ] **APP-01**: The member app implements all PRD screens:
+  - login
+  - change password
+  - home
+  - categories and sub-categories
+  - product list and search
+  - product detail
+  - cart
+  - checkout
+  - payment
+  - confirmation
+  - orders and order detail
+  - account
+- [ ] **APP-02**: The visual design follows prototype v5:
+  - orange-red gradient header with a white search bar
+  - round category icons
+  - product cards with an ADD button
+  - floating green cart bar
+  - peach product-detail screen
+  - cream background
+- [ ] **APP-03**: Quantity steppers respect MOQ and step, and show the line total live.
+
+### Operations
+
+- [ ] **OPS-01**: Docker Compose deployment (api, postgres, caddy) with automatic HTTPS. Postgres is not exposed publicly. The firewall allows only 22, 80 and 443.
+- [ ] **OPS-02**: Nightly encrypted database and media backups are copied off the server, with a documented and tested restore.
+- [ ] **OPS-03**: A health endpoint exists, the services restart automatically, and error reporting is available (Sentry free tier).
+- [ ] **OPS-04**: EAS build profiles exist for an Android APK and an iOS TestFlight build. A README explains local setup and how to run each part.
+
+## v2 Requirements
+
+### Deferred
+
+- **V2-01**: Per-member special prices in the admin UI (the `member_prices` table already exists).
+- **V2-02**: Push notification alerts for the admin on new orders.
+- **V2-03**: Certificate pinning (public key, with a backup pin).
+- **V2-04**: GST e-invoicing (IRN) integration.
+- **V2-05**: WhatsApp order alerts.
+
+## Out of Scope
+
+| Feature | Reason |
+|---------|--------|
+| Public sign-up, Gmail or phone OTP login | Private app; the user chose username and password only. Phone OTP costs money per SMS. |
+| Email password reset | Members have no email. The admin resets passwords. |
+| Multiple sellers, reviews, wishlists | Not relevant to a single-wholesaler B2B tool. |
+| Delivery tracking maps and delivery charges | Not requested. Delivery is handled offline. |
+
+## Traceability
+
+| Requirement | Phase | Status |
+|-------------|-------|--------|
+| (filled by roadmap) | | |
+
+**Coverage:**
+- v1 requirements: 55 total
+- Mapped to phases: 0 (pending roadmap)
+
+---
+*Requirements defined: 2026-12-08*
+*Last updated: 2026-12-08 after initial definition*
