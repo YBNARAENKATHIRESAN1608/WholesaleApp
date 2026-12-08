@@ -57,7 +57,12 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. A member who still has a temporary password is refused on every API except change-password. After setting a new password of at least 10 characters, the flag clears and the other APIs work. Shorter passwords are rejected.
   4. Under the production setting, `/docs` and `/openapi.json` are not served. Repeated requests hit a 429 rate limit. Error responses contain no stack traces or internals, and logs contain no passwords or tokens. A browser request from any origin other than the admin panel gets no CORS permission.
   5. On the Supabase-hosted PostgreSQL (separate test schema for tests), the migrations create every table from the schema, and the seed loads the demo catalogue (Premium Tea, Basmati Rice and others) and the demo member `ramesh`. `pytest` runs green against the real database.
-**Plans**: TBD
+**Plans:** 3 plans
+
+Plans:
+- [ ] 01-01-PLAN.md — Walking skeleton: package approval record, infrastructure (settings, Supabase Postgres, migration 0001 with lock-down, public-downgrade guard, test-schema harness), tracer: JWKS-verified `/me` on Supabase Postgres
+- [ ] 01-02-PLAN.md — Remaining 16 tables in migration 0002 with RLS lock-down and pg_trgm, v5 demo seed (ramesh, admin; passwords outside the repo), forward-only live upgrade + Supabase checks
+- [ ] 01-03-PLAN.md — Forced password change (AUTH-03), deny-by-default and every-/admin-route proofs, token forgery matrix, rate limits, fail-closed docs, generic errors, log redaction, admin-only CORS
 
 ### Phase 2: Catalogue, Stock & Admin Panel
 **Goal**: The owner can log into a custom-built admin panel, create and manage member accounts, build the catalogue with images, CSV and stock, and set business details. The member catalogue API is ready for the app.
