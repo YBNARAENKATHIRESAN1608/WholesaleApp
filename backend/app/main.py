@@ -1,0 +1,53 @@
+"""Application factory.
+
+Run with: backend/.venv/Scripts/python -m uvicorn app.main:create_app --factory --app-dir backend
+There is no module-level app instance, so importing this module never reads settings.
+"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, FastAPI
+from sqlalchemy.orm import sessionmaker
+
+from app.core.auth import get_current_user
+from app.core.config import Settings, get_settings
+from app.core.db import make_engine
+from app.core.errors import register_error_handlers
+from app.core.tokens import TokenVerifier, build_token_verifier
+from app.routers import health, me
+from app.services.auth_admin import AuthAdmin, build_auth_admin
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    token_verifier: TokenVerifier | None = None,
+    auth_admin: AuthAdmin | None = None,
+) -> FastAPI:
+    settings = settings or get_settings()
+
+    docs: dict[str, None] = (
+        {"docs_url": None, "redoc_url": None, "openapi_url": None}
+        if settings.is_production
+        else {}
+    )
+    app = FastAPI(title="Wholesale API", debug=False, **docs)
+
+    app.state.settings = settings
+    app.state.token_verifier = token_verifier or build_token_verifier(settings)
+    app.state.auth_admin = auth_admin or build_auth_admin(settings)
+    if settings.DATABASE_URL:
+        app.state.engine = make_engine(settings.DATABASE_URL, settings.DB_SCHEMA)
+        app.state.sessionmaker = sessionmaker(app.state.engine, expire_on_commit=False)
+
+    register_error_handlers(app)
+
+    # Public: only the liveness probe.
+    app.include_router(health.router)
+
+    # Deny by default: every member router mounts under this parent.
+    protected = APIRouter(dependencies=[Depends(get_current_user)])
+    protected.include_router(me.router)
+    app.include_router(protected)
+
+    return app

@@ -11,6 +11,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session
 
 from app.core.config import SCHEMA_NAME_RE
+from app.core.errors import ApiError
 
 
 def make_engine(url: str, schema: str, **engine_kwargs: Any) -> Engine:
@@ -60,7 +61,6 @@ def get_db(request: Request) -> Iterator[Session]:
     """Yield a session bound to this request; closed (and rolled back) afterwards."""
     factory = getattr(request.app.state, "sessionmaker", None)
     if factory is None:
-        # Replaced by ApiError(503, "db_unavailable") once app.core.errors exists.
-        raise RuntimeError("Database not configured")
+        raise ApiError(503, "Database not configured", "db_unavailable")
     with factory() as session:
         yield session
