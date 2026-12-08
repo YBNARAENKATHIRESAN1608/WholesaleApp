@@ -13,7 +13,7 @@ import re
 
 import pytest
 from fastapi import APIRouter, Depends, FastAPI
-from fastapi.routing import APIRoute
+from fastapi.routing import APIRoute, RouteContext, iter_route_contexts
 from fastapi.testclient import TestClient
 from starlette.routing import Route
 
@@ -43,11 +43,20 @@ def _fill(path: str) -> str:
     return re.sub(r"\{[^}]+\}", PLACEHOLDER_UUID, path)
 
 
-def _api_routes(app: FastAPI) -> list[APIRoute]:
-    return [route for route in app.routes if isinstance(route, APIRoute)]
+def _contexts(app: FastAPI) -> list[RouteContext]:
+    """Every route of the app, with routers included through ``include_router`` resolved.
+
+    FastAPI 0.165 keeps included routers lazy (``app.routes`` holds opaque ``_IncludedRouter``
+    entries), so a plain ``app.routes`` walk would silently see none of them.
+    """
+    return list(iter_route_contexts(app.routes))
 
 
-def _methods(route: APIRoute) -> list[str]:
+def _api_routes(app: FastAPI) -> list[RouteContext]:
+    return [ctx for ctx in _contexts(app) if isinstance(ctx.original_route, APIRoute)]
+
+
+def _methods(route: RouteContext) -> list[str]:
     return sorted(m for m in route.methods if m not in SKIPPED_METHODS)
 
 
@@ -61,8 +70,8 @@ def find_open_routes(app: FastAPI) -> list[str]:
     """Routes that answer a request without a token, other than the two public ones."""
     client = TestClient(app, raise_server_exceptions=False)
     problems: list[str] = []
-    for route in app.routes:
-        if isinstance(route, APIRoute):
+    for route in _contexts(app):
+        if isinstance(route.original_route, APIRoute):
             for method in _methods(route):
                 response = _request(client, method, route.path)
                 if (method, route.path) == ("GET", "/health"):
@@ -71,15 +80,15 @@ def find_open_routes(app: FastAPI) -> list[str]:
                     ok = response.status_code == 401
                 if not ok:
                     problems.append(f"{method} {route.path} -> {response.status_code}")
-        elif isinstance(route, Route) and route.path in DOCS_PATHS:
+        elif isinstance(route.original_route, Route) and route.path in DOCS_PATHS:
             continue  # FastAPI's own docs routes; the hardening tests prove them absent
         else:
-            name = type(route).__name__
-            problems.append(f"{name} {getattr(route, 'path', '?')} is not an API route")
+            name = type(route.original_route).__name__
+            problems.append(f"{name} {route.path} is not an API route")
     return problems
 
 
-def flattened_calls(route: APIRoute) -> set:
+def flattened_calls(route: RouteContext) -> set:
     calls: set = set()
 
     def walk(dependant) -> None:
@@ -100,11 +109,11 @@ def routes_missing(app: FastAPI, dependency, predicate) -> list[str]:
     ]
 
 
-def _is_public(route: APIRoute) -> bool:
+def _is_public(route: RouteContext) -> bool:
     return all((m, route.path) in PUBLIC_ROUTES for m in _methods(route))
 
 
-def _is_admin_path(route: APIRoute) -> bool:
+def _is_admin_path(route: RouteContext) -> bool:
     return route.path.startswith("/admin")
 
 
@@ -172,6 +181,18 @@ def app(request, build):
 
 def test_public_routes_are_exactly_health_and_the_razorpay_webhook():
     assert PUBLIC_ROUTES == {("GET", "/health"), ("POST", "/webhooks/razorpay")}
+
+
+def test_the_walkers_see_every_known_route(app):
+    """Guards against a vacuous walk (for example included routers not being resolved)."""
+    seen = {(m, r.path) for r in _api_routes(app) for m in _methods(r)}
+    assert seen >= {
+        ("GET", "/health"),
+        ("POST", "/webhooks/razorpay"),
+        ("GET", "/me"),
+        ("POST", "/me/password"),
+        ("GET", "/admin/session"),
+    }
 
 
 def test_the_open_set_of_a_real_app_equals_public_routes(app):

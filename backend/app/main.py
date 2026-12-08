@@ -9,13 +9,17 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, FastAPI
 from sqlalchemy.orm import sessionmaker
 
-from app.core.auth import get_current_user
+from app.core.auth import get_current_user, require_admin
 from app.core.config import Settings, get_settings
 from app.core.db import make_engine
 from app.core.errors import register_error_handlers
 from app.core.tokens import TokenVerifier, build_token_verifier
-from app.routers import health, me
+from app.routers import admin, health, me, webhooks
 from app.services.auth_admin import AuthAdmin, build_auth_admin
+
+# The only routes that answer without a login. A test pins this set; adding to it is a
+# deliberate, reviewed decision.
+PUBLIC_ROUTES = frozenset({("GET", "/health"), ("POST", "/webhooks/razorpay")})
 
 
 def create_app(
@@ -42,12 +46,14 @@ def create_app(
 
     register_error_handlers(app)
 
-    # Public: only the liveness probe.
+    # Public: the liveness probe, and the Razorpay webhook (authenticated by HMAC signature).
     app.include_router(health.router)
+    app.include_router(webhooks.router)
 
     # Deny by default: every member router mounts under this parent.
     protected = APIRouter(dependencies=[Depends(get_current_user)])
     protected.include_router(me.router)
+    protected.include_router(admin.router, dependencies=[Depends(require_admin)])
     app.include_router(protected)
 
     # Authenticated, but allowed while a temporary password is still in place.
