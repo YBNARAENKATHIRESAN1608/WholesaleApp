@@ -400,3 +400,25 @@ def test_weak_new_password_is_422_weak_password_and_flag_stays(make_app, make_to
     }
     assert repo.profiles[user_id].must_change_password is True
     assert "revoke_other_sessions" not in [c[0] for c in admin.calls]
+
+
+# ---- IN-04: GET /me reads through the repository authenticate already used ---------------
+
+
+def test_me_reuses_the_auth_repository(make_app, make_token):
+    from app.services.profiles import get_profile_repository
+
+    repo = InMemoryProfileRepository()
+    user_id = add_profile(repo, username="ramesh")
+    built: list[InMemoryProfileRepository] = []
+
+    def factory():
+        built.append(repo)
+        return repo
+
+    app = make_app()
+    app.dependency_overrides[get_profile_repository] = factory
+    response = TestClient(app).get("/me", headers=_bearer(make_token(user_id)))
+    assert response.status_code == 200
+    assert response.json()["username"] == "ramesh"
+    assert len(built) == 1  # one repository (one Session) per request

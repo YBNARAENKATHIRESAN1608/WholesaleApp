@@ -51,10 +51,10 @@ def read_me(
     principal: Principal = Depends(get_current_user),
     repo: ProfileRepository = Depends(get_profile_repository),
 ) -> MeOut:
-    profile = repo.get_profile(principal.user_id)
-    if profile is None:  # deleted between authentication and this read
-        raise ApiError(401, "Invalid token", "invalid_token", {"WWW-Authenticate": "Bearer"})
-    return MeOut.model_validate(profile)
+    # The same request-scoped repository (and Session) already loaded this row in
+    # authenticate(): FastAPI caches the dependency per request, so the identity map answers
+    # here and the row cannot be missing (IN-04; pinned by test_me_reuses_the_auth_repository).
+    return MeOut.model_validate(repo.get_profile(principal.user_id))
 
 
 class PasswordChangeIn(BaseModel):
