@@ -6,6 +6,16 @@
 Keys use the socket peer address only. Trusting X-Forwarded-For from the Caddy reverse proxy
 is a Phase 5 deployment setting; until then every client behind a proxy shares one bucket.
 
+Known limits, accepted for now (IN-02, single worker):
+
+* ``RATE_LIMIT_STORAGE_URI=memory://`` keeps the counters inside one process. The API must run
+  as ONE uvicorn worker (the default); N workers would give every client N times the limits.
+  Before scaling out, switch to a shared store (for example Redis, which needs a newly approved
+  package) in Phase 5.
+* The password-route key is ``<client IP>:<user id>``, so a token holder gets a fresh 5/minute
+  budget from every source address. Keying on the user id alone is the Phase 5 follow-up, done
+  together with the trusted-proxy setting above.
+
 Failure policy (WR-03): an invalid rate string is refused by Settings at startup. When the
 limit storage itself fails (for example a future Redis store that is down), requests FAIL
 CLOSED with ``503 {"code": "rate_limit_unavailable"}``, because serving without throttling
@@ -118,6 +128,7 @@ class PasswordRateLimiter:
 def enforce_password_rate_limit(
     request: Request, principal: Principal = Depends(authenticate)
 ) -> None:
+    # IN-02: per IP and user, in this process only; see the module docstring.
     host = request.client.host if request.client else "unknown"
     try:
         allowed = request.app.state.password_limiter.hit(f"{host}:{principal.user_id}")

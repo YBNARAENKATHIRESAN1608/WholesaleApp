@@ -156,6 +156,11 @@ rate-limit storage itself fails, every route answers `503 rate_limit_unavailable
 closed: no unthrottled password guessing) except `GET /health`, which still answers 200 so the
 process is not restarted for it.
 
+The counters live in the API process's memory (`RATE_LIMIT_STORAGE_URI=memory://`), so run the
+API as a **single** uvicorn worker (the default; do not add `--workers`). With several workers
+every client would get the limits once per worker. A shared store is a Phase 5 task. The
+password limit is counted per client address and user.
+
 ## 6. Run the tests
 
 ```powershell
