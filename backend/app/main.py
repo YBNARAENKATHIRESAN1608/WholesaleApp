@@ -14,7 +14,7 @@ from sqlalchemy.orm import sessionmaker
 from app.core.auth import get_current_user, require_admin
 from app.core.config import Settings, get_settings
 from app.core.db import make_engine
-from app.core.errors import register_error_handlers
+from app.core.errors import UnhandledErrorMiddleware, register_error_handlers
 from app.core.logging import configure_logging
 from app.core.ratelimit import (
     AppWideSlowAPIMiddleware,
@@ -81,8 +81,10 @@ def create_app(
     app.include_router(me.password_router)
 
     app.add_middleware(AppWideSlowAPIMiddleware)
-    # Added last, so it is the outermost layer: 401 and 429 responses still carry CORS headers
-    # for the admin origin, and preflights never reach authentication.
+    # Just inside CORS: an unexpected error becomes the generic 500 body with CORS headers.
+    app.add_middleware(UnhandledErrorMiddleware)
+    # Added last, so it is the outermost layer: 401, 429 and 500 responses still carry CORS
+    # headers for the admin origin, and preflights never reach authentication.
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[settings.ADMIN_ORIGIN],

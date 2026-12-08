@@ -529,3 +529,42 @@ def test_engine_defaults_to_sslmode_require_and_honours_the_url(monkeypatch):
     db.make_engine("postgresql+psycopg://u:p@h:5432/db?sslmode=verify-full", "public")
     assert captured[0]["sslmode"] == "require"
     assert "sslmode" not in captured[1]  # the URL's own mode is used as given
+
+
+# ---- IN-01: a 500 carries CORS headers for the admin origin like any other error ----------
+
+
+def _boom_app(make_app):
+    app = make_app(ADMIN_ORIGIN="http://localhost:5173")
+
+    def boom():
+        raise RuntimeError("db-password=hunter2 internal")
+
+    app.add_api_route("/boom", boom, methods=["GET"])
+    return app
+
+
+def test_unhandled_error_carries_cors_for_the_admin_origin(make_app):
+    client = TestClient(_boom_app(make_app), raise_server_exceptions=False)
+    response = client.get("/boom", headers={"Origin": "http://localhost:5173"})
+    assert response.status_code == 500
+    assert response.json() == {"detail": "Internal server error", "code": "internal_error"}
+    assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+    assert "hunter2" not in response.text
+
+
+def test_unhandled_error_gives_no_cors_to_other_origins(make_app):
+    client = TestClient(_boom_app(make_app), raise_server_exceptions=False)
+    response = client.get("/boom", headers={"Origin": "https://evil.example"})
+    assert response.status_code == 500
+    assert "access-control-allow-origin" not in response.headers
+
+
+def test_unhandled_error_is_logged_once_and_redacted(make_app, restore_logging):
+    app = _boom_app(make_app)
+    buffer = io.StringIO()
+    configure_logging("INFO", stream=buffer)
+    TestClient(app, raise_server_exceptions=False).get("/boom")
+    output = buffer.getvalue()
+    assert output.count("Unhandled error on GET /boom") == 1
+    assert "hunter2" not in output
