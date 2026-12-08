@@ -15,3 +15,7 @@ web-build/
 # Media / local data
 backend/media/
 *.log
+
+# Local test auth mode (never committed)
+backend/.local_keys/
+backend/.local_auth/
