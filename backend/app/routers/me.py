@@ -80,6 +80,9 @@ def change_password(
 ) -> Response:
     """Replace the caller's password (CR-01).
 
+    0. A new password equal to the current one is refused (WR-01): otherwise a member could
+       "change" a temporary password to itself and clear the flag while the temporary password,
+       which the owner holds in plain text, stays valid.
     1. The current password is checked first with a real sign-in for the caller's own account
        (Supabase password grant with the anon key; the local store in local mode), so a stolen
        access token alone cannot take the account over.
@@ -88,6 +91,10 @@ def change_password(
        Access tokens already issued stay valid until they expire; a failure here is logged and
        does not undo the change.
     """
+    if body.new_password == body.current_password:
+        raise ApiError(
+            422, "New password must differ from the current password", "password_unchanged"
+        )
     auth_admin = request.app.state.auth_admin
     try:
         verified = auth_admin.verify_password(

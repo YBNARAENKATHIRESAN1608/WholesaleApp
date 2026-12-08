@@ -339,3 +339,39 @@ def test_failed_session_revocation_keeps_the_change_and_is_logged(
     assert response.status_code == 204
     assert repo.profiles[user_id].must_change_password is False
     assert any("could not be revoked" in r.getMessage() for r in caplog.records)
+
+
+
+# ---- WR-01: the temporary password cannot be "changed" to itself --------------------------
+
+
+def test_new_password_equal_to_the_current_one_is_422(
+    make_app, make_token, must_change_member, local_auth_admin
+):
+    repo, user_id = must_change_member
+    app = make_app()
+    use_fake_repo(app, repo)
+    response = TestClient(app).post(
+        "/me/password",
+        json=_change(new=TEMP, current=TEMP),
+        headers=_bearer(make_token(user_id)),
+    )
+    assert response.status_code == 422
+    assert response.json() == {
+        "detail": "New password must differ from the current password",
+        "code": "password_unchanged",
+    }
+    assert repo.profiles[user_id].must_change_password is True  # the flag is not cleared
+    assert local_auth_admin.verify_password(member_email("ramesh"), TEMP) == user_id
+
+
+def test_password_unchanged_is_decided_before_any_upstream_call(make_app, make_token):
+    admin = _ScriptedAuthAdmin(verified="self")
+    app, _repo, user_id = _scripted_app(make_app, admin)
+    response = TestClient(app).post(
+        "/me/password",
+        json=_change(new="Same-Pass-123", current="Same-Pass-123"),
+        headers=_bearer(make_token(user_id)),
+    )
+    assert response.status_code == 422
+    assert admin.calls == []
