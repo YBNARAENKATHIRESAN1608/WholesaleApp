@@ -151,6 +151,85 @@ def test_password_attempts_without_a_token_do_not_consume_a_users_budget(make_ap
         assert client.post("/me/password", json=PASSWORD_BODY).status_code == 401
 
 
+# ---- WR-03: bad rate settings fail at startup; storage failures fail closed ----------------
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"RATE_LIMIT_DEFAULT": "lots"},
+        {"RATE_LIMIT_DEFAULT": "120/fortnight"},
+        {"RATE_LIMIT_PASSWORD": "five"},
+        {"RATE_LIMIT_PASSWORD": "5/minute;10/hour"},  # the password limiter takes one rate
+    ],
+)
+def test_invalid_rate_limit_settings_are_refused_at_startup(make_settings, overrides):
+    with pytest.raises(ValidationError):
+        make_settings(**overrides)
+
+
+def test_valid_rate_limit_settings_are_accepted(make_settings):
+    settings = make_settings(RATE_LIMIT_DEFAULT="10/second;1000/hour", RATE_LIMIT_PASSWORD="3/hour")
+    assert settings.RATE_LIMIT_DEFAULT == "10/second;1000/hour"
+
+
+class _BrokenStorageStrategy:
+    def hit(self, *_args, **_kwargs):
+        raise ConnectionError("rate-limit storage is down")
+
+
+@pytest.fixture
+def broken_limits_app(make_app, repo, member_id):
+    app = make_app()
+    use_fake_repo(app, repo)
+    app.state.limiter._limiter = _BrokenStorageStrategy()
+    return app
+
+
+def test_storage_failure_fails_closed_with_503(broken_limits_app, make_token, member_id):
+    client = TestClient(broken_limits_app, raise_server_exceptions=False)
+    for method, path in (("GET", "/me"), ("POST", "/webhooks/razorpay"), ("GET", "/nope")):
+        response = client.request(method, path, headers=_bearer(make_token(member_id)))
+        assert response.status_code == 503, path
+        assert response.json() == {
+            "detail": "Rate limiting unavailable",
+            "code": "rate_limit_unavailable",
+        }
+
+
+def test_storage_failure_keeps_the_liveness_probe_up(broken_limits_app):
+    response = TestClient(broken_limits_app, raise_server_exceptions=False).get("/health")
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
+
+
+def test_storage_failure_503_carries_cors_and_logs_only_the_class(
+    broken_limits_app, restore_logging
+):
+    buffer = io.StringIO()
+    configure_logging("INFO", stream=buffer)
+    response = TestClient(broken_limits_app, raise_server_exceptions=False).get(
+        "/me", headers={"Origin": "http://localhost:5173"}
+    )
+    assert response.status_code == 503
+    assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
+    output = buffer.getvalue()
+    assert "ConnectionError" in output
+    assert "storage is down" not in output
+    assert "Traceback" not in output
+
+
+def test_password_limiter_storage_failure_is_503(make_app, make_token, repo, member_id):
+    app = make_app()
+    use_fake_repo(app, repo)
+    app.state.password_limiter._strategy = _BrokenStorageStrategy()
+    response = TestClient(app, raise_server_exceptions=False).post(
+        "/me/password", json=PASSWORD_BODY, headers=_bearer(make_token(member_id))
+    )
+    assert response.status_code == 503
+    assert response.json()["code"] == "rate_limit_unavailable"
+
+
 # ---- generic errors ---------------------------------------------------------------------
 
 

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import quote
 
+from limits import parse_many
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -122,6 +123,28 @@ class Settings(BaseSettings):
         value = value.strip().rstrip("/")
         if not value or "*" in value:
             raise ValueError("ADMIN_ORIGIN must be one explicit origin, never a wildcard")
+        return value
+
+    @field_validator("RATE_LIMIT_DEFAULT")
+    @classmethod
+    def _check_default_rate(cls, value: str) -> str:
+        # slowapi parses application limits lazily (on the first request); parse them here so
+        # a typo stops the service at startup instead of turning every request into a 500.
+        try:
+            parse_many(value)
+        except ValueError:
+            raise ValueError("RATE_LIMIT_DEFAULT must be a rate such as 120/minute") from None
+        return value
+
+    @field_validator("RATE_LIMIT_PASSWORD")
+    @classmethod
+    def _check_password_rate(cls, value: str) -> str:
+        try:
+            single = len(parse_many(value)) == 1  # limits.parse would drop all but the first
+        except ValueError:
+            single = False
+        if not single:
+            raise ValueError("RATE_LIMIT_PASSWORD must be one rate such as 5/minute")
         return value
 
     @field_validator("JWKS_CACHE_TTL_SECONDS")

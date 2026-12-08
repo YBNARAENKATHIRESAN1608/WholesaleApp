@@ -5,9 +5,18 @@
 
 Keys use the socket peer address only. Trusting X-Forwarded-For from the Caddy reverse proxy
 is a Phase 5 deployment setting; until then every client behind a proxy shares one bucket.
+
+Failure policy (WR-03): an invalid rate string is refused by Settings at startup. When the
+limit storage itself fails (for example a future Redis store that is down), requests FAIL
+CLOSED with ``503 {"code": "rate_limit_unavailable"}``, because serving without throttling
+would reopen password guessing and request floods. The single exception is the liveness probe
+``GET /health``, which answers 200 so the process is not restarted for a storage outage it
+cannot fix. Each failure is logged once per request at ERROR with the exception class only.
 """
 
 from __future__ import annotations
+
+import logging
 
 from fastapi import Depends, Request
 from fastapi.responses import JSONResponse
@@ -16,13 +25,25 @@ from limits.storage import storage_from_string
 from limits.strategies import MovingWindowRateLimiter
 from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
-from slowapi.middleware import SlowAPIMiddleware, async_check_limits
+from slowapi.middleware import SlowAPIMiddleware
 from slowapi.util import get_remote_address
 
 from app.core.auth import authenticate
 from app.core.config import Settings
 from app.core.errors import ApiError
 from app.services.profiles import Principal
+
+logger = logging.getLogger(__name__)
+
+# Paths that still answer when the limit storage is down (fail open for liveness only).
+LIVENESS_PATHS = frozenset({"/health"})
+
+
+def _limits_unavailable() -> JSONResponse:
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Rate limiting unavailable", "code": "rate_limit_unavailable"},
+    )
 
 
 def build_limiter(settings: Settings) -> Limiter:
@@ -49,11 +70,28 @@ class AppWideSlowAPIMiddleware(SlowAPIMiddleware):
 
     async def dispatch(self, request, call_next):
         limiter: Limiter = request.app.state.limiter
-        if not limiter.enabled:
+        if (
+            not limiter.enabled
+            or not limiter._auto_check
+            or getattr(request.state, "_rate_limiting_complete", False)
+        ):
             return await call_next(request)
-        error_response, _ = await async_check_limits(limiter, request, None, request.app)
-        if error_response is not None:
-            return error_response
+        # slowapi's own check hands ANY exception to the RateLimitExceeded handler, which
+        # crashes with a 500 on anything else; the two cases are told apart here instead.
+        try:
+            limiter._check_request_limit(request, None, True)
+        except RateLimitExceeded as exc:
+            return rate_limit_exceeded_handler(request, exc)
+        except Exception as exc:  # noqa: BLE001 - storage or configuration failure
+            logger.error(
+                "Rate limit check failed (%s) on %s %s",
+                type(exc).__name__,
+                request.method,
+                request.url.path,
+            )
+            if request.url.path in LIVENESS_PATHS:
+                return await call_next(request)
+            return _limits_unavailable()
         return await call_next(request)
 
 
@@ -81,5 +119,10 @@ def enforce_password_rate_limit(
     request: Request, principal: Principal = Depends(authenticate)
 ) -> None:
     host = request.client.host if request.client else "unknown"
-    if not request.app.state.password_limiter.hit(f"{host}:{principal.user_id}"):
+    try:
+        allowed = request.app.state.password_limiter.hit(f"{host}:{principal.user_id}")
+    except Exception as exc:  # noqa: BLE001 - fail closed, see the module docstring
+        logger.error("Password rate limit check failed (%s)", type(exc).__name__)
+        raise ApiError(503, "Rate limiting unavailable", "rate_limit_unavailable") from None
+    if not allowed:
         raise ApiError(429, "Too many requests", "rate_limited")

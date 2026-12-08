@@ -130,6 +130,14 @@ access tokens are self-contained and live at most the project's JWT expiry, 1 ho
 Every other route answers `403 password_change_required` until a member who was given a
 temporary password has changed it.
 
+### Rate limits
+
+`RATE_LIMIT_DEFAULT` (for example `120/minute`) and `RATE_LIMIT_PASSWORD` (one rate, for
+example `5/minute`) are checked at startup: a typo stops the API from starting. If the
+rate-limit storage itself fails, every route answers `503 rate_limit_unavailable` (fail
+closed: no unthrottled password guessing) except `GET /health`, which still answers 200 so the
+process is not restarted for it.
+
 ## 6. Run the tests
 
 ```powershell
