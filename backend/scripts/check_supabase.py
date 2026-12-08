@@ -10,6 +10,7 @@ names, never a key, token, password or a URL carrying credentials.
 
 from __future__ import annotations
 
+import re
 import secrets
 import sys
 from collections.abc import Callable
@@ -31,6 +32,12 @@ from app.models import Base  # noqa: E402
 
 TIMEOUT = 10
 LOCKED_TABLES = ("profiles", "products", "orders")
+# Temporary sign-in users made by real_token. A user is only ever deleted by the sweep when its
+# e-mail matches this exact pattern AND it carries the SMOKE_MARKER in app_metadata (which only
+# the service key can set), so a real member can never be swept.
+SMOKE_EMAIL_RE = re.compile(r"^smoke-[0-9a-f]{8}@members\.invalid$")
+SMOKE_MARKER = "wholesale_smoke_test"
+_MAX_USER_PAGES = 50
 # Supabase's internal superuser keeps default privileges in `public` that grant new objects to
 # anon/authenticated/service_role. The backend's role (postgres) is not a member of it, so they
 # cannot be revoked from here; lockdown_violations still reports them if that ever changes, and
@@ -142,19 +149,68 @@ class Checker:
         if response.status_code != 200:
             raise CheckFailed(f"Admin API returned HTTP {response.status_code}")
 
+    # ---- temporary users ---------------------------------------------------------------
+
+    def _smoke_user_ids(self, service: dict[str, str]) -> list[str]:
+        """Ids of leftover temporary users (pattern AND marker), across all user pages."""
+        found: list[str] = []
+        for page in range(1, _MAX_USER_PAGES + 1):
+            response = self.client.get(
+                f"{self.base}/auth/v1/admin/users",
+                params={"page": page, "per_page": 200},
+                headers=service,
+            )
+            if response.status_code != 200:
+                raise CheckFailed(f"listing users returned HTTP {response.status_code}")
+            users = response.json().get("users", [])
+            if not users:
+                break
+            for user in users:
+                marked = (user.get("app_metadata") or {}).get(SMOKE_MARKER) is True
+                if marked and SMOKE_EMAIL_RE.match(str(user.get("email", ""))):
+                    found.append(str(user["id"]))
+        return found
+
+    def _delete_user(self, user_id: str, service: dict[str, str]) -> None:
+        response = self.client.delete(
+            f"{self.base}/auth/v1/admin/users/{user_id}", headers=service
+        )
+        if not response.is_success and response.status_code != 404:
+            raise CheckFailed(f"deleting a temporary user returned HTTP {response.status_code}")
+
+    def _sweep_smoke_users(self, service: dict[str, str]) -> int:
+        ids = self._smoke_user_ids(service)
+        for user_id in ids:
+            self._delete_user(user_id, service)
+        return len(ids)
+
+    # ---- checks (continued) ------------------------------------------------------------
+
     def real_token(self) -> None:
+        service = self._service()
+        self._sweep_smoke_users(service)  # leftovers of an earlier, interrupted run
         email = f"smoke-{secrets.token_hex(4)}@members.invalid"
         password = secrets.token_urlsafe(18)
-        service = self._service()
-        created = self.client.post(
-            f"{self.base}/auth/v1/admin/users",
-            headers=service,
-            json={"email": email, "password": password, "email_confirm": True},
-        )
-        if not created.is_success:
-            raise CheckFailed(f"creating the temporary user returned HTTP {created.status_code}")
-        user_id = created.json()["id"]
         try:
+            created = self.client.post(
+                f"{self.base}/auth/v1/admin/users",
+                headers=service,
+                json={
+                    "email": email,
+                    "password": password,
+                    "email_confirm": True,
+                    "app_metadata": {SMOKE_MARKER: True},
+                },
+            )
+            if not created.is_success:
+                raise CheckFailed(
+                    f"creating the temporary user returned HTTP {created.status_code}"
+                )
+            try:
+                user_id = str(created.json()["id"])
+            except (ValueError, KeyError, TypeError):
+                raise CheckFailed("the temporary user came back with an unexpected body") from None
+
             login = self.client.post(
                 f"{self.base}/auth/v1/token",
                 params={"grant_type": "password"},
@@ -180,7 +236,20 @@ class Checker:
             else:
                 raise CheckFailed("a token with a damaged signature was accepted")
         finally:
-            self.client.delete(f"{self.base}/auth/v1/admin/users/{user_id}", headers=service)
+            # Always clean up, also when the id could not be read: the sweep finds the user by
+            # its pattern and marker. A failure here is reported by smoke_users_cleaned.
+            try:
+                self._sweep_smoke_users(service)
+            except (CheckFailed, httpx.HTTPError):
+                pass
+
+    def smoke_users_cleaned(self) -> None:
+        """No temporary user may survive real_token (a second sweep, then a recount)."""
+        service = self._service()
+        self._sweep_smoke_users(service)
+        left = len(self._smoke_user_ids(service))
+        if left:
+            raise CheckFailed(f"{left} temporary smoke user(s) could not be deleted")
 
     def postgrest_locked(self) -> None:
         for who, headers in (("anon", self._anon()), ("service_role", self._service())):
@@ -256,6 +325,7 @@ def main() -> int:
     checker.run("anonymous_signin_disabled", checker.anonymous_signin_disabled)
     checker.run("admin_api", checker.admin_api)
     checker.run("real_token", checker.real_token)
+    checker.run("smoke_users_cleaned", checker.smoke_users_cleaned)
     checker.run("postgrest_locked", checker.postgrest_locked)
     checker.run("db_lockdown", checker.db_lockdown)
     checker.run("seed_present", checker.seed_present)
