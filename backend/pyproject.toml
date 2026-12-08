@@ -15,6 +15,8 @@ select = ["E", "F", "I", "B", "S"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "S105", "S106"]
+# One product per line keeps the prototype table readable.
+"app/seed/data.py" = ["E501"]
 # Migration helpers interpolate only module constants and literal table names.
 "alembic/versions/*.py" = ["S608"]
 

@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
+from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -189,7 +190,8 @@ def test_existing_auth_user_without_profile_is_linked(db_session, local_auth_adm
     assert ramesh.id == existing_id
     assert ramesh.must_change_password is True
     # The existing password is untouched.
-    assert local_auth_admin.verify_password(member_email("ramesh"), "Existing-Pw-123") == existing_id
+    still_valid = local_auth_admin.verify_password(member_email("ramesh"), "Existing-Pw-123")
+    assert still_valid == existing_id
 
 
 # ---- CLI (own schema per test, committed rows) ------------------------------------------
@@ -270,15 +272,13 @@ def test_cli_records_pending_before_create_and_created_after(cli, capsys, monkey
 
 
 @pytest.mark.db
-def test_cli_uses_configured_passwords_without_writing_them(cli, capsys, make_settings):
+def test_cli_uses_configured_passwords_without_writing_them(cli, capsys):
     settings = cli.settings.model_copy(
-        update={"SEED_ADMIN_PASSWORD": "Admin-Known-Pw-1", "SEED_MEMBER_TEMP_PASSWORD": "Temp-Pw-9"}
+        update={
+            "SEED_ADMIN_PASSWORD": SecretStr("Admin-Known-Pw-1"),
+            "SEED_MEMBER_TEMP_PASSWORD": SecretStr("Temp-Pw-9"),
+        }
     )
-    # model_copy skips validation, so wrap the plain strings the way pydantic would.
-    from pydantic import SecretStr
-
-    settings.SEED_ADMIN_PASSWORD = SecretStr("Admin-Known-Pw-1")
-    settings.SEED_MEMBER_TEMP_PASSWORD = SecretStr("Temp-Pw-9")
     assert seed_cli.main(settings, []) == 0
     out = capsys.readouterr().out
     assert "No new passwords" in out
