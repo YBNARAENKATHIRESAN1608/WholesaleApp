@@ -337,7 +337,9 @@ class TokenVerifier:
             sub = UUID(str(payload["sub"]))
         except (ValueError, TypeError):
             raise InvalidTokenError("Invalid subject") from None
-        if "role" in payload and payload["role"] != "authenticated":
+        # Supabase member sessions always carry role=authenticated; a correctly signed token
+        # without it (a custom hook, a service token, a shared legacy secret) is not a member.
+        if payload.get("role") != "authenticated":
             raise InvalidTokenError("Unexpected role")
         if payload.get("is_anonymous"):
             raise InvalidTokenError("Anonymous users are not members")

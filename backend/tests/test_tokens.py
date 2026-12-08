@@ -143,6 +143,21 @@ def test_anon_role_is_401(client, make_token, member_id):
     _assert_401(_get_me(client, make_token(member_id, extra={"role": "anon"})))
 
 
+@pytest.mark.parametrize("role", ["service_role", "", None, "Authenticated"])
+def test_other_role_values_are_401(client, make_token, member_id, role):
+    _assert_401(_get_me(client, make_token(member_id, extra={"role": role})))
+
+
+def test_token_without_a_role_claim_is_401(client, make_token, member_id):
+    _assert_401(_get_me(client, make_token(member_id, drop=("role",))))
+
+
+def test_token_without_a_role_claim_is_refused_by_the_verifier(token_verifier, make_token):
+    with pytest.raises(InvalidTokenError):
+        token_verifier.verify(make_token(drop=("role",)))
+    assert token_verifier.verify(make_token()).sub  # the same token with the role passes
+
+
 def test_anonymous_user_is_401(client, make_token, member_id):
     _assert_401(_get_me(client, make_token(member_id, extra={"is_anonymous": True})))
 
