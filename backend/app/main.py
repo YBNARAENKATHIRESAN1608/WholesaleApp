@@ -50,4 +50,7 @@ def create_app(
     protected.include_router(me.router)
     app.include_router(protected)
 
+    # Authenticated, but allowed while a temporary password is still in place.
+    app.include_router(me.password_router)
+
     return app

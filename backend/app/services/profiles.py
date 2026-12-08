@@ -7,6 +7,7 @@ from typing import Protocol
 from uuid import UUID
 
 from fastapi import Depends
+from sqlalchemy import func, update
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
@@ -27,6 +28,8 @@ class ProfileRepository(Protocol):
 
     def get_profile(self, user_id: UUID) -> Profile | None: ...
 
+    def mark_password_changed(self, user_id: UUID) -> None: ...
+
 
 class DbProfileRepository:
     def __init__(self, session: Session) -> None:
@@ -46,6 +49,15 @@ class DbProfileRepository:
             is_active=profile.is_active,
             must_change_password=profile.must_change_password,
         )
+
+    def mark_password_changed(self, user_id: UUID) -> None:
+        now = func.now()
+        self._session.execute(
+            update(Profile)
+            .where(Profile.id == user_id)
+            .values(must_change_password=False, password_changed_at=now, updated_at=now)
+        )
+        self._session.commit()
 
 
 def get_profile_repository(db: Session = Depends(get_db)) -> ProfileRepository:

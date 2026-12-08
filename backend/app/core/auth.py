@@ -41,4 +41,13 @@ def authenticate(
 
 
 def get_current_user(principal: Principal = Depends(authenticate)) -> Principal:
+    """The active principal, once any temporary password has been replaced (AUTH-03)."""
+    if principal.must_change_password:
+        raise ApiError(403, "Password change required", "password_change_required")
+    return principal
+
+
+def require_admin(principal: Principal = Depends(get_current_user)) -> Principal:
+    if principal.role != "admin":
+        raise ApiError(403, "Admin access required", "admin_required")
     return principal
