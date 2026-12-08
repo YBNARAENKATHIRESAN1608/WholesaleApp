@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.core.auth import authenticate, get_current_user
 from app.core.errors import ApiError
+from app.core.ratelimit import enforce_password_rate_limit
 from app.services.auth_admin import AuthAdminError
 from app.services.profiles import Principal, ProfileRepository, get_profile_repository
 
@@ -66,6 +67,7 @@ def change_password(
     body: PasswordChangeIn,
     request: Request,
     principal: Principal = Depends(authenticate),
+    _rate_limit: None = Depends(enforce_password_rate_limit),
     repo: ProfileRepository = Depends(get_profile_repository),
 ) -> Response:
     try:

@@ -7,12 +7,21 @@ There is no module-level app instance, so importing this module never reads sett
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from slowapi.errors import RateLimitExceeded
 from sqlalchemy.orm import sessionmaker
 
 from app.core.auth import get_current_user, require_admin
 from app.core.config import Settings, get_settings
 from app.core.db import make_engine
 from app.core.errors import register_error_handlers
+from app.core.logging import configure_logging
+from app.core.ratelimit import (
+    AppWideSlowAPIMiddleware,
+    PasswordRateLimiter,
+    build_limiter,
+    rate_limit_exceeded_handler,
+)
 from app.core.tokens import TokenVerifier, build_token_verifier
 from app.routers import admin, health, me, webhooks
 from app.services.auth_admin import AuthAdmin, build_auth_admin
@@ -30,12 +39,20 @@ def create_app(
 ) -> FastAPI:
     settings = settings or get_settings()
 
-    docs: dict[str, None] = (
-        {"docs_url": None, "redoc_url": None, "openapi_url": None}
-        if settings.is_production
-        else {}
-    )
-    app = FastAPI(title="Wholesale API", debug=False, **docs)
+    configure_logging(settings.LOG_LEVEL)
+
+    # Fail closed: ENV defaults to production, so docs exist only when ENV is explicitly
+    # development or test.
+    if settings.is_production:
+        app = FastAPI(
+            title="Wholesale API",
+            debug=False,
+            docs_url=None,
+            redoc_url=None,
+            openapi_url=None,
+        )
+    else:
+        app = FastAPI(title="Wholesale API", debug=False)
 
     app.state.settings = settings
     app.state.token_verifier = token_verifier or build_token_verifier(settings)
@@ -45,6 +62,10 @@ def create_app(
         app.state.sessionmaker = sessionmaker(app.state.engine, expire_on_commit=False)
 
     register_error_handlers(app)
+
+    app.state.limiter = build_limiter(settings)
+    app.state.password_limiter = PasswordRateLimiter(settings)
+    app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
 
     # Public: the liveness probe, and the Razorpay webhook (authenticated by HMAC signature).
     app.include_router(health.router)
@@ -58,5 +79,17 @@ def create_app(
 
     # Authenticated, but allowed while a temporary password is still in place.
     app.include_router(me.password_router)
+
+    app.add_middleware(AppWideSlowAPIMiddleware)
+    # Added last, so it is the outermost layer: 401 and 429 responses still carry CORS headers
+    # for the admin origin, and preflights never reach authentication.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[settings.ADMIN_ORIGIN],
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Authorization", "Content-Type"],
+        max_age=600,
+    )
 
     return app
