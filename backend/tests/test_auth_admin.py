@@ -13,6 +13,7 @@ from app.services.auth_admin import (
     AuthAdminError,
     AuthAdminRateLimited,
     AuthAdminUserExists,
+    AuthAdminWeakPassword,
     LocalAuthAdmin,
     SupabaseAuthAdmin,
     build_auth_admin,
@@ -114,9 +115,14 @@ def test_new_style_key_goes_only_in_apikey_header():
 
 
 def test_create_user_exists_variants():
-    admin = make_admin(lambda r: httpx.Response(422, json={"msg": "anything"}))
-    with pytest.raises(AuthAdminUserExists):
-        admin.create_user("a@members.invalid", "pw")
+    for body in (
+        {"code": 422, "error_code": "email_exists", "msg": "A user with this email exists"},
+        {"code": 422, "error_code": "user_already_exists", "msg": "User already registered"},
+        {"code": 422, "msg": "A user with this email address has already been registered"},
+    ):
+        admin = make_admin(lambda r, b=body: httpx.Response(422, json=b))
+        with pytest.raises(AuthAdminUserExists):
+            admin.create_user("a@members.invalid", "pw")
     admin = make_admin(lambda r: httpx.Response(400, json={"msg": "User already registered"}))
     with pytest.raises(AuthAdminUserExists):
         admin.create_user("a@members.invalid", "pw")
@@ -291,3 +297,48 @@ def test_build_auth_admin_requires_the_anon_key_in_supabase_mode():
         build_auth_admin(Settings(_env_file=None, **base))
     admin = build_auth_admin(Settings(_env_file=None, SUPABASE_ANON_KEY=ANON_KEY, **base))
     assert isinstance(admin, SupabaseAuthAdmin)
+
+
+# ---- WR-06: a 422 is not always "user exists" ----------------------------------------------
+
+WEAK = {
+    "code": 422,
+    "error_code": "weak_password",
+    "msg": "Password should contain at least one character of each: ...",
+    "weak_password": {"reasons": ["characters"]},
+}
+
+
+def test_create_user_weak_password_is_not_user_exists():
+    admin = make_admin(lambda r: httpx.Response(422, json=WEAK))
+    with pytest.raises(AuthAdminWeakPassword):
+        admin.create_user("a@members.invalid", "pw")
+
+
+def test_create_user_other_422_is_a_plain_error():
+    admin = make_admin(
+        lambda r: httpx.Response(422, json={"code": 422, "error_code": "validation_failed"})
+    )
+    with pytest.raises(AuthAdminError) as info:
+        admin.create_user("a@members.invalid", "pw")
+    assert type(info.value) is AuthAdminError
+    assert "422" in str(info.value)
+
+
+def test_update_password_weak_password_variants():
+    for status, body in (
+        (422, WEAK),
+        (400, {"error_code": "weak_password", "msg": "weak"}),
+        (422, {"code": 422, "msg": "Password should be at least 6 characters"}),
+    ):
+        admin = make_admin(lambda r, s=status, b=body: httpx.Response(s, json=b))
+        with pytest.raises(AuthAdminWeakPassword):
+            admin.update_password(uuid4(), "pw")
+
+
+def test_update_password_other_failures_stay_plain_errors():
+    for status, body in ((422, {"error_code": "validation_failed"}), (500, {"msg": "x"})):
+        admin = make_admin(lambda r, s=status, b=body: httpx.Response(s, json=b))
+        with pytest.raises(AuthAdminError) as info:
+            admin.update_password(uuid4(), "pw")
+        assert type(info.value) is AuthAdminError

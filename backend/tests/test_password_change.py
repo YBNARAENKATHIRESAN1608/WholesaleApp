@@ -7,7 +7,12 @@ import uuid
 import pytest
 from fastapi.testclient import TestClient
 
-from app.services.auth_admin import AuthAdminError, AuthAdminRateLimited, member_email
+from app.services.auth_admin import (
+    AuthAdminError,
+    AuthAdminRateLimited,
+    AuthAdminWeakPassword,
+    member_email,
+)
 from tests.fakes import InMemoryProfileRepository, add_profile, use_fake_repo
 
 TEMP = "Temp@12345"
@@ -375,3 +380,23 @@ def test_password_unchanged_is_decided_before_any_upstream_call(make_app, make_t
     )
     assert response.status_code == 422
     assert admin.calls == []
+
+
+# ---- WR-06: a policy refusal is a 422 the app can explain, not a 502 ----------------------
+
+
+def test_weak_new_password_is_422_weak_password_and_flag_stays(make_app, make_token):
+    admin = _ScriptedAuthAdmin(
+        verified="self", update_error=AuthAdminWeakPassword("Password does not meet the policy")
+    )
+    app, repo, user_id = _scripted_app(make_app, admin)
+    response = TestClient(app).post(
+        "/me/password", json=_change(), headers=_bearer(make_token(user_id))
+    )
+    assert response.status_code == 422
+    assert response.json() == {
+        "detail": "Password does not meet the password policy",
+        "code": "weak_password",
+    }
+    assert repo.profiles[user_id].must_change_password is True
+    assert "revoke_other_sessions" not in [c[0] for c in admin.calls]

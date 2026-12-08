@@ -45,6 +45,10 @@ class AuthAdminRateLimited(AuthAdminError):
     """The auth backend throttled the request (HTTP 429)."""
 
 
+class AuthAdminWeakPassword(AuthAdminError):
+    """The auth backend's password policy refused the password."""
+
+
 class AuthAdmin(Protocol):
     def create_user(self, email: str, password: str) -> UUID: ...
 
@@ -217,11 +221,15 @@ class SupabaseAuthAdmin:
             template,
             json={"email": email, "password": password, "email_confirm": True},
         )
-        if response.status_code == 422 or (
-            response.status_code == 400 and "already" in _safe_message(response)
-        ):
-            raise AuthAdminUserExists("User already exists")
         if not response.is_success:
+            # GoTrue uses 422 for several unrelated failures: branch on its error_code.
+            code = _error_code(response)
+            if _is_weak_password(response, code):
+                raise AuthAdminWeakPassword("Password does not meet the policy")
+            if code in _USER_EXISTS_CODES or (
+                response.status_code in (400, 422) and "already" in _safe_message(response)
+            ):
+                raise AuthAdminUserExists("User already exists")
             raise self._fail("POST", template, response.status_code)
         try:
             return UUID(response.json()["id"])
@@ -234,6 +242,8 @@ class SupabaseAuthAdmin:
             "PUT", f"/auth/v1/admin/users/{user_id}", template, json={"password": password}
         )
         if not response.is_success:
+            if _is_weak_password(response, _error_code(response)):
+                raise AuthAdminWeakPassword("Password does not meet the policy")
             raise self._fail("PUT", template, response.status_code)
 
     def find_user_id(self, email: str) -> UUID | None:
@@ -311,6 +321,28 @@ class SupabaseAuthAdmin:
         )
         if not response.is_success:
             raise self._fail("POST", template, response.status_code)
+
+
+_USER_EXISTS_CODES = frozenset({"email_exists", "user_already_exists"})
+
+
+def _error_code(response: httpx.Response) -> str:
+    """GoTrue's machine-readable ``error_code`` (lower case), or "" when there is none."""
+    try:
+        body = response.json()
+    except ValueError:
+        return ""
+    if not isinstance(body, dict):
+        return ""
+    code = body.get("error_code")
+    return code.lower() if isinstance(code, str) else ""
+
+
+def _is_weak_password(response: httpx.Response, code: str) -> bool:
+    if code == "weak_password":
+        return True
+    # Older GoTrue versions send a bare 422 {"msg": "Password should be ..."} with no code.
+    return response.status_code == 422 and not code and "password" in _safe_message(response)
 
 
 def _safe_message(response: httpx.Response) -> str:

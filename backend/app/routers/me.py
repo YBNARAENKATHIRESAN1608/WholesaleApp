@@ -12,7 +12,12 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.core.auth import authenticate, bearer, get_current_user
 from app.core.errors import ApiError
 from app.core.ratelimit import enforce_password_rate_limit
-from app.services.auth_admin import AuthAdminError, AuthAdminRateLimited, member_email
+from app.services.auth_admin import (
+    AuthAdminError,
+    AuthAdminRateLimited,
+    AuthAdminWeakPassword,
+    member_email,
+)
 from app.services.profiles import Principal, ProfileRepository, get_profile_repository
 
 logger = logging.getLogger(__name__)
@@ -109,6 +114,10 @@ def change_password(
 
     try:
         auth_admin.update_password(principal.user_id, body.new_password)
+    except AuthAdminWeakPassword:
+        raise ApiError(
+            422, "Password does not meet the password policy", "weak_password"
+        ) from None
     except AuthAdminError:
         raise _upstream_failed() from None
     repo.mark_password_changed(principal.user_id)

@@ -124,6 +124,7 @@ access tokens are self-contained and live at most the project's JWT expiry, 1 ho
 | 403 | `invalid_current_password` | The current password is wrong. Ask again. |
 | 422 | `validation_error` | A field is missing, or a password is too short or too long. |
 | 422 | `password_unchanged` | The new password is the same as the current one. |
+| 422 | `weak_password` | Supabase's password policy refused the new password. |
 | 429 | `rate_limited` | Too many attempts (5 per minute per user by default). Wait. |
 | 502 | `password_update_failed` | The auth service failed. Nothing changed; try later. |
 

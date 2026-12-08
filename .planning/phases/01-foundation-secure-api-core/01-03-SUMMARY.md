@@ -194,12 +194,12 @@ None beyond the plan's threat model (the webhook and `/admin/session` are listed
 - If FastAPI is upgraded, rerun `test_the_walkers_see_every_known_route` first: it fails when the route-walking helper stops resolving included routers.
 - `check_supabase.py` `seed_present` requires ramesh's `must_change_password` to be true (see 01-02); it will report a failure once ramesh really changes his password.
 
-## Contract change after code review (CR-01, WR-01)
+## Contract change after code review (CR-01, WR-01, WR-06)
 
 `POST /me/password` changed after the phase code review (`01-REVIEW.md`). The mobile app and admin panel must use this contract (the full table is in `backend/README.md`, "Changing a password"):
 
 - The body is `{"current_password": "...", "new_password": "..."}`. `current_password` is required. It is checked with a real Supabase password sign-in (anon key) for the caller's own account before anything changes. In local mode it is checked against the local store.
-- Status codes: 204 when changed; 403 `invalid_current_password` when the current password is wrong; 422 `password_unchanged` when the new password equals the current one; 422 `validation_error` for a missing field or bad length; 429 `rate_limited`; 502 `password_update_failed` when the auth service fails (nothing changed).
+- Status codes: 204 when changed; 403 `invalid_current_password` when the current password is wrong; 422 `password_unchanged` when the new password equals the current one; 422 `weak_password` when Supabase's password policy refuses it; 422 `validation_error` for a missing field or bad length; 429 `rate_limited`; 502 `password_update_failed` when the auth service fails (nothing changed).
 - After a successful change, every other session of the account is signed out (`POST /auth/v1/logout?scope=others` with the caller's token). The calling session stays signed in. Access tokens already issued elsewhere stay valid until they expire (at most the JWT expiry, 1 hour by default), because Supabase access tokens are stateless.
 - `AUTH_MODE=supabase` now needs `SUPABASE_ANON_KEY` at startup.
 
