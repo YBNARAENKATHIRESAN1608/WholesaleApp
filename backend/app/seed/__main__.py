@@ -13,7 +13,8 @@ Lines in the password file: ``<UTC timestamp>  <KIND>  <email>[  <password>]``
                account was created with.
 * ``CREATED``  the account and its profile were committed.
 * ``LINKED``   the auth account already existed (an interrupted run); its profile was added.
-* ``RESET``    ``--reset-password`` replaced the password with the newest PENDING one.
+* ``RESET``    ``--reset-password`` replaced the password with the newest PENDING one. The
+               account is marked "must change password" (committed) before its password changes.
 """
 
 from __future__ import annotations
@@ -128,14 +129,25 @@ def _run_reset(settings: Settings, record: Callable[..., None], username: str) -
                 return 1
             email = member_email(username)
             new_password = secrets.token_urlsafe(12)
+            # The flag is committed BEFORE the password changes (WR-10). If the commit fails,
+            # nothing changed. If the password change fails afterwards, the member keeps the
+            # old password and just has to choose a new one at next sign-in (fail closed).
+            # The reverse order could leave a new owner-known password that is never replaced.
             try:
-                record("PENDING", email, new_password)  # on disk before the password changes
-                auth_admin.update_password(profile.id, new_password)
                 profile.must_change_password = True
                 session.commit()
             except Exception as exc:
                 session.rollback()
-                print(f"Password reset failed ({_short(exc)}).")
+                print(f"Password reset failed ({_short(exc)}); nothing was changed.")
+                return 1
+            try:
+                record("PENDING", email, new_password)  # on disk before the password changes
+                auth_admin.update_password(profile.id, new_password)
+            except Exception as exc:
+                print(
+                    f"Password reset failed ({_short(exc)}). The account is marked 'must "
+                    "change password'; its old password was not replaced."
+                )
                 print(_RECOVERY_HINT)
                 return 1
     finally:

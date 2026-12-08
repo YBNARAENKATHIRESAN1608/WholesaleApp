@@ -349,6 +349,81 @@ def test_reset_password_records_first_then_replaces_the_password(cli, capsys, mo
     assert _profile(cli, "ramesh").must_change_password is True
 
 
+def _committed_flag(cli, username: str) -> bool:
+    """must_change_password as another connection sees it (only committed data)."""
+    with Session(cli.engine) as session:
+        return session.query(Profile).filter_by(username=username).one().must_change_password
+
+
+def _seed_and_clear_flag(cli, capsys) -> None:
+    assert seed_cli.main(cli.settings, []) == 0
+    capsys.readouterr()
+    with Session(cli.engine) as session:
+        session.query(Profile).filter_by(username="ramesh").update({"must_change_password": False})
+        session.commit()
+
+
+@pytest.mark.db
+def test_reset_commits_the_flag_before_changing_the_password(cli, capsys, monkeypatch):
+    _seed_and_clear_flag(cli, capsys)
+    flag_at_update: list[bool] = []
+
+    class Spy(SpyAuthAdmin):
+        def update_password(self, user_id, password):
+            flag_at_update.append(_committed_flag(cli, "ramesh"))
+            return super().update_password(user_id, password)
+
+    monkeypatch.setattr(seed_cli, "build_auth_admin", lambda _s: Spy(cli.auth))
+    assert seed_cli.main(cli.settings, ["--reset-password", "ramesh"]) == 0
+    assert flag_at_update == [True]  # already committed when the password changed
+
+
+@pytest.mark.db
+def test_reset_with_a_failing_password_change_leaves_the_flag_set(cli, capsys, monkeypatch):
+    _seed_and_clear_flag(cli, capsys)
+    email = member_email("ramesh")
+    old_password = _password(cli.pw_file, email)
+
+    class Failing(SpyAuthAdmin):
+        def update_password(self, user_id, password):
+            raise RuntimeError("auth backend down")
+
+    monkeypatch.setattr(seed_cli, "build_auth_admin", lambda _s: Failing(cli.auth))
+    assert seed_cli.main(cli.settings, ["--reset-password", "ramesh"]) == 1
+    out = capsys.readouterr().out
+    assert "must change password" in out
+    assert _committed_flag(cli, "ramesh") is True  # fail closed
+    assert cli.auth.verify_password(email, old_password) is not None  # nothing else changed
+    assert "RESET" not in _kinds(cli.pw_file, email)
+
+
+@pytest.mark.db
+def test_reset_whose_commit_fails_never_touches_the_password(cli, capsys, monkeypatch):
+    _seed_and_clear_flag(cli, capsys)
+    email = member_email("ramesh")
+    old_password = _password(cli.pw_file, email)
+    before = cli.pw_file.read_bytes()
+    calls: list[str] = []
+
+    class Spy(SpyAuthAdmin):
+        def update_password(self, user_id, password):
+            calls.append(password)
+            return super().update_password(user_id, password)
+
+    class FailingCommitSession(Session):
+        def commit(self):
+            raise RuntimeError("connection dropped")
+
+    monkeypatch.setattr(seed_cli, "build_auth_admin", lambda _s: Spy(cli.auth))
+    monkeypatch.setattr(seed_cli, "Session", FailingCommitSession)
+    assert seed_cli.main(cli.settings, ["--reset-password", "ramesh"]) == 1
+    assert "nothing was changed" in capsys.readouterr().out
+    assert calls == []
+    assert cli.pw_file.read_bytes() == before  # no PENDING line for a password never set
+    assert cli.auth.verify_password(email, old_password) is not None
+    assert _committed_flag(cli, "ramesh") is False
+
+
 @pytest.mark.db
 def test_reset_password_for_unknown_user_changes_nothing(cli, capsys):
     assert seed_cli.main(cli.settings, ["--reset-password", "nobody"]) == 1

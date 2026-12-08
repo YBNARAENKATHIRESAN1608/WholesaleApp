@@ -101,8 +101,9 @@ re-run adds a `LINKED` line, the newest PENDING password for that e-mail is the 
 backend\.venv\Scripts\python backend\scripts\seed.py --reset-password ramesh
 ```
 
-This records a new PENDING password first, sets it on the account, marks the account "must
-change password" and adds a RESET line. (From Phase 2 the admin panel's member reset does the
+This first marks the account "must change password" (saved before anything else), then records
+a new PENDING password, sets it on the account and adds a RESET line. If setting the password
+fails, the account keeps its old password and only has to choose a new one at next sign-in. (From Phase 2 the admin panel's member reset does the
 same for members.) Both seed commands refuse to run when `ENV=production`.
 
 You can choose the passwords yourself by setting `SEED_ADMIN_PASSWORD` and
