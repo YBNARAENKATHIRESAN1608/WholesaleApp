@@ -1,0 +1,38 @@
+{
+  "contract": "1.0.0",
+  "flavor": "core",
+  "milestone": null,
+  "phases": [
+    {
+      "number": "1",
+      "name": "Foundation & Secure API Core",
+      "status": "pending"
+    },
+    {
+      "number": "2",
+      "name": "Catalogue, Stock & Admin Panel",
+      "status": "pending"
+    },
+    {
+      "number": "3",
+      "name": "Member App, Cart, Checkout & Orders",
+      "status": "pending"
+    },
+    {
+      "number": "4",
+      "name": "Payments, GST Invoices, Promotions & Dashboard",
+      "status": "pending"
+    },
+    {
+      "number": "5",
+      "name": "Security Hardening & Deployment",
+      "status": "pending"
+    }
+  ],
+  "next": {
+    "command": "/gsd-progress --next",
+    "label": "Advance to the next step",
+    "reason": "Phase 1 of 5 · 0% · executing"
+  },
+  "updated_at": "2026-12-08T16:19:08.571Z"
+}
