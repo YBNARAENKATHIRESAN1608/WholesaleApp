@@ -19,13 +19,13 @@
 ### Security
 
 - [x] **SEC-01**: Every API route requires a valid Supabase JWT (signature, expiry, issuer and audience checked) except `GET /health` and the signature-verified Razorpay webhook. This is enforced at the router level, and a test fails if any route is reachable without a token.
-- [ ] **SEC-02**: Every `/admin/*` route returns 403 for non-admin users.
+- [x] **SEC-02**: Every `/admin/*` route returns 403 for non-admin users.
 - [ ] **SEC-03**: A member can read or modify only their own cart, orders, payments and invoices. Requests for another member's records return 404.
 - [ ] **SEC-04**: Prices, totals, GST, stock and payment status are always computed on the server. Values sent by the client are ignored.
-- [ ] **SEC-05**: Login attempts and the API are rate-limited. `/docs` and `/openapi.json` are disabled in production. Errors never leak internals, and logs never contain passwords or tokens.
+- [x] **SEC-05**: Login attempts and the API are rate-limited. `/docs` and `/openapi.json` are disabled in production. Errors never leak internals, and logs never contain passwords or tokens.
 - [ ] **SEC-06**: No secret (Supabase service key, Razorpay secret, DB password) appears in the mobile or admin bundles. Secrets live only in the server environment.
 - [ ] **SEC-07**: The Android release build has cleartext traffic disabled, app backup disabled, and is not debuggable.
-- [ ] **SEC-08**: CORS allows only the admin panel origin.
+- [x] **SEC-08**: CORS allows only the admin panel origin.
 
 ### Catalogue
 
@@ -158,13 +158,13 @@
 | AUTH-06 | Phase 3 | Pending |
 | AUTH-07 | Phase 2 | Pending |
 | SEC-01 | Phase 1 | Complete |
-| SEC-02 | Phase 1 | Pending |
+| SEC-02 | Phase 1 | Complete |
 | SEC-03 | Phase 3 | Pending |
 | SEC-04 | Phase 3 | Pending |
-| SEC-05 | Phase 1 | Pending |
+| SEC-05 | Phase 1 | Complete |
 | SEC-06 | Phase 5 | Pending |
 | SEC-07 | Phase 5 | Pending |
-| SEC-08 | Phase 1 | Pending |
+| SEC-08 | Phase 1 | Complete |
 | CAT-01 | Phase 2 | Pending |
 | CAT-02 | Phase 2 | Pending |
 | CAT-03 | Phase 2 | Pending |
