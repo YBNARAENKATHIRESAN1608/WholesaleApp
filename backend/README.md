@@ -28,6 +28,15 @@ On your development PC `backend\.env` must contain `ENV=development`. If `ENV` i
 backend assumes it is running for real (production) and switches off the API docs and the demo
 seed. That is deliberate, so a forgotten setting can never weaken security.
 
+**Database encryption.** The database connection is always encrypted: without an `sslmode` in
+`DATABASE_URL` the backend uses `sslmode=require`, and production refuses `sslmode=disable`,
+`allow` or `prefer`. `require` does not check the server's certificate. Checking it
+(`verify-full`) needs Supabase's own CA file, because the Supabase pooler's certificate is not
+signed by a CA that Windows or Linux trust by default (tested on this PC: `verify-full` with the
+system store fails). To turn it on, download the CA file from the Supabase dashboard (Database
+settings, SSL configuration) and add `?sslmode=verify-full&sslrootcert=<path to the file>` to
+`DATABASE_URL`. This is planned for the VPS set-up in Phase 5.
+
 ## 3. Create the tables (migrate)
 
 ```powershell

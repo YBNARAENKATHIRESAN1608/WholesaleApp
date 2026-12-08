@@ -480,3 +480,52 @@ def test_plain_http_jwks_is_refused_in_every_environment(make_settings):
             SUPABASE_URL="https://abcdefgh.supabase.co",
             SUPABASE_JWKS_URL="http://abcdefgh.supabase.co/auth/v1/.well-known/jwks.json",
         )
+
+
+# ---- WR-08: database TLS cannot be downgraded in production ------------------------------
+
+_DB = "postgresql://postgres.ref:pw@aws-0-x.pooler.supabase.com:5432/postgres"
+
+
+@pytest.mark.parametrize("mode", ["disable", "allow", "prefer", "DISABLE", " prefer"])
+def test_production_refuses_a_weak_sslmode(mode):
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, **{**PRODUCTION, "DATABASE_URL": f"{_DB}?sslmode={mode}"})
+
+
+def test_production_refuses_a_weak_sslmode_hidden_in_a_repeated_parameter():
+    url = f"{_DB}?sslmode=require&sslmode=disable"
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, **{**PRODUCTION, "DATABASE_URL": url})
+
+
+@pytest.mark.parametrize("query", ["", "?sslmode=require", "?sslmode=verify-ca",
+                                   "?sslmode=verify-full&sslrootcert=C:/certs/supabase.crt"])
+def test_production_accepts_encrypting_sslmodes(query):
+    settings = Settings(_env_file=None, **{**PRODUCTION, "DATABASE_URL": _DB + query})
+    assert settings.DATABASE_URL.startswith("postgresql+psycopg://")
+
+
+def test_weak_sslmode_stays_possible_outside_production(make_settings):
+    settings = make_settings(DATABASE_URL="postgresql://u:p@localhost:5432/db?sslmode=disable")
+    assert settings.DATABASE_URL.endswith("sslmode=disable")
+
+
+def test_engine_defaults_to_sslmode_require_and_honours_the_url(monkeypatch):
+    from app.core import db
+
+    captured: list[dict] = []
+
+    class _FakeEngine:
+        pass
+
+    def fake_create_engine(url, **options):
+        captured.append(options["connect_args"])
+        return _FakeEngine()
+
+    monkeypatch.setattr(db, "create_engine", fake_create_engine)
+    monkeypatch.setattr(db.event, "listens_for", lambda *_a, **_k: (lambda fn: fn))
+    db.make_engine("postgresql+psycopg://u:p@h:5432/db", "public")
+    db.make_engine("postgresql+psycopg://u:p@h:5432/db?sslmode=verify-full", "public")
+    assert captured[0]["sslmode"] == "require"
+    assert "sslmode" not in captured[1]  # the URL's own mode is used as given

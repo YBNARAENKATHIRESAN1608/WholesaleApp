@@ -20,6 +20,15 @@ def make_engine(url: str, schema: str, **engine_kwargs: Any) -> Engine:
     Works with the Supabase session pooler (port 5432). The transaction pooler is not
     supported because the search_path is set per connection, and prepared statements are
     switched off (``prepare_threshold=None``) so pooled connections stay safe.
+
+    TLS (WR-08): without an ``sslmode`` in the URL the connection uses ``sslmode=require``,
+    which always encrypts. ``verify-full`` with the system CA store was tried against the
+    Supabase pooler on Windows and fails ("certificate verify failed"): the pooler's
+    certificate chains to Supabase's own root CA, which is not in any system store. Full
+    verification therefore needs Supabase's CA file from the dashboard (Database settings, SSL
+    configuration): put ``sslmode=verify-full&sslrootcert=<path>`` in DATABASE_URL on the VPS
+    (Phase 5). Settings refuse ``disable``, ``allow`` and ``prefer`` when ENV is production,
+    and the mode is always passed explicitly, so ``PGSSLMODE`` cannot weaken it either.
     """
     if not SCHEMA_NAME_RE.match(schema):
         raise ValueError("Invalid schema name")

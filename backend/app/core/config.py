@@ -16,6 +16,8 @@ from urllib.parse import quote, urlsplit
 from limits import parse_many
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 REPO_ROOT = BACKEND_DIR.parent
@@ -27,6 +29,19 @@ _URL_RE = re.compile(
     r"^(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)(?P<user>[^:/@]*)"
     r"(?::(?P<password>.*))?@(?P<tail>[^@]*)$"
 )
+
+
+# libpq modes that may fall back to (or start with) an unencrypted connection (WR-08).
+WEAK_SSLMODES = frozenset({"disable", "allow", "prefer"})
+
+
+def url_sslmodes(url: str) -> list[str]:
+    """Every ``sslmode`` given in a database URL's query string (lower case)."""
+    value = make_url(url).query.get("sslmode")
+    if value is None:
+        return []
+    values = [value] if isinstance(value, str) else list(value)
+    return [v.strip().lower() for v in values]
 
 
 def _normalise_db_url(url: str) -> str:
@@ -197,6 +212,16 @@ class Settings(BaseSettings):
                 raise ValueError("SUPABASE_SERVICE_ROLE_KEY is required when ENV is production")
             if not self.ADMIN_ORIGIN.startswith("https://"):
                 raise ValueError("ADMIN_ORIGIN must be https when ENV is production")
+            if self.DATABASE_URL:
+                try:
+                    modes = url_sslmodes(self.DATABASE_URL)
+                except ArgumentError:
+                    raise ValueError("DATABASE_URL is not a valid database URL") from None
+                if any(mode in WEAK_SSLMODES for mode in modes):
+                    raise ValueError(
+                        "DATABASE_URL must not set sslmode=disable, allow or prefer when ENV "
+                        "is production"
+                    )
         return self
 
     def _check_supabase_auth_urls(self) -> None:
