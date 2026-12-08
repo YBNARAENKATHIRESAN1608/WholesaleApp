@@ -1,0 +1,249 @@
+"""The full 17-table schema: lock-down, column types, trigram search and migration round trip."""
+
+from __future__ import annotations
+
+import pytest
+from alembic.config import Config
+from alembic.script import ScriptDirectory
+from sqlalchemy import text
+
+from app.core.dbsecurity import LOCKDOWN_ROLES, lockdown_violations
+from app.models import Base
+from tests import dbutil
+
+pytestmark = pytest.mark.db
+
+EXPECTED_TABLES = {
+    "profiles",
+    "categories",
+    "products",
+    "product_images",
+    "member_prices",
+    "carts",
+    "cart_items",
+    "orders",
+    "order_items",
+    "payments",
+    "promotions",
+    "featured_products",
+    "device_tokens",
+    "audit_log",
+    "business_settings",
+    "invoices",
+    "stock_movements",
+}
+
+MIGRATION_0002_TABLES = EXPECTED_TABLES - {"profiles"}
+
+MONEY_COLUMNS = [
+    ("products", "price"),
+    ("products", "mrp"),
+    ("member_prices", "price"),
+    ("orders", "subtotal"),
+    ("orders", "gst_total"),
+    ("orders", "total"),
+    ("order_items", "unit_price"),
+    ("order_items", "line_subtotal"),
+    ("order_items", "line_gst"),
+    ("order_items", "line_total"),
+    ("payments", "amount"),
+    ("invoices", "taxable_value"),
+    ("invoices", "cgst"),
+    ("invoices", "sgst"),
+    ("invoices", "igst"),
+    ("invoices", "total"),
+    ("business_settings", "delivery_charge"),
+]
+
+
+def _script() -> ScriptDirectory:
+    return ScriptDirectory.from_config(Config(str(dbutil.BACKEND_DIR / "alembic.ini")))
+
+
+def _tables(conn, schema: str) -> set[str]:
+    return {
+        row[0]
+        for row in conn.execute(
+            text("SELECT tablename FROM pg_tables WHERE schemaname = :s"), {"s": schema}
+        )
+    }
+
+
+def _trgm_schema(conn) -> str:
+    return conn.execute(
+        text(
+            "SELECT n.nspname FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace "
+            "WHERE e.extname = 'pg_trgm'"
+        )
+    ).scalar_one()
+
+
+# ---- (a) tables and revision -------------------------------------------------------------
+
+
+def test_all_17_tables_exist_and_revision_is_head(db_engine, db_schema):
+    with db_engine.connect() as conn:
+        assert EXPECTED_TABLES <= _tables(conn, db_schema)
+        current = conn.execute(
+            text(f'SELECT version_num FROM "{db_schema}".alembic_version')  # noqa: S608
+        ).scalar_one()
+        conn.rollback()
+    assert current == _script().get_current_head()
+    revision = _script().get_revision("0002")
+    assert revision is not None
+    assert revision.down_revision == "0001"
+
+
+# ---- (b) lock-down ----------------------------------------------------------------------
+
+
+def test_every_table_is_locked_down(db_engine, db_schema):
+    with db_engine.connect() as conn:
+        assert lockdown_violations(conn, db_schema) == []
+        conn.rollback()
+
+
+# ---- (c) lock-down check detects problems ------------------------------------------------
+
+
+def test_lockdown_check_reports_unlocked_table_and_grants(db_engine, db_schema):
+    with db_engine.connect() as conn:
+        try:
+            conn.execute(text("CREATE TABLE zz_unlocked (id integer)"))
+            roles = {
+                row[0]
+                for row in conn.execute(
+                    text("SELECT rolname FROM pg_roles WHERE rolname = ANY(:r)"),
+                    {"r": list(LOCKDOWN_ROLES)},
+                )
+            }
+            if "anon" in roles:
+                conn.execute(text("GRANT SELECT ON products TO anon"))
+            problems = lockdown_violations(conn, db_schema)
+        finally:
+            conn.rollback()
+        assert lockdown_violations(conn, db_schema) == []
+        conn.rollback()
+
+    assert any("zz_unlocked" in p and "row level security" in p for p in problems)
+    if "anon" in roles:
+        assert any("products" in p and "anon" in p for p in problems)
+
+
+# ---- (d) ids and timestamps -------------------------------------------------------------
+
+
+def test_ids_are_uuid_and_every_table_has_timestamps(db_engine, db_schema):
+    with db_engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT table_name, column_name, data_type FROM information_schema.columns "
+                "WHERE table_schema = :s AND column_name IN ('id', 'created_at', 'updated_at')"
+            ),
+            {"s": db_schema},
+        ).all()
+        conn.rollback()
+    types = {(table, column): data_type for table, column, data_type in rows}
+    for table in EXPECTED_TABLES:
+        assert types.get((table, "id")) == "uuid", table
+        assert types.get((table, "created_at")) == "timestamp with time zone", table
+        assert types.get((table, "updated_at")) == "timestamp with time zone", table
+
+
+# ---- (e) money --------------------------------------------------------------------------
+
+
+def test_money_columns_are_numeric_12_2(db_engine, db_schema):
+    with db_engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT table_name, column_name, data_type, numeric_precision, numeric_scale "
+                "FROM information_schema.columns WHERE table_schema = :s"
+            ),
+            {"s": db_schema},
+        ).all()
+        conn.rollback()
+    columns = {(t, c): (dt, p, s) for t, c, dt, p, s in rows}
+    for key in MONEY_COLUMNS:
+        assert columns[key] == ("numeric", 12, 2), key
+    # No floating point or "money" type is used anywhere in the schema.
+    assert not [k for k, v in columns.items() if v[0] in {"real", "double precision", "money"}]
+
+
+# ---- (f), (g) trigram search ------------------------------------------------------------
+
+
+def test_trigram_indexes_exist(db_engine, db_schema):
+    with db_engine.connect() as conn:
+        defs = dict(
+            conn.execute(
+                text("SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = :s"),
+                {"s": db_schema},
+            ).all()
+        )
+        conn.rollback()
+    for name in ("ix_products_name_trgm", "ix_products_sku_trgm"):
+        assert "gin_trgm_ops" in defs[name], name
+        assert "USING gin" in defs[name]
+
+
+def test_trigram_search_ranks_basmati_first_for_a_typo(db_session):
+    schema = _trgm_schema(db_session.connection())
+    db_session.execute(
+        text(
+            "INSERT INTO categories (id, slug, name) "
+            "VALUES ('00000000-0000-0000-0000-0000000000c1', 'tea', 'Tea')"
+        )
+    )
+    for sku, name in (("TEA-250", "Premium Tea"), ("RIC-BAS", "Basmati Rice")):
+        db_session.execute(
+            text(
+                "INSERT INTO products (category_id, sku, name, price, gst_rate) "
+                "VALUES ('00000000-0000-0000-0000-0000000000c1', :sku, :name, 10, 5)"
+            ),
+            {"sku": sku, "name": name},
+        )
+    top = db_session.execute(
+        text(
+            f'SELECT name FROM products ORDER BY "{schema}".similarity(name, :q) DESC LIMIT 1'  # noqa: S608
+        ),
+        {"q": "basmti"},
+    ).scalar_one()
+    assert top == "Basmati Rice"
+
+
+# ---- (h) migration round trip -----------------------------------------------------------
+
+
+def test_downgrade_to_0001_and_upgrade_again(test_database_url):
+    from app.core.db import make_engine
+
+    schema = dbutil.new_schema_name()
+    engine = make_engine(test_database_url, schema, pool_size=1, max_overflow=0)
+    try:
+        with engine.connect() as conn:
+            dbutil.create_schema(conn, schema)
+            dbutil.migrate(conn, schema)
+            assert _tables(conn, schema) >= EXPECTED_TABLES
+
+            dbutil.downgrade(conn, schema, "0001")
+            after = _tables(conn, schema)
+            assert not (after & MIGRATION_0002_TABLES)
+            assert "profiles" in after
+            conn.rollback()
+
+            dbutil.migrate(conn, schema)
+            assert _tables(conn, schema) >= EXPECTED_TABLES
+            assert lockdown_violations(conn, schema) == []
+            conn.rollback()
+    finally:
+        with engine.connect() as conn:
+            dbutil.drop_schema(conn, schema)
+        engine.dispose()
+
+
+# ---- (i) models and migrations agree ----------------------------------------------------
+
+
+def test_models_match_the_17_tables():
+    assert set(Base.metadata.tables) == EXPECTED_TABLES
