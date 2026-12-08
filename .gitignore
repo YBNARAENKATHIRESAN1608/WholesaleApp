@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+# Node
+node_modules/
+dist/
+.expo/
+web-build/
+# Secrets
+.env
+.env.*
+!.env.example
+# Media / local data
+backend/media/
+*.log
