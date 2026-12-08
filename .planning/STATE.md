@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 1
 current_phase_name: Foundation & Secure API Core
 status: executing
-stopped_at: Completed 01-01-PLAN.md
-last_updated: "2026-12-08T17:14:46.512Z"
+stopped_at: Completed 01-02-PLAN.md
+last_updated: "2026-12-08T17:29:21.313Z"
 last_activity: 2026-12-08
 last_activity_desc: Phase 1 execution started
-state_head: 077da524393a45825f8358c182b59412b3f5131e
+state_head: 001252ada71a7b3e285d320179786484292b8a73
 progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 3
-  completed_plans: 1
+  completed_plans: 2
   percent: 0
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-08)
 ## Current Position
 
 Phase: 1 (Foundation & Secure API Core) — EXECUTING
-Plan: 2 of 3
+Plan: 3 of 3
 Status: Ready to execute
 Last activity: 2026-12-08 — Phase 1 execution started
 
@@ -57,6 +57,7 @@ Progress: [░░░░░░░░░░] 0%
 | Plan | Duration | Tasks | Files |
 |------|----------|-------|-------|
 | Phase 01 P01 | 1 session | 3 tasks | 39 files |
+| Phase 1 P02 | 1 session | 3 tasks | 16 files |
 
 ## Accumulated Context
 
@@ -73,6 +74,8 @@ Recent decisions affecting current work:
 - [Phase 01]: ENV defaults to production; production refuses AUTH_MODE=local (fail-closed)
 - [Phase 01]: Custom RemoteJWKSProvider: 600s cache cap, 60s unknown-kid cooldown, single-flight, failure cooldown, refreshing reset in finally
 - [Phase 01]: Revision 0001 frozen and applied live; downgrades refused for every non-test_ schema
+- [Phase 1]: 01-02: 0001 stays frozen; 16 remaining tables arrive in migration 0002 with its own _lock_down; pg_trgm in extensions schema
+- [Phase 1]: 01-02: seed writes PENDING password line (fsynced) before creating the auth account; --reset-password recovers a lost one; seed refuses ENV=production
 
 ### Pending Todos
 
@@ -97,6 +100,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-08T17:14:46.416Z
-Stopped at: Completed 01-01-PLAN.md
+Last session: 2026-12-08T17:29:20.227Z
+Stopped at: Completed 01-02-PLAN.md
 Resume file: None
