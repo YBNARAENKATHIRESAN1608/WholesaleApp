@@ -1,0 +1,139 @@
+# Wholesale App backend
+
+The server behind the member app and the admin panel. It is a FastAPI program that talks to
+a Supabase-hosted Postgres database and uses Supabase Auth for logins. No API call works
+without a valid login (except `/health`).
+
+All commands below are for **PowerShell**, run from the repository root (the folder that
+contains `backend`). The same commands work in Git Bash if you use forward slashes
+(`backend/.venv/Scripts/python ...`). No command here needs `&&` or a `VAR=value` prefix.
+
+## 1. Set up Python once
+
+```powershell
+python -m venv backend\.venv
+backend\.venv\Scripts\python -m pip install -r backend\requirements-dev.txt -c backend\constraints.txt
+```
+
+Only the packages listed in `backend\approved-packages.txt` may be installed. Ask before adding
+any new one.
+
+## 2. The settings file
+
+`backend\.env` holds the real keys and the database address. It is already filled in on this PC.
+The template is `backend\.env.example`. **Never commit `backend\.env`, never paste it into a
+chat, never send it to anyone.** It is ignored by git on purpose.
+
+On your development PC `backend\.env` must contain `ENV=development`. If `ENV` is missing the
+backend assumes it is running for real (production) and switches off the API docs and the demo
+seed. That is deliberate, so a forgotten setting can never weaken security.
+
+## 3. Create the tables (migrate)
+
+```powershell
+backend\.venv\Scripts\python -m alembic -c backend\alembic.ini upgrade head
+backend\.venv\Scripts\python backend\scripts\db_status.py --expect-head
+```
+
+The second command prints one line such as `schema=public current=0002 head=0002 ...` and
+fails if the database is behind. Migrations only ever move forward. Going backwards on the real
+`public` schema is refused by design (only throwaway schemas named `test_...` can be
+downgraded), so a slip cannot wipe the live tables. Never edit a migration that has already
+been applied; add a new one instead.
+
+All 17 tables are locked against Supabase's public REST API: row level security is on, there
+are no policies and no access is granted to the `anon`, `authenticated` or `service_role`
+roles. Only this backend (which connects as the table owner) can read or write them.
+
+## 4. Load the demo data (seed)
+
+```powershell
+backend\.venv\Scripts\python backend\scripts\seed.py
+```
+
+This adds the 11 categories, the 16 demo products, the shop settings and two accounts:
+`ramesh` (a demo member) and `admin`. Both must change their password at first sign-in.
+Running it again is safe: it only adds what is missing and never changes a password.
+
+**Where the passwords go.** Each generated password is written to a file outside the project:
+
+```powershell
+notepad $env:USERPROFILE\.wholesale-app\initial-passwords.txt
+```
+
+(In File Explorer: `%USERPROFILE%\.wholesale-app\initial-passwords.txt`.) The program never
+prints a password on screen. The file has one line per event: date and time, a label, the
+account e-mail and, for PENDING lines only, the password.
+
+- `PENDING` is written **before** the account is created, so a crash cannot leave an account
+  with a password nobody knows. A PENDING line is only valid once a later `CREATED`, `LINKED`
+  or `RESET` line for the same e-mail confirms it.
+- `CREATED` means the account and its profile were saved.
+- `LINKED` means the account already existed from an interrupted run and its profile was
+  added now.
+- `RESET` means a lost password was replaced (see below).
+
+Save both passwords in your password manager, then delete the file.
+
+**If a run stopped half-way** (you see a PENDING line but no later CREATED or LINKED line for
+that e-mail): run the seed again. It links any account that was already created. When the
+re-run adds a `LINKED` line, the newest PENDING password for that e-mail is the valid one.
+
+**If a password is lost:**
+
+```powershell
+backend\.venv\Scripts\python backend\scripts\seed.py --reset-password ramesh
+```
+
+This records a new PENDING password first, sets it on the account, marks the account "must
+change password" and adds a RESET line. (From Phase 2 the admin panel's member reset does the
+same for members.) Both seed commands refuse to run when `ENV=production`.
+
+You can choose the passwords yourself by setting `SEED_ADMIN_PASSWORD` and
+`SEED_MEMBER_TEMP_PASSWORD` in `backend\.env`; nothing is then written for them.
+
+## 5. Run the API
+
+```powershell
+backend\.venv\Scripts\python -m uvicorn app.main:create_app --factory --app-dir backend --port 8000
+```
+
+Open `http://localhost:8000/health` in a browser. It shows `{"status":"ok"}`. Every API
+address that needs a login (for example `/me`) answers `401` without a valid login. Stop the server with Ctrl+C.
+
+## 6. Run the tests
+
+```powershell
+backend\.venv\Scripts\python -m pytest backend\tests -q
+```
+
+Database tests create a throwaway schema named `test_<number>_<hex>` in the same database,
+run in it and delete it afterwards. They never touch the real `public` tables. Use `--no-db`
+to run only the offline tests, or `--require-db` to make a missing database a failure instead
+of a skip.
+
+## 7. Check the live Supabase project
+
+```powershell
+backend\.venv\Scripts\python backend\scripts\check_supabase.py
+```
+
+It prints one `PASS` or `FAIL` line per check and ends with `ALL CHECKS PASSED`. It confirms
+that sign-ups and anonymous sign-ins are off, the keys and the Admin API work, a real login
+token is accepted (and a damaged one refused), the REST API shows no table data, every table is
+locked down and the demo data is present. It never prints a key or a password. The last check
+expects `ramesh` to still be on his first password, so it reports a failure once he has
+changed it; that is expected after real use.
+
+## 8. Offline mode (no internet, no Supabase)
+
+For work without Supabase, set `AUTH_MODE=local` and `ENV=development` in `backend\.env`
+(local mode is refused in production). Then:
+
+```powershell
+backend\.venv\Scripts\python backend\scripts\local_auth.py gen-keys
+backend\.venv\Scripts\python backend\scripts\local_auth.py mint ramesh
+```
+
+`gen-keys` creates a local signing key and key set (it refuses to overwrite them without
+`--force`). `mint` asks for the account's password and prints a bearer token for the local API.

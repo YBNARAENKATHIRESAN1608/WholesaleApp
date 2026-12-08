@@ -1,0 +1,263 @@
+"""Live checks of the Supabase project this backend is configured for.
+
+Usage, from the repo root (PowerShell or Git Bash):
+    backend/.venv/Scripts/python backend/scripts/check_supabase.py
+
+Prints one line per check, ``PASS <name>`` or ``FAIL <name>: <reason>``, then
+``ALL CHECKS PASSED`` (exit 0) or exits 1. Reasons hold only status codes, counts and table
+names, never a key, token, password or a URL carrying credentials.
+"""
+
+from __future__ import annotations
+
+import secrets
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+import httpx  # noqa: E402
+from sqlalchemy import text  # noqa: E402
+from sqlalchemy.pool import NullPool  # noqa: E402
+
+from app.core.config import Settings, get_settings  # noqa: E402
+from app.core.db import make_engine  # noqa: E402
+from app.core.dbsecurity import lockdown_violations  # noqa: E402
+from app.core.tokens import InvalidTokenError, build_token_verifier  # noqa: E402
+from app.models import Base  # noqa: E402
+
+TIMEOUT = 10
+LOCKED_TABLES = ("profiles", "products", "orders")
+
+
+class CheckFailed(Exception):
+    """A check failed; the message is safe to print."""
+
+
+def _key_headers(key: str) -> dict[str, str]:
+    # Legacy JWT-format keys (eyJ...) go in both headers; new sb_ keys only in apikey.
+    headers = {"apikey": key}
+    if key.startswith("eyJ"):
+        headers["Authorization"] = f"Bearer {key}"
+    return headers
+
+
+class Checker:
+    def __init__(self, settings: Settings) -> None:
+        self.settings = settings
+        self.base = (settings.SUPABASE_URL or "").rstrip("/")
+        self.client = httpx.Client(timeout=TIMEOUT)
+        self.failed = False
+
+    # ---- plumbing --------------------------------------------------------------------
+
+    def run(self, name: str, check: Callable[[], None]) -> None:
+        try:
+            check()
+        except CheckFailed as exc:
+            self._report(name, str(exc))
+        except httpx.HTTPError as exc:
+            self._report(name, f"request failed ({type(exc).__name__})")
+        except Exception as exc:  # noqa: BLE001 - report the class only, never the message
+            self._report(name, f"unexpected {type(exc).__name__}")
+        else:
+            print(f"PASS {name}")
+
+    def _report(self, name: str, reason: str) -> None:
+        self.failed = True
+        print(f"FAIL {name}: {reason}")
+
+    def _anon(self) -> dict[str, str]:
+        key = self.settings.SUPABASE_ANON_KEY
+        if key is None or not key.get_secret_value():
+            raise CheckFailed("SUPABASE_ANON_KEY is not configured")
+        return _key_headers(key.get_secret_value())
+
+    def _service(self) -> dict[str, str]:
+        key = self.settings.SUPABASE_SERVICE_ROLE_KEY
+        if key is None or not key.get_secret_value():
+            raise CheckFailed("SUPABASE_SERVICE_ROLE_KEY is not configured")
+        return _key_headers(key.get_secret_value())
+
+    def _auth_settings(self) -> dict:
+        response = self.client.get(f"{self.base}/auth/v1/settings", headers=self._anon())
+        if response.status_code != 200:
+            raise CheckFailed(f"auth settings returned HTTP {response.status_code}")
+        body = response.json()
+        if not isinstance(body, dict):
+            raise CheckFailed("auth settings had an unexpected shape")
+        return body
+
+    # ---- checks ----------------------------------------------------------------------
+
+    def config(self) -> None:
+        if self.settings.AUTH_MODE != "supabase":
+            raise CheckFailed("AUTH_MODE is not supabase")
+        if not self.base.startswith("https://"):
+            raise CheckFailed("SUPABASE_URL is not an https URL")
+
+    def jwks(self) -> None:
+        headers = {}
+        anon = self.settings.SUPABASE_ANON_KEY
+        if anon is not None:
+            headers = {"apikey": anon.get_secret_value()}
+        response = self.client.get(self.settings.jwks_url, headers=headers)
+        if response.status_code != 200:
+            raise CheckFailed(f"JWKS endpoint returned HTTP {response.status_code}")
+        keys = response.json().get("keys", [])
+        usable = [k for k in keys if k.get("alg") in ("ES256", "RS256")]
+        if usable:
+            return
+        secret = self.settings.SUPABASE_JWT_SECRET
+        if not keys and secret is not None and secret.get_secret_value():
+            return
+        raise CheckFailed(f"no ES256/RS256 key in the JWKS ({len(keys)} keys listed)")
+
+    def signup_disabled(self) -> None:
+        if self._auth_settings().get("disable_signup") is not True:
+            raise CheckFailed("public sign-up is enabled (turn it off in the Supabase dashboard)")
+
+    def anonymous_signin_disabled(self) -> None:
+        external = self._auth_settings().get("external")
+        flag = external.get("anonymous_users") if isinstance(external, dict) else None
+        if flag is None:
+            raise CheckFailed("flag not reported")
+        if flag is not False:
+            raise CheckFailed("anonymous sign-ins are enabled (turn them off in the dashboard)")
+
+    def admin_api(self) -> None:
+        response = self.client.get(
+            f"{self.base}/auth/v1/admin/users",
+            params={"page": 1, "per_page": 1},
+            headers=self._service(),
+        )
+        if response.status_code != 200:
+            raise CheckFailed(f"Admin API returned HTTP {response.status_code}")
+
+    def real_token(self) -> None:
+        email = f"smoke-{secrets.token_hex(4)}@members.invalid"
+        password = secrets.token_urlsafe(18)
+        service = self._service()
+        created = self.client.post(
+            f"{self.base}/auth/v1/admin/users",
+            headers=service,
+            json={"email": email, "password": password, "email_confirm": True},
+        )
+        if not created.is_success:
+            raise CheckFailed(f"creating the temporary user returned HTTP {created.status_code}")
+        user_id = created.json()["id"]
+        try:
+            login = self.client.post(
+                f"{self.base}/auth/v1/token",
+                params={"grant_type": "password"},
+                headers=self._anon(),
+                json={"email": email, "password": password},
+            )
+            if login.status_code != 200:
+                raise CheckFailed(f"password sign-in returned HTTP {login.status_code}")
+            token = login.json()["access_token"]
+
+            verifier = build_token_verifier(self.settings)
+            if str(verifier.verify(token).sub) != user_id:
+                raise CheckFailed("verified token subject differs from the user id")
+
+            # Change the first character of the signature part (the last one only holds padding
+            # bits, so changing it might not alter the decoded signature).
+            head, payload, signature = token.split(".")
+            swapped = ("A" if signature[0] != "A" else "B") + signature[1:]
+            try:
+                verifier.verify(".".join((head, payload, swapped)))
+            except InvalidTokenError:
+                pass
+            else:
+                raise CheckFailed("a token with a damaged signature was accepted")
+        finally:
+            self.client.delete(f"{self.base}/auth/v1/admin/users/{user_id}", headers=service)
+
+    def postgrest_locked(self) -> None:
+        for who, headers in (("anon", self._anon()), ("service_role", self._service())):
+            for table in LOCKED_TABLES:
+                response = self.client.get(
+                    f"{self.base}/rest/v1/{table}",
+                    params={"select": "*", "limit": 1},
+                    headers=headers,
+                )
+                if response.status_code in (401, 403, 404):
+                    continue
+                if response.status_code == 200 and response.json() == []:
+                    continue
+                raise CheckFailed(
+                    f"REST API gave HTTP {response.status_code} for {table} with the {who} key"
+                )
+
+    def db_lockdown(self) -> None:
+        if not self.settings.DATABASE_URL:
+            raise CheckFailed("DATABASE_URL is not configured")
+        engine = make_engine(self.settings.DATABASE_URL, "public", poolclass=NullPool)
+        try:
+            with engine.connect() as conn:
+                problems = lockdown_violations(conn, "public")
+                present = {
+                    row[0]
+                    for row in conn.execute(
+                        text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+                    )
+                }
+                conn.rollback()
+        finally:
+            engine.dispose()
+        if problems:
+            raise CheckFailed(f"{len(problems)} lock-down problems: " + "; ".join(problems[:5]))
+        missing = sorted(set(Base.metadata.tables) - present)
+        if missing:
+            raise CheckFailed("missing tables: " + ", ".join(missing))
+
+    def seed_present(self) -> None:
+        if not self.settings.DATABASE_URL:
+            raise CheckFailed("DATABASE_URL is not configured")
+        engine = make_engine(self.settings.DATABASE_URL, "public", poolclass=NullPool)
+        try:
+            with engine.connect() as conn:
+                products = conn.execute(text("SELECT count(*) FROM products")).scalar_one()
+                profiles = {
+                    row[0]: row[1:]
+                    for row in conn.execute(
+                        text("SELECT username, role, must_change_password FROM profiles")
+                    )
+                }
+                conn.rollback()
+        finally:
+            engine.dispose()
+        if products < 16:
+            raise CheckFailed(f"only {products} products (expected at least 16)")
+        ramesh = profiles.get("ramesh")
+        if ramesh is None or ramesh[0] != "member" or ramesh[1] is not True:
+            raise CheckFailed("member ramesh is missing or has already changed the password")
+        admin = profiles.get("admin")
+        if admin is None or admin[0] != "admin":
+            raise CheckFailed("admin profile is missing")
+
+
+def main() -> int:
+    checker = Checker(get_settings())
+    checker.run("config", checker.config)
+    checker.run("jwks", checker.jwks)
+    checker.run("signup_disabled", checker.signup_disabled)
+    checker.run("anonymous_signin_disabled", checker.anonymous_signin_disabled)
+    checker.run("admin_api", checker.admin_api)
+    checker.run("real_token", checker.real_token)
+    checker.run("postgrest_locked", checker.postgrest_locked)
+    checker.run("db_lockdown", checker.db_lockdown)
+    checker.run("seed_present", checker.seed_present)
+    checker.client.close()
+    if checker.failed:
+        return 1
+    print("ALL CHECKS PASSED")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
