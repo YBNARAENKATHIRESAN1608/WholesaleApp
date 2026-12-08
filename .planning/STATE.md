@@ -1,0 +1,87 @@
+---
+gsd_state_version: '1.0'
+status: planning
+progress:
+  total_phases: 5
+  completed_phases: 0
+  total_plans: 0
+  completed_plans: 0
+  percent: 0
+---
+
+# Project State
+
+## Project Reference
+
+See: .planning/PROJECT.md (updated 2026-12-08)
+
+**Core value:** Approved retailers can place correct bulk orders from their phones. Nobody without a valid login can see or call anything.
+**Current focus:** Phase 1 - Foundation & Secure API Core
+
+## Current Position
+
+Phase: 1 of 5 (Foundation & Secure API Core)
+Plan: 0 of TBD in current phase
+Status: Ready to plan
+Last activity: 2026-12-08 - Roadmap created (5 phases, 58/58 v1 requirements mapped)
+
+Progress: [░░░░░░░░░░] 0%
+
+## Performance Metrics
+
+**Velocity:**
+- Total plans completed: 0
+- Average duration: - min
+- Total execution time: 0.0 hours
+
+**By Phase:**
+
+| Phase | Plans | Total | Avg/Plan |
+|-------|-------|-------|----------|
+| - | - | - | - |
+
+**Recent Trend:**
+- Last 5 plans: none yet
+- Trend: -
+
+*Updated after each plan completion*
+
+## Accumulated Context
+
+### Decisions
+
+Decisions are logged in PROJECT.md Key Decisions table.
+Recent decisions affecting current work:
+
+- [Roadmap]: Coarse granularity, 5 phases, in the order of the approved build plan (foundation, catalogue + admin, mobile through orders, payments + invoices + promotions, hardening + deploy).
+- [Roadmap]: SEC-05 and SEC-08 are built in Phase 1 (rate limit, docs off, CORS), and re-checked on the live server in Phase 5.
+- [Roadmap]: The audit-log write helper is built in Phase 2 so every admin change is logged from then on. The browse screen (ADM-03) closes in Phase 4.
+- [Roadmap]: The `/home` contract is fixed in Phase 3 with empty promo arrays. Phase 4 fills the promotions in (PRM-03).
+- [Roadmap]: Phases are built against mock auth, Razorpay test mode and fake push and e-mail clients. Real-key wiring is a checkpoint, not a blocker.
+
+### Pending Todos
+
+None yet.
+
+### Blockers/Concerns
+
+- [Phase 1] No local PostgreSQL yet. Install it natively on Windows first, since SQLite is not used and Docker is not available.
+- [Phase 1-2] Supabase project and keys are needed for the real login. Until then the mock auth mode is used.
+- [Phase 3] Real-device push and the Razorpay native module need an EAS development build (an Expo account is needed), not Expo Go.
+- [Phase 4] Invoices need real business details from the user (legal name, GSTIN, address, state, prefix).
+- [Phase 5] Contabo VPS, domain, an off-server backup store and an Apple Developer account are not in place yet. There is no Docker on the dev PC, so the compose setup is only fully verified on the VPS.
+- [Open] The mentor has not yet confirmed: prices ex-GST, stock reserved at order placement, credit switch off by default, and no delivery charge. These are kept as settings.
+
+## Deferred Items
+
+Items acknowledged and deferred at milestone close, most recent first:
+
+| Category | Item | Status | Deferred At | Milestone |
+|----------|------|--------|-------------|-----------|
+| *(none)* | | | | |
+
+## Session Continuity
+
+Last session: 2026-12-08
+Stopped at: Roadmap created; ready to plan Phase 1
+Resume file: None

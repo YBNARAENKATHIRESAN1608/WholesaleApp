@@ -1,0 +1,123 @@
+# Roadmap: Wholesale Ordering App
+
+## Overview
+
+The build starts with a secure backend core where nothing works without a valid login, with the full database schema and demo data already in place. It then adds the catalogue, stock and the owner's admin panel (members, categories, products, settings). Next comes the retailers' mobile app in the prototype v5 style, from login through cart, checkout, orders and notifications. After that come Razorpay payments, GST invoices, promotions, the dashboard and the audit log. The final phase hardens security against interception testing and deploys everything to the Contabo VPS with backups, monitoring and EAS build profiles. Every phase can be built and tested locally with mock or test configuration. Real accounts and keys are wired in at checkpoints and never block the code.
+
+## Build Approach
+
+- **No waiting on accounts.** Supabase, Razorpay, Expo, Contabo and the domain may not exist yet.
+  - Phase 1 ships a mock auth mode: tests mint JWTs against a local test key and JWKS, and a fake auth-admin client stands in for Supabase.
+  - Razorpay tests compute HMAC signatures locally. Expo push and SMTP sit behind interfaces with fake implementations.
+  - Wiring real keys is a checkpoint at the end of a phase, not a blocker for it.
+- **Checkpoints (user action, per phase):**
+  - Phase 1: Supabase project, with keys pasted into `.env`.
+  - Phase 2: Supabase service key, for member creation.
+  - Phase 3: Expo account and an EAS development build for the phone, plus an SMTP sender (Gmail app password or Brevo) and the alert e-mail address.
+  - Phase 4: Razorpay test keys and webhook URL, plus the business details for invoices (legal name, GSTIN, address, state, prefix).
+  - Phase 5: Contabo VPS login (SSH), domain, off-server backup store, Sentry DSN, and an Apple Developer account for iOS.
+- **Real PostgreSQL from the start.** Install PostgreSQL natively on Windows at the start of Phase 1 (no Docker on the dev PC, no SQLite). `pg_trgm` search and row-lock stock tests need the real thing.
+- **Parallel streams inside each phase.** The first plan of a phase fixes the API contract (Pydantic and OpenAPI schemas). After that, backend, admin and mobile plans run in parallel.
+- **Cross-phase threads (kept out of the requirement mapping, but planned in):**
+  - The audit-log write helper is built in Phase 2, so every admin change from Phase 2 onward is logged. The browse screen and a sweep test follow in Phase 4.
+  - The `/home` endpoint contract is fixed in Phase 3 (categories, plus empty banner and featured arrays). Phase 4 fills in the promotions.
+  - `eas.json` gets a development profile in Phase 3 (the Razorpay native module needs a dev build). The release profiles come in Phase 5.
+  - The ownership-test fixtures from Phase 3 are reused in Phase 4 for payments and invoices.
+- **Defaults pending mentor confirmation**, kept as settings so they can flip without rework: prices exclude GST, stock is reserved at order placement, credit is off by default, and there is no delivery charge.
+
+## Phases
+
+**Phase Numbering:**
+- Integer phases (1, 2, 3): Planned milestone work
+- Decimal phases (2.1, 2.2): Urgent insertions (marked with INSERTED)
+
+Decimal phases appear between their surrounding integers in numeric order.
+
+- [ ] **Phase 1: Foundation & Secure API Core** - Monorepo, backend core with Supabase JWT auth, deny-by-default routing, all database tables, seed data and the auth-matrix tests
+- [ ] **Phase 2: Catalogue, Stock & Admin Panel** - Admin panel foundation, member and catalogue management, stock, CSV, business settings, and the member catalogue API
+- [ ] **Phase 3: Member App, Cart, Checkout & Orders** - The v5-style mobile app from login to placing orders, with stock reservation, admin order handling and notifications
+- [ ] **Phase 4: Payments, GST Invoices, Promotions & Dashboard** - Razorpay payment, credit option, GST invoice PDFs, banners and product of the day, dashboard and audit log
+- [ ] **Phase 5: Security Hardening & Deployment** - Security testing and fixes, release-build hardening, Contabo deployment with backups and monitoring, EAS build profiles and README
+
+## Phase Details
+
+### Phase 1: Foundation & Secure API Core
+**Goal**: A running backend where no API works without a valid login, with the full database schema and demo data in place, and tests that prove it.
+**Mode:** mvp
+**Depends on**: Nothing (first phase)
+**Requirements**: AUTH-03, SEC-01, SEC-02, SEC-05, SEC-08
+**Success Criteria** (what must be TRUE):
+  1. Calling any API route without a token returns 401. The only exceptions are `GET /health` and the signature-verified Razorpay webhook. A test walks every registered route and fails if a new route is reachable without a login.
+  2. Forged, expired, wrong-issuer and wrong-audience tokens are refused. A valid member token on any `/admin/*` route returns 403, while an admin token is accepted.
+  3. A member who still has a temporary password is refused on every API except change-password. After setting a new password of at least 10 characters, the flag clears and the other APIs work. Shorter passwords are rejected.
+  4. Under the production setting, `/docs` and `/openapi.json` are not served. Repeated requests hit a 429 rate limit. Error responses contain no stack traces or internals, and logs contain no passwords or tokens. A browser request from any origin other than the admin panel gets no CORS permission.
+  5. On a fresh local PostgreSQL, the migrations create every table from the schema, and the seed loads the demo catalogue (Premium Tea, Basmati Rice and others) and the demo member `ramesh`. `pytest` runs green against the real database.
+**Plans**: TBD
+
+### Phase 2: Catalogue, Stock & Admin Panel
+**Goal**: The owner can log into a custom-built admin panel, create and manage member accounts, build the catalogue with images, CSV and stock, and set business details. The member catalogue API is ready for the app.
+**Mode:** mvp
+**Depends on**: Phase 1
+**Requirements**: AUTH-01, AUTH-04, AUTH-05, AUTH-07, CAT-01, CAT-02, CAT-03, CAT-04, CAT-05, CAT-06, CAT-07, STK-01, ADM-02, INV-01
+**Success Criteria** (what must be TRUE):
+  1. An admin can log into the admin panel with the same login system, and a member account is refused entry. All screens use the same shared table, form, filter, image-upload, dialog and toast components.
+  2. An admin can create a member account (username, temporary password, business name, contact, phone, GSTIN, address, state), and there is no public sign-up path. The admin can deactivate a member, after which that member's already-issued login stops working on every API call. The admin can reset a member's password, which sets a new temporary password and forces a change again.
+  3. An admin can create, edit and deactivate categories and sub-categories with a sort order. They can create and edit products, upload an image (resized on the server), and set stock, with every change recorded as a stock movement. They can import and export products as CSV, and bad rows are reported with row-level errors.
+  4. Signed in as the demo member `ramesh`, the member catalogue API lists categories, then sub-categories, then products, in pages. The product detail shows name, SKU, images, unit and pack size, MOQ, quantity step, price ex-GST, MRP, GST rate and stock status. Searching a misspelling such as "basmti" finds Basmati Rice, and inactive items are hidden from the member but kept for old orders.
+  5. An admin can save business details in settings (legal name, GSTIN, address, state code, invoice prefix and alert e-mail).
+**Plans**: TBD
+**UI hint**: yes
+
+### Phase 3: Member App, Cart, Checkout & Orders
+**Goal**: Retailers use the v5-style mobile app to log in, browse, search, build a server-side cart and place orders with stock reserved. The owner sees and processes those orders and gets alerted.
+**Mode:** mvp
+**Depends on**: Phase 2
+**Requirements**: AUTH-02, AUTH-06, SEC-03, SEC-04, STK-02, STK-03, CART-01, CART-02, CART-03, CART-04, ORD-01, ORD-02, ORD-03, ORD-04, ORD-05, ORD-06, NTF-01, NTF-02, APP-01, APP-02, APP-03
+**Success Criteria** (what must be TRUE):
+  1. A member can log in on the phone with a username and password, is forced to set a new password on first login, and stays signed in after closing and reopening the app. The session lives in secure device storage.
+  2. The app has all the PRD screens: login, change password, home, categories and sub-categories, product list and search, product detail, cart, checkout, payment, confirmation, orders, order detail and account. The look matches prototype v5: orange-red gradient header with a white search bar, round category icons, ADD buttons on product cards, a floating green cart bar, a peach product-detail screen and a cream background. Steppers respect MOQ and step and show the line total live, and an out-of-stock product cannot be added. The payment screen shows the order total and payment status, and Phase 4 wires in Razorpay.
+  3. The cart lives on the server and survives logout and reinstall. It shows the server-calculated subtotal, GST and total: 24 Premium Tea + 24 Basmati Rice shows ₹4,680 + ₹234 GST = ₹4,914. A price or total changed in a captured request is ignored, and a quantity below the MOQ or off the step is refused.
+  4. A member confirms the delivery address (pre-filled, editable per order), adds notes and places the order. The server re-checks active status, price, MOQ, step and stock, and saves a snapshot. When two members order the last units at once, exactly one succeeds. A member can see their order history and details with status, cancel an order while it is still `placed` (which restores the stock), and reorder a past order into the cart. Another member's order ID returns 404.
+  5. An admin can list orders, filter them by status, member and date, open details and export CSV. They can move an order only through valid transitions (placed, confirmed, packed, dispatched, delivered, or cancelled). The member gets a push notification on each status change, the admin gets an e-mail for each new order, and the admin panel shows a new-orders counter.
+**Plans**: TBD
+**UI hint**: yes
+
+### Phase 4: Payments, GST Invoices, Promotions & Dashboard
+**Goal**: Members can pay for orders through Razorpay and receive correct GST invoices. The owner can run promotions and see a dashboard and a full audit trail.
+**Mode:** mvp
+**Depends on**: Phase 3
+**Requirements**: PAY-01, PAY-02, PAY-03, PAY-04, INV-02, INV-03, INV-04, PRM-01, PRM-02, PRM-03, ADM-01, ADM-03
+**Success Criteria** (what must be TRUE):
+  1. A member can pay for an order through Razorpay checkout in test mode (UPI, card, net banking). The backend creates the Razorpay order. The order becomes `paid` only after the server verifies the signature or a signed webhook. A forged signature is refused, a duplicate webhook is ignored, and a failed payment shows as failed.
+  2. The payment status (pending, paid, failed, refunded) is visible to the member and the admin. An admin can switch "pay later on credit" on for a member. It is off by default, and a credit order is recorded as unpaid for offline settlement.
+  3. A GST tax invoice PDF is created for each paid order (or each confirmed credit order), with HSN codes, per-line GST and the amount in words. It splits into CGST+SGST when buyer and seller states match, otherwise IGST. Numbers run in sequence with no gaps within each financial year (for example `INV/2026-27/0001`). A member can download their own invoices from the app, never another member's, and an admin can download any.
+  4. An admin can manage home banners (image, title, link to a product or category, dates, order, on/off) and set a product of the day and featured products with optional discount labels. The app home screen loads banners, product of the day, featured products and categories from one `/home` call and shows only the active, in-date items.
+  5. The admin dashboard shows orders today, pending orders, new orders and recent orders. The audit log screen lists every admin change (actor, action, entity, details, time) and can be filtered. A test confirms that every mutating admin route writes an audit entry.
+**Plans**: TBD
+**UI hint**: yes
+
+### Phase 5: Security Hardening & Deployment
+**Goal**: The app withstands the mentor's interception and decompile tests and is ready to run on the Contabo VPS with HTTPS, backups and monitoring. Android and iOS builds can be produced from documented profiles.
+**Mode:** mvp
+**Depends on**: Phase 4
+**Requirements**: SEC-06, SEC-07, OPS-01, OPS-02, OPS-03, OPS-04
+**Success Criteria** (what must be TRUE):
+  1. Decompiling the release Android build and inspecting the admin build finds no Supabase service key, Razorpay secret or database password. The MobSF scan, pip-audit and npm audit show no unresolved high-severity findings, and each remaining finding is fixed or recorded with a decision.
+  2. The Android release build has cleartext traffic disabled, app backup disabled and debugging off. A request captured through an intercepting proxy and replayed without a token is refused, and a captured request with a changed price is ignored.
+  3. The deployment (api, postgres and caddy) comes up with automatic HTTPS. Postgres is not reachable from the internet, and the firewall allows only ports 22, 80 and 443. On the live server, `https://api.<domain>/health` returns ok and every other route returns 401.
+  4. A nightly encrypted backup of the database and media is copied off the server, and a restore into a fresh database produces matching data (documented and tested once).
+  5. Services restart automatically after a failure, errors are reported to Sentry, and EAS build profiles exist for an Android APK and an iOS TestFlight build. A README explains local setup and how to run each part.
+**Plans**: TBD
+
+## Progress
+
+**Execution Order:**
+Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
+
+| Phase | Plans Complete | Status | Completed |
+|-------|----------------|--------|-----------|
+| 1. Foundation & Secure API Core | 0/TBD | Not started | - |
+| 2. Catalogue, Stock & Admin Panel | 0/TBD | Not started | - |
+| 3. Member App, Cart, Checkout & Orders | 0/TBD | Not started | - |
+| 4. Payments, GST Invoices, Promotions & Dashboard | 0/TBD | Not started | - |
+| 5. Security Hardening & Deployment | 0/TBD | Not started | - |
