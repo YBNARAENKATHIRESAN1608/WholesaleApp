@@ -7,7 +7,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import text
 
-from app.core.dbsecurity import LOCKDOWN_ROLES, lockdown_violations
+from app.core.dbsecurity import LOCKDOWN_ROLES, RELATION_KINDS, lockdown_violations
 from app.models import Base
 from tests import dbutil
 
@@ -128,6 +128,110 @@ def test_lockdown_check_reports_unlocked_table_and_grants(db_engine, db_schema):
     assert any("zz_unlocked" in p and "row level security" in p for p in problems)
     if "anon" in roles:
         assert any("products" in p and "anon" in p for p in problems)
+
+
+def _api_roles(conn) -> set[str]:
+    return {
+        row[0]
+        for row in conn.execute(
+            text("SELECT rolname FROM pg_roles WHERE rolname = ANY(:r)"),
+            {"r": list(LOCKDOWN_ROLES)},
+        )
+    }
+
+
+def test_lockdown_check_covers_every_exposable_relation_kind():
+    # Foreign tables cannot be created in the test database without installing an FDW
+    # extension, so their coverage is pinned here: they go through the same query as views.
+    assert set(RELATION_KINDS) == {"r", "p", "v", "m", "f"}
+    assert RELATION_KINDS["f"] == "foreign table"
+
+
+def test_lockdown_check_reports_views_matviews_and_column_grants(db_engine, db_schema):
+    with db_engine.connect() as conn:
+        assert _api_roles(conn) == set(LOCKDOWN_ROLES)  # a Supabase database
+        try:
+            conn.execute(text("CREATE VIEW zz_view AS SELECT id, price FROM products"))
+            conn.execute(text("CREATE MATERIALIZED VIEW zz_matview AS SELECT id FROM products"))
+            conn.execute(text("GRANT SELECT ON zz_view TO anon"))
+            conn.execute(text("GRANT SELECT ON zz_matview TO authenticated"))
+            conn.execute(text("GRANT SELECT (gstin) ON profiles TO authenticated"))
+            conn.execute(text("GRANT UPDATE (price) ON products TO service_role"))
+            problems = lockdown_violations(conn, db_schema)
+        finally:
+            conn.rollback()
+        assert lockdown_violations(conn, db_schema) == []
+        conn.rollback()
+
+    assert "view zz_view: role anon holds privileges" in problems
+    assert "materialized view zz_matview: role authenticated holds privileges" in problems
+    assert "table profiles: role authenticated holds column privileges" in problems
+    assert "table products: role service_role holds column privileges" in problems
+
+
+def test_lockdown_check_reports_executable_functions(db_engine, db_schema):
+    with db_engine.connect() as conn:
+        try:
+            conn.execute(
+                text("CREATE FUNCTION zz_fn() RETURNS integer LANGUAGE sql AS 'SELECT 1'")
+            )
+            granted = lockdown_violations(conn, db_schema)  # PUBLIC can execute by default
+            conn.execute(text("REVOKE EXECUTE ON FUNCTION zz_fn() FROM PUBLIC"))
+            revoked = lockdown_violations(conn, db_schema)
+            conn.execute(text("GRANT EXECUTE ON FUNCTION zz_fn() TO authenticated"))
+            regranted = lockdown_violations(conn, db_schema)
+        finally:
+            conn.rollback()
+
+    function_problems = [p for p in granted if "zz_fn()" in p]
+    assert {p.split(": role ", 1)[1] for p in function_problems} == {
+        f"{role} can execute it" for role in LOCKDOWN_ROLES
+    }
+    assert revoked == []
+    assert [p for p in regranted if "zz_fn()" in p] == [
+        next(p for p in function_problems if "role authenticated" in p)
+    ]
+
+
+def test_lockdown_check_reports_default_privileges_of_any_grantor(db_engine, db_schema):
+    expected = (
+        f"default privileges (r) set by anon for {db_schema}: role authenticated still granted"
+    )
+    with db_engine.connect() as conn:
+        try:
+            conn.execute(
+                text(
+                    f'ALTER DEFAULT PRIVILEGES FOR ROLE anon IN SCHEMA "{db_schema}" '
+                    "GRANT SELECT ON TABLES TO authenticated"
+                )
+            )
+            schema_level = lockdown_violations(conn, db_schema)
+            # Ignoring a grantor only works for roles this connection cannot act for.
+            ignored = lockdown_violations(
+                conn, db_schema, ignored_default_acl_grantors=("anon",)
+            )
+        finally:
+            conn.rollback()
+        try:
+            # Global default privileges (no IN SCHEMA) apply to this schema too. Rolled back.
+            conn.execute(
+                text(
+                    "ALTER DEFAULT PRIVILEGES FOR ROLE anon "
+                    "GRANT SELECT ON TABLES TO authenticated"
+                )
+            )
+            global_level = lockdown_violations(conn, db_schema)
+        finally:
+            conn.rollback()
+        assert lockdown_violations(conn, db_schema) == []
+        conn.rollback()
+
+    assert expected in schema_level
+    assert expected in ignored
+    assert (
+        "default privileges (r) set by anon for all schemas: role authenticated still granted"
+        in global_level
+    )
 
 
 # ---- (d) ids and timestamps -------------------------------------------------------------

@@ -31,6 +31,11 @@ from app.models import Base  # noqa: E402
 
 TIMEOUT = 10
 LOCKED_TABLES = ("profiles", "products", "orders")
+# Supabase's internal superuser keeps default privileges in `public` that grant new objects to
+# anon/authenticated/service_role. The backend's role (postgres) is not a member of it, so they
+# cannot be revoked from here; lockdown_violations still reports them if that ever changes, and
+# every object such a role creates in `public` is caught by the object-level checks.
+PLATFORM_DEFAULT_ACL_GRANTORS = ("supabase_admin",)
 
 
 class CheckFailed(Exception):
@@ -199,7 +204,9 @@ class Checker:
         engine = make_engine(self.settings.DATABASE_URL, "public", poolclass=NullPool)
         try:
             with engine.connect() as conn:
-                problems = lockdown_violations(conn, "public")
+                problems = lockdown_violations(
+                    conn, "public", ignored_default_acl_grantors=PLATFORM_DEFAULT_ACL_GRANTORS
+                )
                 present = {
                     row[0]
                     for row in conn.execute(

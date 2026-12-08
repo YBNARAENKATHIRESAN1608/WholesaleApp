@@ -53,6 +53,13 @@ been applied; add a new one instead.
 All 17 tables are locked against Supabase's public REST API: row level security is on, there
 are no policies and no access is granted to the `anon`, `authenticated` or `service_role`
 roles. Only this backend (which connects as the table owner) can read or write them.
+The lock-down check (`backend\app\core\dbsecurity.py`, run by the tests and by
+`check_supabase.py`) also refuses any view, materialized view or foreign table, any
+column-level grant, any function the API roles can execute, and any default privileges (from
+any role, for the schema or for all schemas) that would hand new objects to them. The only
+exception is Supabase's own `supabase_admin` role: its default privileges in `public` cannot be
+changed by our database user, so `check_supabase.py` skips them (anything it creates is still
+caught by the object checks).
 
 ## 4. Load the demo data (seed)
 
