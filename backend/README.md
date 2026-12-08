@@ -101,6 +101,34 @@ backend\.venv\Scripts\python -m uvicorn app.main:create_app --factory --app-dir 
 Open `http://localhost:8000/health` in a browser. It shows `{"status":"ok"}`. Every API
 address that needs a login (for example `/me`) answers `401` without a valid login. Stop the server with Ctrl+C.
 
+### Changing a password: `POST /me/password` (contract for the apps)
+
+Request body (JSON), sent with the member's `Authorization: Bearer <access token>`:
+
+```json
+{"current_password": "<the password they signed in with>", "new_password": "<10 to 72 bytes>"}
+```
+
+The current password is checked first with a real sign-in for the caller's own account, so a
+stolen access token alone can never change a password. Then the password is replaced, the
+"must change password" flag is cleared, and every **other** session of the account is signed
+out (their refresh tokens are revoked). The session that made the change keeps working.
+Access tokens that were already handed out elsewhere stay valid until they expire (Supabase
+access tokens are self-contained and live at most the project's JWT expiry, 1 hour by default).
+
+| Status | `code` | Meaning for the app |
+|---|---|---|
+| 204 | (no body) | Changed. Keep the current session. |
+| 401 | `not_authenticated` / `invalid_token` | Sign in again. |
+| 403 | `account_inactive` | The account is disabled. |
+| 403 | `invalid_current_password` | The current password is wrong. Ask again. |
+| 422 | `validation_error` | A field is missing, or a password is too short or too long. |
+| 429 | `rate_limited` | Too many attempts (5 per minute per user by default). Wait. |
+| 502 | `password_update_failed` | The auth service failed. Nothing changed; try later. |
+
+Every other route answers `403 password_change_required` until a member who was given a
+temporary password has changed it.
+
 ## 6. Run the tests
 
 ```powershell

@@ -6,12 +6,13 @@ import logging
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Request, Response
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from app.core.auth import authenticate, get_current_user
+from app.core.auth import authenticate, bearer, get_current_user
 from app.core.errors import ApiError
 from app.core.ratelimit import enforce_password_rate_limit
-from app.services.auth_admin import AuthAdminError
+from app.services.auth_admin import AuthAdminError, AuthAdminRateLimited, member_email
 from app.services.profiles import Principal, ProfileRepository, get_profile_repository
 
 logger = logging.getLogger(__name__)
@@ -52,14 +53,20 @@ def read_me(
 
 
 class PasswordChangeIn(BaseModel):
+    current_password: str = Field(min_length=1, max_length=MAX_PASSWORD_BYTES)
     new_password: str = Field(min_length=10, max_length=MAX_PASSWORD_BYTES)
 
-    @field_validator("new_password")
+    @field_validator("current_password", "new_password")
     @classmethod
     def _within_bcrypt_limit(cls, value: str) -> str:
         if len(value.encode("utf-8")) > MAX_PASSWORD_BYTES:
             raise ValueError(f"Password must be at most {MAX_PASSWORD_BYTES} bytes")
         return value
+
+
+def _upstream_failed() -> ApiError:
+    # Nothing from the upstream error is passed on, and the flag stays set.
+    return ApiError(502, "Password update failed", "password_update_failed")
 
 
 @password_router.post("/password", status_code=204)
@@ -68,13 +75,41 @@ def change_password(
     request: Request,
     principal: Principal = Depends(authenticate),
     _rate_limit: None = Depends(enforce_password_rate_limit),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer),
     repo: ProfileRepository = Depends(get_profile_repository),
 ) -> Response:
+    """Replace the caller's password (CR-01).
+
+    1. The current password is checked first with a real sign-in for the caller's own account
+       (Supabase password grant with the anon key; the local store in local mode), so a stolen
+       access token alone cannot take the account over.
+    2. The password is changed, then the must-change flag is cleared.
+    3. Every other session of the caller is signed out (their refresh tokens are revoked).
+       Access tokens already issued stay valid until they expire; a failure here is logged and
+       does not undo the change.
+    """
+    auth_admin = request.app.state.auth_admin
     try:
-        request.app.state.auth_admin.update_password(principal.user_id, body.new_password)
+        verified = auth_admin.verify_password(
+            member_email(principal.username), body.current_password
+        )
+    except AuthAdminRateLimited:
+        raise ApiError(429, "Too many requests", "rate_limited") from None
     except AuthAdminError:
-        # Nothing from the upstream error is passed on, and the flag stays set.
-        raise ApiError(502, "Password update failed", "password_update_failed") from None
+        raise _upstream_failed() from None
+    if verified != principal.user_id:
+        raise ApiError(403, "Current password is wrong", "invalid_current_password")
+
+    try:
+        auth_admin.update_password(principal.user_id, body.new_password)
+    except AuthAdminError:
+        raise _upstream_failed() from None
     repo.mark_password_changed(principal.user_id)
     logger.info("Password changed for user %s", principal.user_id)
+
+    if credentials is not None:
+        try:
+            auth_admin.revoke_other_sessions(credentials.credentials)
+        except AuthAdminError:
+            logger.warning("Other sessions of user %s could not be revoked", principal.user_id)
     return Response(status_code=204)

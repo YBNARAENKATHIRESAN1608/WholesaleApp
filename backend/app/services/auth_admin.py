@@ -41,12 +41,24 @@ class AuthAdminUserExists(AuthAdminError):
     """An account with this e-mail already exists."""
 
 
+class AuthAdminRateLimited(AuthAdminError):
+    """The auth backend throttled the request (HTTP 429)."""
+
+
 class AuthAdmin(Protocol):
     def create_user(self, email: str, password: str) -> UUID: ...
 
     def update_password(self, user_id: UUID, password: str) -> None: ...
 
     def find_user_id(self, email: str) -> UUID | None: ...
+
+    def verify_password(self, email: str, password: str) -> UUID | None:
+        """The account id when ``password`` is the account's current password, else None."""
+        ...
+
+    def revoke_other_sessions(self, access_token: str) -> None:
+        """Sign out every session of the token's user except the token's own session."""
+        ...
 
 
 # ---- local (offline) -----------------------------------------------------------------------
@@ -134,6 +146,9 @@ class LocalAuthAdmin:
             return UUID(user_id)
         return None
 
+    def revoke_other_sessions(self, access_token: str) -> None:
+        """Nothing to revoke: local-mode tokens are stateless and there are no refresh tokens."""
+
 
 # ---- Supabase ------------------------------------------------------------------------------
 
@@ -141,26 +156,54 @@ _PAGE_SIZE = 200
 _MAX_PAGES = 1000
 
 
+def _key_headers(key: str) -> dict[str, str]:
+    # Legacy JWT-format keys (eyJ...) go in both headers; new sb_ keys only in apikey.
+    headers = {"apikey": key}
+    if key.startswith("eyJ"):
+        headers["Authorization"] = f"Bearer {key}"
+    return headers
+
+
 class SupabaseAuthAdmin:
     def __init__(
-        self, base_url: str, service_key: str, client: httpx.Client | None = None
+        self,
+        base_url: str,
+        service_key: str,
+        client: httpx.Client | None = None,
+        *,
+        anon_key: str | None = None,
     ) -> None:
         self._base = base_url.rstrip("/")
         self._client = client or httpx.Client(timeout=10)
-        # Legacy JWT-format keys (eyJ...) go in both headers; new sb_secret_ keys only in apikey.
-        self._headers = {"apikey": service_key}
-        if service_key.startswith("eyJ"):
-            self._headers["Authorization"] = f"Bearer {service_key}"
+        self._headers = _key_headers(service_key)
+        # The anon (publishable) key is what a member's own app would use: password sign-in
+        # and sign-out run with it, never with the service key.
+        self._anon_key = anon_key or None
 
     def _request(
-        self, method: str, path: str, template: str, **kwargs
+        self,
+        method: str,
+        path: str,
+        template: str,
+        *,
+        headers: dict[str, str] | None = None,
+        **kwargs,
     ) -> httpx.Response:
         try:
             return self._client.request(
-                method, f"{self._base}{path}", headers=self._headers, **kwargs
+                method, f"{self._base}{path}", headers=headers or self._headers, **kwargs
             )
         except httpx.HTTPError as exc:
             raise AuthAdminError(f"{method} {template} failed: {type(exc).__name__}") from None
+
+    def _anon_headers(self, template: str, bearer: str | None = None) -> dict[str, str]:
+        """Anon-key headers; ``bearer`` (a user's access token) replaces any key bearer."""
+        if self._anon_key is None:
+            raise AuthAdminError(f"{template} needs SUPABASE_ANON_KEY")
+        headers = _key_headers(self._anon_key)
+        if bearer is not None:
+            headers["Authorization"] = f"Bearer {bearer}"
+        return headers
 
     @staticmethod
     def _fail(method: str, template: str, status: int) -> AuthAdminError:
@@ -215,6 +258,60 @@ class SupabaseAuthAdmin:
                     return UUID(user["id"])
         return None
 
+    def verify_password(self, email: str, password: str) -> UUID | None:
+        """Check a password with a real password sign-in (anon key), as the member's app would.
+
+        The throwaway session this creates is signed out again straight away (best effort).
+        HTTP 400 is Supabase's answer to wrong credentials; it returns None.
+        """
+        template = "/auth/v1/token?grant_type=password"
+        response = self._request(
+            "POST",
+            "/auth/v1/token",
+            template,
+            headers=self._anon_headers(template),
+            params={"grant_type": "password"},
+            json={"email": email, "password": password},
+        )
+        if response.status_code == 400:
+            return None
+        if response.status_code == 429:
+            raise AuthAdminRateLimited(f"POST {template} was rate limited")
+        if not response.is_success:
+            raise self._fail("POST", template, response.status_code)
+        try:
+            body = response.json()
+            user_id = UUID(body["user"]["id"])
+            access_token = body["access_token"]
+        except (KeyError, ValueError, TypeError):
+            raise AuthAdminError(f"POST {template} returned an unexpected body") from None
+        if isinstance(access_token, str) and access_token:
+            try:
+                self._logout(access_token, "local")
+            except AuthAdminError:
+                pass  # the session only lives until its refresh token is used or expires
+        return user_id
+
+    def revoke_other_sessions(self, access_token: str) -> None:
+        """``POST /auth/v1/logout?scope=others`` with the caller's own access token.
+
+        Revokes the refresh tokens of every other session of that user. Access tokens already
+        issued stay valid until they expire (they are stateless JWTs).
+        """
+        self._logout(access_token, "others")
+
+    def _logout(self, access_token: str, scope: str) -> None:
+        template = f"/auth/v1/logout?scope={scope}"
+        response = self._request(
+            "POST",
+            "/auth/v1/logout",
+            template,
+            headers=self._anon_headers(template, bearer=access_token),
+            params={"scope": scope},
+        )
+        if not response.is_success:
+            raise self._fail("POST", template, response.status_code)
+
 
 def _safe_message(response: httpx.Response) -> str:
     """Lower-cased error text used only for matching; never stored or logged."""
@@ -236,4 +333,12 @@ def build_auth_admin(settings: Settings) -> AuthAdmin:
             "SUPABASE_SERVICE_ROLE_KEY is required when AUTH_MODE=supabase "
             "(see backend/.env.example)"
         )
-    return SupabaseAuthAdmin(settings.SUPABASE_URL or "", key.get_secret_value())
+    anon = settings.SUPABASE_ANON_KEY
+    if anon is None or not anon.get_secret_value():
+        raise RuntimeError(
+            "SUPABASE_ANON_KEY is required when AUTH_MODE=supabase: POST /me/password checks "
+            "the current password with a real sign-in (see backend/.env.example)"
+        )
+    return SupabaseAuthAdmin(
+        settings.SUPABASE_URL or "", key.get_secret_value(), anon_key=anon.get_secret_value()
+    )

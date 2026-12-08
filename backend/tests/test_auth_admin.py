@@ -8,16 +8,21 @@ from uuid import UUID, uuid4
 import httpx
 import pytest
 
+from app.core.config import Settings
 from app.services.auth_admin import (
     AuthAdminError,
+    AuthAdminRateLimited,
     AuthAdminUserExists,
     LocalAuthAdmin,
     SupabaseAuthAdmin,
+    build_auth_admin,
     member_email,
 )
 
 LEGACY_KEY = "eyJtest.key.value"
 NEW_KEY = "sb_secret_dummy"
+ANON_KEY = "sb_publishable_dummy"
+USER_TOKEN = "user.access.token"
 BASE = "https://example.supabase.co"
 
 
@@ -70,9 +75,9 @@ def test_local_update_unknown_user_fails(tmp_path):
 # ---- supabase ------------------------------------------------------------------------------
 
 
-def make_admin(handler, key=LEGACY_KEY):
+def make_admin(handler, key=LEGACY_KEY, anon_key=ANON_KEY):
     client = httpx.Client(transport=httpx.MockTransport(handler))
-    return SupabaseAuthAdmin(BASE + "/", key, client=client)
+    return SupabaseAuthAdmin(BASE + "/", key, client=client, anon_key=anon_key)
 
 
 def test_create_user_request_shape_legacy_key():
@@ -183,3 +188,106 @@ def test_network_errors_become_auth_admin_errors_without_details():
     with pytest.raises(AuthAdminError) as info:
         make_admin(handler).find_user_id("a@members.invalid")
     assert LEGACY_KEY not in str(info.value)
+
+
+# ---- CR-01: current-password check and session revocation ---------------------------------
+
+
+def test_verify_password_signs_in_with_the_anon_key_then_drops_that_session():
+    seen = []
+    user_id = uuid4()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path == "/auth/v1/token":
+            return httpx.Response(
+                200, json={"access_token": "throwaway.session.token", "user": {"id": str(user_id)}}
+            )
+        return httpx.Response(204)
+
+    admin = make_admin(handler)
+    assert admin.verify_password("a@members.invalid", "current-pw") == user_id
+    sign_in, logout = seen
+    assert sign_in.method == "POST"
+    assert sign_in.url.path == "/auth/v1/token"
+    assert sign_in.url.params["grant_type"] == "password"
+    assert json.loads(sign_in.content) == {"email": "a@members.invalid", "password": "current-pw"}
+    assert sign_in.headers["apikey"] == ANON_KEY  # never the service key
+    assert LEGACY_KEY not in str(sign_in.headers)
+    assert logout.url.path == "/auth/v1/logout"
+    assert logout.url.params["scope"] == "local"
+    assert logout.headers["authorization"] == "Bearer throwaway.session.token"
+
+
+def test_verify_password_wrong_credentials_is_none():
+    admin = make_admin(
+        lambda r: httpx.Response(400, json={"error_code": "invalid_credentials"})
+    )
+    assert admin.verify_password("a@members.invalid", "wrong") is None
+
+
+def test_verify_password_ignores_a_failed_throwaway_logout():
+    user_id = uuid4()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/auth/v1/token":
+            return httpx.Response(200, json={"access_token": "t", "user": {"id": str(user_id)}})
+        return httpx.Response(500)
+
+    assert make_admin(handler).verify_password("a@members.invalid", "pw") == user_id
+
+
+def test_verify_password_upstream_errors():
+    with pytest.raises(AuthAdminRateLimited):
+        make_admin(lambda r: httpx.Response(429)).verify_password("a@members.invalid", "pw")
+    for response in (httpx.Response(500), httpx.Response(200, json={"user": {}})):
+        with pytest.raises(AuthAdminError) as info:
+            make_admin(lambda r, resp=response: resp).verify_password("a@members.invalid", "pw")
+        assert not isinstance(info.value, AuthAdminRateLimited)
+
+
+def test_verify_password_without_an_anon_key_fails_closed():
+    calls = []
+    admin = make_admin(lambda r: calls.append(r) or httpx.Response(200), anon_key=None)
+    with pytest.raises(AuthAdminError):
+        admin.verify_password("a@members.invalid", "pw")
+    assert calls == []
+
+
+def test_revoke_other_sessions_uses_the_callers_token_with_scope_others():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(204)
+
+    make_admin(handler).revoke_other_sessions(USER_TOKEN)
+    (request,) = seen
+    assert request.method == "POST"
+    assert request.url.path == "/auth/v1/logout"
+    assert request.url.params["scope"] == "others"
+    assert request.headers["authorization"] == f"Bearer {USER_TOKEN}"
+    assert request.headers["apikey"] == ANON_KEY
+
+
+def test_revoke_other_sessions_failure_is_an_error_without_the_token():
+    with pytest.raises(AuthAdminError) as info:
+        make_admin(lambda r: httpx.Response(401)).revoke_other_sessions(USER_TOKEN)
+    assert USER_TOKEN not in str(info.value)
+
+
+def test_local_revoke_other_sessions_is_a_no_op(tmp_path):
+    LocalAuthAdmin(tmp_path / "users.json").revoke_other_sessions("anything")
+
+
+def test_build_auth_admin_requires_the_anon_key_in_supabase_mode():
+    base = {
+        "ENV": "development",
+        "AUTH_MODE": "supabase",
+        "SUPABASE_URL": BASE,
+        "SUPABASE_SERVICE_ROLE_KEY": NEW_KEY,
+    }
+    with pytest.raises(RuntimeError, match="SUPABASE_ANON_KEY"):
+        build_auth_admin(Settings(_env_file=None, **base))
+    admin = build_auth_admin(Settings(_env_file=None, SUPABASE_ANON_KEY=ANON_KEY, **base))
+    assert isinstance(admin, SupabaseAuthAdmin)

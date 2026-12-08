@@ -6,11 +6,11 @@ import io
 import logging
 
 import pytest
-from app.core.logging import RedactingFormatter, configure_logging, redact
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app.core.config import Settings
+from app.core.logging import RedactingFormatter, configure_logging, redact
 from app.main import create_app
 from app.services.auth_admin import member_email
 from tests.fakes import InMemoryProfileRepository, add_profile, use_fake_repo
@@ -23,6 +23,8 @@ PRODUCTION = {
     "ADMIN_ORIGIN": "https://admin.example.com",
 }
 NEW_PASSWORD = "SuperSecret#2026"
+CURRENT_PASSWORD = "Temp@12345"
+PASSWORD_BODY = {"current_password": CURRENT_PASSWORD, "new_password": NEW_PASSWORD}
 DOCS_PATHS = ("/docs", "/redoc", "/openapi.json")
 
 
@@ -120,9 +122,10 @@ def test_password_route_has_its_own_stricter_limit(make_app, make_token, repo, m
     use_fake_repo(app, repo)
     client = TestClient(app)
     headers = _bearer(make_token(member_id))
-    body = {"new_password": NEW_PASSWORD}
-    assert client.post("/me/password", json=body, headers=headers).status_code in {204, 502}
-    assert client.post("/me/password", json=body, headers=headers).status_code in {204, 502}
+    body = PASSWORD_BODY
+    # No auth account behind the fake profile: 403 invalid_current_password, but counted.
+    assert client.post("/me/password", json=body, headers=headers).status_code != 429
+    assert client.post("/me/password", json=body, headers=headers).status_code != 429
     response = client.post("/me/password", json=body, headers=headers)
     assert response.status_code == 429
     assert response.json() == {"detail": "Too many requests", "code": "rate_limited"}
@@ -133,7 +136,7 @@ def test_password_limit_is_per_user(make_app, make_token, repo, member_id):
     app = make_app(RATE_LIMIT_PASSWORD="1/minute")
     use_fake_repo(app, repo)
     client = TestClient(app)
-    body = {"new_password": NEW_PASSWORD}
+    body = PASSWORD_BODY
     first = client.post("/me/password", json=body, headers=_bearer(make_token(member_id)))
     assert first.status_code != 429
     again = client.post("/me/password", json=body, headers=_bearer(make_token(member_id)))
@@ -145,7 +148,7 @@ def test_password_limit_is_per_user(make_app, make_token, repo, member_id):
 def test_password_attempts_without_a_token_do_not_consume_a_users_budget(make_app):
     client = TestClient(make_app(RATE_LIMIT_PASSWORD="1/minute"))
     for _ in range(3):
-        assert client.post("/me/password", json={"new_password": NEW_PASSWORD}).status_code == 401
+        assert client.post("/me/password", json=PASSWORD_BODY).status_code == 401
 
 
 # ---- generic errors ---------------------------------------------------------------------
@@ -278,7 +281,7 @@ def test_uvicorn_handlers_are_wrapped(restore_logging):
 def test_password_change_leaves_no_secret_in_the_log(
     make_app, make_token, repo, local_auth_admin, restore_logging
 ):
-    user_id = local_auth_admin.create_user(member_email("ramesh"), "Temp@12345")
+    user_id = local_auth_admin.create_user(member_email("ramesh"), CURRENT_PASSWORD)
     add_profile(repo, user_id=user_id, username="ramesh", must_change_password=True)
     app = make_app()
     use_fake_repo(app, repo)
@@ -287,7 +290,7 @@ def test_password_change_leaves_no_secret_in_the_log(
 
     token = make_token(user_id)
     response = TestClient(app).post(
-        "/me/password", json={"new_password": NEW_PASSWORD}, headers=_bearer(token)
+        "/me/password", json=PASSWORD_BODY, headers=_bearer(token)
     )
     assert response.status_code == 204
 
@@ -295,7 +298,7 @@ def test_password_change_leaves_no_secret_in_the_log(
     assert str(user_id) in output  # the audit line is there ...
     assert token not in output  # ... but no credentials
     assert NEW_PASSWORD not in output
-    assert "Temp@12345" not in output
+    assert CURRENT_PASSWORD not in output
 
 
 # ---- CORS -------------------------------------------------------------------------------
