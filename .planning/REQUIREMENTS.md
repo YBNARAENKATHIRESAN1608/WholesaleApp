@@ -18,7 +18,7 @@
 
 ### Security
 
-- [ ] **SEC-01**: Every API route requires a valid Supabase JWT (signature, expiry, issuer and audience checked) except `GET /health` and the signature-verified Razorpay webhook. This is enforced at the router level, and a test fails if any route is reachable without a token.
+- [x] **SEC-01**: Every API route requires a valid Supabase JWT (signature, expiry, issuer and audience checked) except `GET /health` and the signature-verified Razorpay webhook. This is enforced at the router level, and a test fails if any route is reachable without a token.
 - [ ] **SEC-02**: Every `/admin/*` route returns 403 for non-admin users.
 - [ ] **SEC-03**: A member can read or modify only their own cart, orders, payments and invoices. Requests for another member's records return 404.
 - [ ] **SEC-04**: Prices, totals, GST, stock and payment status are always computed on the server. Values sent by the client are ignored.
@@ -157,7 +157,7 @@
 | AUTH-05 | Phase 2 | Pending |
 | AUTH-06 | Phase 3 | Pending |
 | AUTH-07 | Phase 2 | Pending |
-| SEC-01 | Phase 1 | Pending |
+| SEC-01 | Phase 1 | Complete |
 | SEC-02 | Phase 1 | Pending |
 | SEC-03 | Phase 3 | Pending |
 | SEC-04 | Phase 3 | Pending |

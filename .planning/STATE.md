@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 1
 current_phase_name: Foundation & Secure API Core
 status: executing
-stopped_at: Roadmap created; ready to plan Phase 1
-last_updated: "2026-12-08T16:19:08.427Z"
+stopped_at: Completed 01-01-PLAN.md
+last_updated: "2026-12-08T17:14:46.512Z"
 last_activity: 2026-12-08
 last_activity_desc: Phase 1 execution started
-state_head: 96394fee46ab75432f4a00f7b510d47499af5b5b
+state_head: 077da524393a45825f8358c182b59412b3f5131e
 progress:
   total_phases: 5
   completed_phases: 0
   total_plans: 3
-  completed_plans: 0
+  completed_plans: 1
   percent: 0
 ---
 
@@ -28,8 +28,8 @@ See: .planning/PROJECT.md (updated 2026-12-08)
 ## Current Position
 
 Phase: 1 (Foundation & Secure API Core) — EXECUTING
-Plan: 1 of 3
-Status: Executing Phase 1
+Plan: 2 of 3
+Status: Ready to execute
 Last activity: 2026-12-08 — Phase 1 execution started
 
 Progress: [░░░░░░░░░░] 0%
@@ -52,6 +52,11 @@ Progress: [░░░░░░░░░░] 0%
 - Trend: -
 
 *Updated after each plan completion*
+**Per-Plan Metrics:**
+
+| Plan | Duration | Tasks | Files |
+|------|----------|-------|-------|
+| Phase 01 P01 | 1 session | 3 tasks | 39 files |
 
 ## Accumulated Context
 
@@ -65,6 +70,9 @@ Recent decisions affecting current work:
 - [Roadmap]: The audit-log write helper is built in Phase 2 so every admin change is logged from then on. The browse screen (ADM-03) closes in Phase 4.
 - [Roadmap]: The `/home` contract is fixed in Phase 3 with empty promo arrays. Phase 4 fills the promotions in (PRM-03).
 - [Roadmap]: Phases are built against mock auth, Razorpay test mode and fake push and e-mail clients. Real-key wiring is a checkpoint, not a blocker.
+- [Phase 01]: ENV defaults to production; production refuses AUTH_MODE=local (fail-closed)
+- [Phase 01]: Custom RemoteJWKSProvider: 600s cache cap, 60s unknown-kid cooldown, single-flight, failure cooldown, refreshing reset in finally
+- [Phase 01]: Revision 0001 frozen and applied live; downgrades refused for every non-test_ schema
 
 ### Pending Todos
 
@@ -89,6 +97,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-08
-Stopped at: Roadmap created; ready to plan Phase 1
+Last session: 2026-12-08T17:14:46.416Z
+Stopped at: Completed 01-01-PLAN.md
 Resume file: None
