@@ -16,7 +16,12 @@ The build starts with a secure backend core where nothing works without a valid 
   - Phase 3: Expo account and an EAS development build for the phone, plus an SMTP sender (Gmail app password or Brevo) and the alert e-mail address.
   - Phase 4: Razorpay test keys and webhook URL, plus the business details for invoices (legal name, GSTIN, address, state, prefix).
   - Phase 5: Contabo VPS login (SSH), domain, off-server backup store, Sentry DSN, and an Apple Developer account for iOS.
-- **Real PostgreSQL from the start.** Install PostgreSQL natively on Windows at the start of Phase 1 (no Docker on the dev PC, no SQLite). `pg_trgm` search and row-lock stock tests need the real thing.
+- **Supabase-hosted PostgreSQL (user decision 2026-12-08).**
+  - No local PostgreSQL on the dev PC. The backend connects to the Supabase project's Postgres through the pooler URI, with SSL.
+  - Our tables live in `public` with Row Level Security on and no policies, so only FastAPI can reach them.
+  - Tests use a separate schema.
+  - `pg_trgm` and row locks work as normal.
+  - `DATABASE_URL` is the only setting to change if production later moves to Postgres on Contabo.
 - **Parallel streams inside each phase.** The first plan of a phase fixes the API contract (Pydantic and OpenAPI schemas). After that, backend, admin and mobile plans run in parallel.
 - **Cross-phase threads (kept out of the requirement mapping, but planned in):**
   - The audit-log write helper is built in Phase 2, so every admin change from Phase 2 onward is logged. The browse screen and a sweep test follow in Phase 4.
@@ -51,7 +56,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   2. Forged, expired, wrong-issuer and wrong-audience tokens are refused. A valid member token on any `/admin/*` route returns 403, while an admin token is accepted.
   3. A member who still has a temporary password is refused on every API except change-password. After setting a new password of at least 10 characters, the flag clears and the other APIs work. Shorter passwords are rejected.
   4. Under the production setting, `/docs` and `/openapi.json` are not served. Repeated requests hit a 429 rate limit. Error responses contain no stack traces or internals, and logs contain no passwords or tokens. A browser request from any origin other than the admin panel gets no CORS permission.
-  5. On a fresh local PostgreSQL, the migrations create every table from the schema, and the seed loads the demo catalogue (Premium Tea, Basmati Rice and others) and the demo member `ramesh`. `pytest` runs green against the real database.
+  5. On the Supabase-hosted PostgreSQL (separate test schema for tests), the migrations create every table from the schema, and the seed loads the demo catalogue (Premium Tea, Basmati Rice and others) and the demo member `ramesh`. `pytest` runs green against the real database.
 **Plans**: TBD
 
 ### Phase 2: Catalogue, Stock & Admin Panel

@@ -65,7 +65,7 @@ None yet.
 
 ### Blockers/Concerns
 
-- [Phase 1] No local PostgreSQL yet. Install it natively on Windows first, since SQLite is not used and Docker is not available.
+- [Phase 1] The database is Supabase-hosted Postgres, with no local install (user decision). It needs the Supabase project URL, keys and database connection strings.
 - [Phase 1-2] Supabase project and keys are needed for the real login. Until then the mock auth mode is used.
 - [Phase 3] Real-device push and the Razorpay native module need an EAS development build (an Expo account is needed), not Expo Go.
 - [Phase 4] Invoices need real business details from the user (legal name, GSTIN, address, state, prefix).
