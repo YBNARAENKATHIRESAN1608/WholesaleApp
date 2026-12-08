@@ -51,10 +51,13 @@ async def razorpay_webhook(request: Request) -> dict[str, str]:
     secret = request.app.state.settings.RAZORPAY_WEBHOOK_SECRET
     signature = request.headers.get("x-razorpay-signature")
     secret_value = secret.get_secret_value() if secret is not None else ""
-    if not secret_value or not signature:
+    # Starlette decodes header values as latin-1; a non-ASCII value can never be a hex digest,
+    # and compare_digest raises TypeError on non-ASCII str, so refuse it first (WR-04) and
+    # compare bytes.
+    if not secret_value or not signature or not signature.isascii():
         raise ApiError(401, "Invalid signature", "invalid_signature")  # fail closed
     expected = hmac.new(secret_value.encode("utf-8"), body, hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(expected, signature):
+    if not hmac.compare_digest(expected.encode("ascii"), signature.encode("ascii")):
         raise ApiError(401, "Invalid signature", "invalid_signature")
 
     try:

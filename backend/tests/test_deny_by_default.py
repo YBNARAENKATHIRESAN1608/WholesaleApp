@@ -355,6 +355,22 @@ def test_webhook_with_a_signature_for_other_bytes_is_401(build):
     assert response.status_code == 401
 
 
+@pytest.mark.parametrize(
+    "signature",
+    [bytes([0xE9]) + b"abc", bytes([0xE9]) * 64, bytes([0xFF]) + b"0" * 63],
+)
+def test_webhook_with_a_non_ascii_signature_is_401_not_500(build, signature, caplog):
+    body = b'{"event":"payment.captured"}'
+    client = TestClient(build(ENV="development"), raise_server_exceptions=False)
+    with caplog.at_level("ERROR"):
+        response = client.post(
+            "/webhooks/razorpay", content=body, headers={"X-Razorpay-Signature": signature}
+        )
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Invalid signature", "code": "invalid_signature"}
+    assert not [r for r in caplog.records if r.levelname == "ERROR"]  # no traceback flood
+
+
 def test_webhook_secret_unset_fails_closed_even_with_a_signature(make_app, repo):
     app = make_app(ENV="development")  # RAZORPAY_WEBHOOK_SECRET not set
     use_fake_repo(app, repo)
