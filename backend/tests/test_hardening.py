@@ -434,3 +434,49 @@ def test_local_auth_without_env_is_rejected(monkeypatch):
     monkeypatch.delenv("ENV", raising=False)
     with pytest.raises(ValidationError):
         Settings(_env_file=None, AUTH_MODE="local", ADMIN_ORIGIN="https://admin.example.com")
+
+
+# ---- WR-07: the JWKS URL and issuer cannot be pointed elsewhere --------------------------
+
+_SUPABASE_PROD = {**PRODUCTION, "SUPABASE_URL": "https://abcdefgh.supabase.co"}
+
+
+def _prod_settings(**overrides) -> Settings:
+    return Settings(_env_file=None, **{**_SUPABASE_PROD, **overrides})
+
+
+def test_production_accepts_the_projects_own_jwks_url_and_issuer():
+    settings = _prod_settings(
+        SUPABASE_PROJECT_REF="abcdefgh",
+        SUPABASE_JWKS_URL="https://abcdefgh.supabase.co/auth/v1/.well-known/jwks.json",
+        SUPABASE_JWT_ISSUER="https://abcdefgh.supabase.co/auth/v1",
+    )
+    assert settings.jwks_url.endswith("/auth/v1/.well-known/jwks.json")
+    _prod_settings()  # the derived defaults are fine as well
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"SUPABASE_JWKS_URL": "http://abcdefgh.supabase.co/auth/v1/.well-known/jwks.json"},
+        {"SUPABASE_JWKS_URL": "https://other.supabase.co/auth/v1/.well-known/jwks.json"},
+        {"SUPABASE_JWKS_URL": "https://abcdefgh.supabase.co.evil.example/auth/v1/jwks.json"},
+        {"SUPABASE_JWKS_URL": "https://abcdefgh.supabase.co/auth/v1"},
+        {"SUPABASE_JWT_ISSUER": "https://other.supabase.co/auth/v1"},
+        {"SUPABASE_JWT_ISSUER": "http://abcdefgh.supabase.co/auth/v1"},
+        {"SUPABASE_JWT_ISSUER": "https://abcdefgh.supabase.co/auth/v1/"},
+        {"SUPABASE_PROJECT_REF": "someotherref"},
+    ],
+)
+def test_production_refuses_foreign_or_plain_http_key_sources(overrides):
+    with pytest.raises(ValidationError):
+        _prod_settings(**overrides)
+
+
+def test_plain_http_jwks_is_refused_in_every_environment(make_settings):
+    with pytest.raises(ValidationError):
+        make_settings(
+            AUTH_MODE="supabase",
+            SUPABASE_URL="https://abcdefgh.supabase.co",
+            SUPABASE_JWKS_URL="http://abcdefgh.supabase.co/auth/v1/.well-known/jwks.json",
+        )

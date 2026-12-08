@@ -11,7 +11,7 @@ import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from limits import parse_many
 from pydantic import Field, SecretStr, field_validator, model_validator
@@ -186,8 +186,8 @@ class Settings(BaseSettings):
             raise ValueError("SEED_PASSWORDS_FILE must be outside the repository")
         self.SEED_PASSWORDS_FILE = seed_file
 
-        if self.AUTH_MODE == "supabase" and not (self.SUPABASE_URL or "").startswith("https://"):
-            raise ValueError("AUTH_MODE=supabase requires an https SUPABASE_URL")
+        if self.AUTH_MODE == "supabase":
+            self._check_supabase_auth_urls()
 
         if self.ENV == "production":
             if self.AUTH_MODE != "supabase":
@@ -198,6 +198,30 @@ class Settings(BaseSettings):
             if not self.ADMIN_ORIGIN.startswith("https://"):
                 raise ValueError("ADMIN_ORIGIN must be https when ENV is production")
         return self
+
+    def _check_supabase_auth_urls(self) -> None:
+        """JWKS integrity is the root of all authentication (WR-07)."""
+        if not (self.SUPABASE_URL or "").startswith("https://"):
+            raise ValueError("AUTH_MODE=supabase requires an https SUPABASE_URL")
+        if not self.jwks_url.startswith("https://"):
+            raise ValueError("SUPABASE_JWKS_URL must be an https URL")
+        if self.ENV != "production":
+            return
+        # In production the keys and the issuer must belong to the SUPABASE_URL project. The
+        # trailing "/" stops https://<ref>.supabase.co.evil.example from matching.
+        project_auth = f"{self.SUPABASE_URL}/auth/v1"
+        if not self.jwks_url.startswith(project_auth + "/"):
+            raise ValueError(
+                "SUPABASE_JWKS_URL must be under <SUPABASE_URL>/auth/v1/ when ENV is production"
+            )
+        if self.jwt_issuer != project_auth:
+            raise ValueError(
+                "SUPABASE_JWT_ISSUER must be <SUPABASE_URL>/auth/v1 when ENV is production"
+            )
+        host = (urlsplit(self.SUPABASE_URL or "").hostname or "").lower()
+        ref = (self.SUPABASE_PROJECT_REF or "").strip().lower()
+        if ref and host.endswith(".supabase.co") and host != f"{ref}.supabase.co":
+            raise ValueError("SUPABASE_URL does not belong to SUPABASE_PROJECT_REF")
 
     # ---- derived values ---------------------------------------------------------------
 
