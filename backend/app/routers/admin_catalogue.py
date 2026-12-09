@@ -7,14 +7,21 @@ from decimal import Decimal
 from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from fastapi import APIRouter, Depends, Query
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 from sqlalchemy.orm import Session
 
 from app.core.auth import require_admin
 from app.core.db import get_db
-from app.core.pagination import Page, PageParams, small_page_params
-from app.models import StockMovement
+from app.core.pagination import Page, PageParams, page_params, small_page_params
+from app.models import Category, StockMovement
 from app.services import catalogue, stock
 from app.services.profiles import Principal
 
@@ -121,6 +128,68 @@ class ProductCreateIn(_ProductFields):
     stock_qty: Annotated[int, Field(ge=0, le=MAX_QTY)] = 0
 
 
+class ProductUpdateIn(_ProductFields):
+    """Edit a product. ``stock_qty`` is deliberately not a field: sending it is a 422."""
+
+    expected_updated_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def _no_clearing(self) -> ProductUpdateIn:
+        cleared = [
+            name for name in catalogue.PRODUCT_REQUIRED
+            if name in self.model_fields_set and getattr(self, name) is None
+        ]
+        if cleared:
+            raise ValueError("Cannot be cleared: " + ", ".join(cleared))
+        return self
+
+
+CategoryName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+Icon = Annotated[str, StringConstraints(strip_whitespace=True, max_length=16)]
+
+
+class CategoryOut(BaseModel):
+    id: UUID
+    parent_id: UUID | None
+    name: str
+    slug: str
+    icon: str | None
+    sort_order: int
+    is_active: bool
+    has_children: bool
+    updated_at: datetime
+
+
+class CategoryCreateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: CategoryName
+    parent_id: UUID | None = None
+    icon: Icon | None = None
+    sort_order: Annotated[int, Field(ge=0, le=100_000)] | None = None
+    is_active: bool | None = None
+
+    @field_validator("icon", mode="before")
+    @classmethod
+    def _blank(cls, value: object) -> object:
+        return _blank_to_none(value)
+
+
+class CategoryUpdateIn(CategoryCreateIn):
+    name: CategoryName | None = None  # type: ignore[assignment]
+    expected_updated_at: datetime | None = None
+
+    @model_validator(mode="after")
+    def _no_clearing(self) -> CategoryUpdateIn:
+        cleared = [
+            name for name in ("name", "sort_order", "is_active")
+            if name in self.model_fields_set and getattr(self, name) is None
+        ]
+        if cleared:
+            raise ValueError("Cannot be cleared: " + ", ".join(cleared))
+        return self
+
+
 class StockAdjustmentIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -195,6 +264,24 @@ def _detail_out(view: catalogue.ProductView) -> ProductDetailAdminOut:
     )
 
 
+def _category_out(category: Category, has_children: bool) -> CategoryOut:
+    return CategoryOut(
+        id=category.id,
+        parent_id=category.parent_id,
+        name=category.name,
+        slug=category.slug,
+        icon=category.icon,
+        sort_order=category.sort_order,
+        is_active=category.is_active,
+        has_children=has_children,
+        updated_at=category.updated_at,
+    )
+
+
+def _list_item(view: catalogue.ProductView, thumb_url: str | None) -> ProductAdminOut:
+    return ProductAdminOut(**_admin_fields(view, thumb_url))
+
+
 def _movement_out(movement: StockMovement, actor_username: str | None) -> MovementOut:
     return MovementOut(
         id=movement.id,
@@ -208,6 +295,52 @@ def _movement_out(movement: StockMovement, actor_username: str | None) -> Moveme
 
 
 # ---- routes ---------------------------------------------------------------------------------
+
+
+@router.get("/categories", response_model=list[CategoryOut])
+def list_categories(
+    _principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> list[CategoryOut]:
+    rows = catalogue.list_categories_admin(db)
+    return [_category_out(row, has_children) for row, has_children in rows]
+
+
+@router.post("/categories", status_code=201, response_model=CategoryOut)
+def create_category(
+    body: CategoryCreateIn,
+    principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> CategoryOut:
+    category = catalogue.create_category(db, principal, body)
+    return _category_out(category, False)
+
+
+@router.patch("/categories/{category_id}", response_model=CategoryOut)
+def update_category(
+    category_id: UUID,
+    body: CategoryUpdateIn,
+    principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> CategoryOut:
+    category = catalogue.update_category(db, principal, category_id, body, body.model_fields_set)
+    return _category_out(category, catalogue.category_has_children(db, category.id))
+
+
+@router.get("/products", response_model=Page[ProductAdminOut])
+def list_products(
+    q: str | None = Query(None, max_length=200),
+    category_id: UUID | None = None,
+    is_active: bool | None = None,
+    stock: Literal["low", "out"] | None = None,
+    sort: str | None = Query(None, max_length=40),
+    params: PageParams = Depends(page_params),
+    _principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> Page[ProductAdminOut]:
+    return catalogue.list_products_admin(
+        db, q, category_id, is_active, stock, sort, params, _list_item
+    )
 
 
 @router.post("/products", status_code=201, response_model=ProductDetailAdminOut)
@@ -227,6 +360,17 @@ def read_product(
     db: Session = Depends(get_db),
 ) -> ProductDetailAdminOut:
     return _detail_out(catalogue.get_product_admin(db, product_id))
+
+
+@router.patch("/products/{product_id}", response_model=ProductDetailAdminOut)
+def update_product(
+    product_id: UUID,
+    body: ProductUpdateIn,
+    principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> ProductDetailAdminOut:
+    product = catalogue.update_product(db, principal, product_id, body, body.model_fields_set)
+    return _detail_out(catalogue.product_view(db, product))
 
 
 @router.post("/products/{product_id}/stock-adjustments", response_model=StockAdjustmentOut)
