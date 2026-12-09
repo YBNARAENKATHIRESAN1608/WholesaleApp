@@ -346,7 +346,24 @@ def test_apply_creates_updates_writes_movements_and_one_audit_row(
     assert len(audits) == 1
     assert audits[0].actor_id == admin.id
     assert audits[0].details == {"created": 1, "updated": 2, "unchanged": 14, "stock_changes": 2}
-    assert _snapshot(db_session)["audits"] == audits_before + 1
+
+    # WR-06: one row per changed or created product, with the values before and after.
+    def rows(action):
+        found = db_session.scalars(select(AuditLog).where(AuditLog.action == action)).all()
+        return {row.details["sku"]: row for row in found}
+
+    updates = rows("product.import_update")
+    assert set(updates) == {"RIC-BAS", "TEA-250"}
+    rice = updates["RIC-BAS"]
+    assert rice.actor_id == admin.id
+    assert rice.entity_id == str(_product(db_session, "RIC-BAS").id)
+    assert rice.details["changed"] == {"price": ["95.00", "99.00"]}
+    assert updates["TEA-250"].details["changed"] == {"stock_qty": [old_stock, 480]}
+    creates = rows("product.import_create")
+    assert set(creates) == {"NEW-001"}
+    assert creates["NEW-001"].details["changed"]["price"] == [None, "50.00"]
+    assert creates["NEW-001"].details["changed"]["stock_qty"] == [None, 24]
+    assert _snapshot(db_session)["audits"] == audits_before + 4
 
 
 # ---- access ------------------------------------------------------------------------------------

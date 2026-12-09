@@ -633,7 +633,9 @@ def apply_products_csv(
                     if product.stock_qty > 0:
                         _movement(db, actor_id, product, product.stock_qty)
                         stock_changes += 1
+                    _audit_row(db, actor_id, "product.import_create", product, {})
                     continue
+                before = _audited(product)
                 changed = False
                 for name in _COMPARED:
                     if _stored(product, name) != values[name]:
@@ -648,6 +650,7 @@ def apply_products_csv(
                     changed = True
                 if changed:
                     updated += 1
+                    _audit_row(db, actor_id, "product.import_update", product, before)
                 else:
                     unchanged += 1
             audit.record(
@@ -675,6 +678,20 @@ def apply_products_csv(
         "unchanged": unchanged,
         "stock_changes": stock_changes,
     }
+
+
+def _audited(product: Product) -> dict[str, Any]:
+    return {name: getattr(product, name) for name in (*_COMPARED, "stock_qty")}
+
+
+def _audit_row(
+    db: Session, actor_id: UUID, action: str, product: Product, before: dict[str, Any]
+) -> None:
+    """One audit row per created or changed product, with every changed value (D-02)."""
+    audit.record(
+        db, actor_id, action, "product", str(product.id),
+        {"sku": product.sku, **audit.changed_fields(before, _audited(product))},
+    )
 
 
 def _changed_elsewhere() -> ApiError:
