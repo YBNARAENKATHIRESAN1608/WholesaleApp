@@ -508,6 +508,11 @@ def test_a_charset_on_the_content_type_is_fine(db_client, headers, seeded, heade
         ({"qty_step": "1000001"}, "qty_step", "invalid_number"),
         ({"stock_qty": "-1"}, "stock_qty", "invalid_number"),
         ({"stock_qty": "2.5"}, "stock_qty", "invalid_number"),
+        # WR-01: a cell far longer than any limit is a row error, not a 500.
+        ({"moq": "9" * 5000}, "moq", "invalid_number"),
+        ({"qty_step": "9" * 5000}, "qty_step", "invalid_number"),
+        ({"stock_qty": "9" * 5000}, "stock_qty", "invalid_number"),
+        ({"stock_qty": "12345678901"}, "stock_qty", "invalid_number"),
         ({"price": "abc"}, "price", "invalid_money"),
         ({"price": "1e3"}, "price", "invalid_money"),
         ({"price": "NaN"}, "price", "invalid_money"),

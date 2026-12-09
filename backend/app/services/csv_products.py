@@ -57,7 +57,9 @@ TEXT_COLUMNS = ("sku", "name", "category_slug", "description", "unit", "pack_siz
 DANGEROUS_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n", "＝", "＋", "－", "＠")
 
 MAX_NUMBER = 1_000_000
-_WHOLE_RE = re.compile(r"^[0-9]+$")
+# At most 10 digits: enough for every limit below, and a very long digit run never reaches int(),
+# which refuses more than 4,300 digits with a ValueError (a 500 instead of a row error).
+_WHOLE_RE = re.compile(r"^[0-9]{1,10}$")
 _MONEY_RE = re.compile(r"^[0-9]{1,10}(\.[0-9]{1,2})?$")
 _GST_RE = re.compile(r"^[0-9]{1,2}(\.[0-9]{1,2})?$")
 _BOOLS = {"true": True, "yes": True, "1": True, "false": False, "no": False, "0": False}
@@ -199,12 +201,16 @@ class _Problems:
 
 
 def _whole(column: str, cell: str, low: int, high: int) -> int:
-    if not _WHOLE_RE.match(cell) or not low <= int(cell) <= high:
-        raise _Bad(
-            "invalid_number",
-            f"{column}: enter a whole number from {low:,} to {high:,}.",
-        )
-    return int(cell)
+    bad = _Bad("invalid_number", f"{column}: enter a whole number from {low:,} to {high:,}.")
+    if not _WHOLE_RE.match(cell):
+        raise bad
+    try:
+        value = int(cell)
+    except ValueError:  # pragma: no cover - the pattern above already bounds the length
+        raise bad from None
+    if not low <= value <= high:
+        raise bad
+    return value
 
 
 def _money(column: str, cell: str) -> Decimal:
