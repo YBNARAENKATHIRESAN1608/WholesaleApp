@@ -1,8 +1,9 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   adminSession,
+  jsonResponse,
   mockApi,
   renderRoutes,
   resetSupabase,
@@ -174,5 +175,178 @@ describe("Members list", () => {
     await screen.findByRole("link", { name: "owner" });
     expect(lastQuery().get("sort")).toBe("-created_at");
     expect(lastQuery().get("page")).toBe("1");
+  });
+});
+
+describe("Members list filters", () => {
+  it("waits 300 ms after typing, then puts q in the address and asks the server once", async () => {
+    serve(() => page([owner]));
+    const { router } = renderRoutes("/members");
+    const user = userEvent.setup();
+    await screen.findByRole("link", { name: "owner" });
+    const before = requests.length;
+
+    await user.type(screen.getByRole("searchbox", { name: "Search" }), "ram");
+    // Nothing is sent while the admin is still typing.
+    expect(requests).toHaveLength(before);
+
+    await waitFor(() => expect(router.state.location.search).toBe("?q=ram"));
+    await waitFor(() => expect(lastQuery().get("q")).toBe("ram"));
+    expect(requests).toHaveLength(before + 1);
+    expect(lastQuery().get("page")).toBe("1");
+  });
+
+  it("has the search hint from the design and the Account type and Status choices", async () => {
+    serve(() => page([owner]));
+    renderRoutes("/members");
+    await screen.findByRole("link", { name: "owner" });
+
+    expect(screen.getByPlaceholderText("Search by username, business or phone")).toBeInTheDocument();
+    const type = screen.getByRole("combobox", { name: "Account type" });
+    expect(within(type).getAllByRole("option").map((o) => o.textContent)).toEqual(["All", "Members", "Admins"]);
+    const status = screen.getByRole("combobox", { name: "Status" });
+    expect(within(status).getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "All",
+      "Active",
+      "Deactivated",
+    ]);
+  });
+
+  it("changes the request when Account type and Status are chosen", async () => {
+    serve(() => page([owner]));
+    const { router } = renderRoutes("/members?page=2");
+    const user = userEvent.setup();
+    await screen.findByRole("link", { name: "owner" });
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "Account type" }), "Admins");
+    await waitFor(() => expect(lastQuery().get("role")).toBe("admin"));
+    expect(lastQuery().get("page")).toBe("1"); // a new filter starts again from page 1
+    expect(router.state.location.search).toBe("?type=admin");
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "Status" }), "Deactivated");
+    await waitFor(() => expect(lastQuery().get("is_active")).toBe("false"));
+    expect(lastQuery().get("role")).toBe("admin");
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "Status" }), "Active");
+    await waitFor(() => expect(lastQuery().get("is_active")).toBe("true"));
+  });
+
+  it("shows Clear filters only while a filter is active, and clears them all", async () => {
+    serve(() => page([owner]));
+    const { router } = renderRoutes("/members");
+    const user = userEvent.setup();
+    await screen.findByRole("link", { name: "owner" });
+    expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "Status" }), "Active");
+    await user.type(screen.getByRole("searchbox", { name: "Search" }), "sita");
+    await waitFor(() => expect(router.state.location.search).toContain("q=sita"));
+
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(router.state.location.search).toBe(""));
+    expect(screen.getByRole("searchbox", { name: "Search" })).toHaveValue("");
+    expect(screen.getByRole("combobox", { name: "Status" })).toHaveValue("");
+    expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
+    await waitFor(() => expect(lastQuery().get("q")).toBeNull());
+    expect(lastQuery().get("is_active")).toBeNull();
+  });
+
+  it("reads the filters from the address", async () => {
+    serve(() => page([owner]));
+    renderRoutes("/members?q=ram&type=member&status=deactivated");
+    await screen.findByRole("link", { name: "owner" });
+
+    expect(screen.getByRole("searchbox", { name: "Search" })).toHaveValue("ram");
+    expect(screen.getByRole("combobox", { name: "Account type" })).toHaveValue("member");
+    expect(screen.getByRole("combobox", { name: "Status" })).toHaveValue("deactivated");
+    expect(lastQuery().get("q")).toBe("ram");
+    expect(lastQuery().get("role")).toBe("member");
+    expect(lastQuery().get("is_active")).toBe("false");
+  });
+
+  it("sorts by username, business name and created, and keeps the sort in the address", async () => {
+    serve(() => page([owner]));
+    const { router } = renderRoutes("/members");
+    const user = userEvent.setup();
+    await screen.findByRole("link", { name: "owner" });
+    const header = (name: string) => screen.getByRole("columnheader", { name });
+
+    expect(header("Created")).toHaveAttribute("aria-sort", "descending");
+
+    await user.click(within(header("Username")).getByRole("button"));
+    await waitFor(() => expect(router.state.location.search).toBe("?sort=username"));
+    expect(lastQuery().get("sort")).toBe("username");
+    expect(header("Username")).toHaveAttribute("aria-sort", "ascending");
+
+    await user.click(within(header("Username")).getByRole("button"));
+    await waitFor(() => expect(lastQuery().get("sort")).toBe("-username"));
+    expect(header("Username")).toHaveAttribute("aria-sort", "descending");
+
+    await user.click(within(header("Business name")).getByRole("button"));
+    await waitFor(() => expect(lastQuery().get("sort")).toBe("business_name"));
+
+    await user.click(within(header("Created")).getByRole("button"));
+    await waitFor(() => expect(lastQuery().get("sort")).toBe("created_at"));
+    await user.click(within(header("Created")).getByRole("button"));
+    await waitFor(() => expect(router.state.location.search).toBe(""));
+    expect(lastQuery().get("sort")).toBe("-created_at");
+  });
+
+  it("does not make Contact person, Phone or the badges sortable", async () => {
+    serve(() => page([owner]));
+    renderRoutes("/members");
+    await screen.findByRole("link", { name: "owner" });
+    for (const name of ["Contact person", "Phone", "Account type", "Status"]) {
+      expect(screen.getByRole("columnheader", { name })).not.toHaveAttribute("aria-sort");
+    }
+  });
+});
+
+describe("Members list empty and error states", () => {
+  it("says No retailers yet with Add member when nothing exists", async () => {
+    serve(() => page([]));
+    renderRoutes("/members");
+
+    expect(await screen.findByText("No retailers yet")).toBeInTheDocument();
+    expect(screen.getByText("Add a member so a shop can sign in and order.")).toBeInTheDocument();
+    const add = screen.getAllByRole("link", { name: "Add member" });
+    expect(add).toHaveLength(2); // the header action and the empty state
+    expect(add[1]).toHaveAttribute("href", "/members/new");
+    expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("navigation", { name: "Pagination" })).not.toBeInTheDocument();
+  });
+
+  it("says No members found with Clear filters when the filters match nothing", async () => {
+    serve(() => page([]));
+    const { router } = renderRoutes("/members?q=zzz");
+    const user = userEvent.setup();
+
+    expect(await screen.findByText("No members found")).toBeInTheDocument();
+    expect(screen.getByText("Try a different name, or clear the filters.")).toBeInTheDocument();
+    expect(screen.queryByText("No retailers yet")).not.toBeInTheDocument();
+
+    const clearButtons = screen.getAllByRole("button", { name: "Clear filters" });
+    await user.click(clearButtons[clearButtons.length - 1]);
+    await waitFor(() => expect(router.state.location.search).toBe(""));
+  });
+
+  it("shows the load error with Try loading again, which asks the server again", async () => {
+    let fail = true;
+    serve(() => (fail ? jsonResponse(500, { detail: "boom", code: "server_error" }) : page([owner])));
+    renderRoutes("/members");
+    const user = userEvent.setup();
+
+    expect(
+      await screen.findByText("We could not load members.", { exact: false }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Check your internet connection and try again.")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+
+    const before = requests.length;
+    fail = false;
+    await user.click(screen.getByRole("button", { name: "Try loading again" }));
+    expect(await screen.findByRole("link", { name: "owner" })).toBeInTheDocument();
+    expect(requests.length).toBeGreaterThan(before);
+    expect(screen.queryByText("We could not load members.", { exact: false })).not.toBeInTheDocument();
   });
 });
