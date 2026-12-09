@@ -98,6 +98,12 @@ The owner accepted every recommended option on 2026-12-09.
 
 - **D-16:** The UI language is English. Money is shown as INR, for example ₹1,234.50, with prices ex-GST and GST rate columns.
 
+### Resolved research open questions (orchestrator, 2026-12-09)
+- **D-18:** Migration 0003 widens the product `gst_rate` CHECK from 0–28 to **0–40**, to allow India's 40% GST slab. This is harmless: it only widens the range.
+- **D-19:** Product images are served through an **authenticated API route**, `GET /media/{image_id}/{size}`, not a public Caddy folder. This keeps the core value: nobody without a login sees anything. It supersedes the "served by Caddy" note for product images.
+- **D-20:** Media routes get their **own, higher rate limit**, separate from the app-wide 120 requests per minute, so table thumbnails don't trip it.
+- **D-21:** There is no Playwright suite this phase. Testing uses Vitest + Testing Library, plus the end-of-phase human check. Stock status is `out_of_stock` when `stock_qty < moq`, `low_stock` when `stock_qty <= low_stock_threshold`, and `in_stock` otherwise.
+
 ### Claude's Discretion
 - How the admin panel stores its session, with security as the priority: use `@supabase/supabase-js` with the safest storage practical for an SPA, and never put the service key in the frontend.
 - Where images are stored locally during development, and how they are served. The production plan is `/data/media` served by Caddy.
