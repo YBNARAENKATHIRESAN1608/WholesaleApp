@@ -1,5 +1,10 @@
 import { useState, type FormEvent } from "react";
 import { Navigate, useLocation } from "react-router";
+import { Button } from "../components/Button";
+import { Callout } from "../components/Callout";
+import { FormField } from "../components/FormField";
+import { LogoTile } from "../components/LogoTile";
+import { PasswordInput } from "../components/PasswordInput";
 import { CheckingSignIn, useAuth } from "./AuthProvider";
 
 /** Only same-site paths: starts with "/" but not "//" (or "/\", which browsers treat the same). */
@@ -20,7 +25,6 @@ export function LoginPage() {
   const location = useLocation();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
   const [pending, setPending] = useState(false);
 
   if (status === "checking") return <CheckingSignIn />;
@@ -43,52 +47,51 @@ export function LoginPage() {
   }
 
   return (
-    <main style={{ maxWidth: 400, margin: "64px auto 0", padding: 16 }}>
-      <h1>Sign in</h1>
-      <p>Admin panel for the shop owner and staff.</p>
-      <form onSubmit={onSubmit} noValidate>
-        {notice ? <p role="alert">{notice}</p> : null}
-        <p>
-          <label htmlFor="login-username">Username</label>
-          <br />
-          <input
-            id="login-username"
-            name="username"
-            type="text"
-            autoComplete="username"
-            autoCapitalize="off"
-            autoCorrect="off"
-            spellCheck={false}
-            required
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-          />
-        </p>
-        <p>
-          <label htmlFor="login-password">Password</label>
-          <br />
-          <input
-            id="login-password"
-            name="password"
-            type={showPassword ? "text" : "password"}
-            autoComplete="current-password"
-            required
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-          />{" "}
-          <button
-            type="button"
-            aria-pressed={showPassword}
-            aria-label={showPassword ? "Hide password" : "Show password"}
-            onClick={() => setShowPassword((v) => !v)}
-          >
-            {showPassword ? "Hide" : "Show"}
-          </button>
-        </p>
-        <button type="submit" disabled={pending} aria-busy={pending}>
-          {pending ? "Signing in…" : "Sign in to admin"}
-        </button>
-      </form>
+    <main className="login-page">
+      <div className="card login-card">
+        <LogoTile />
+        <h1>Sign in</h1>
+        <p>Admin panel for the shop owner and staff.</p>
+        <form className="form-stack" onSubmit={onSubmit} noValidate>
+          {notice ? (
+            <Callout tone="danger" role="alert">
+              {notice}
+            </Callout>
+          ) : null}
+          <FormField label="Username">
+            {(control) => (
+              <input
+                {...control}
+                className="input"
+                name="username"
+                type="text"
+                autoComplete="username"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                required
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+              />
+            )}
+          </FormField>
+          <FormField label="Password">
+            {(control) => (
+              <PasswordInput
+                {...control}
+                name="password"
+                autoComplete="current-password"
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            )}
+          </FormField>
+          <Button type="submit" fullWidth pending={pending} pendingLabel="Signing in…">
+            Sign in to admin
+          </Button>
+        </form>
+      </div>
     </main>
   );
 }
