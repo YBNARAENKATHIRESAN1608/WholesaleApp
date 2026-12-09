@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { apiJson } from "../../lib/api";
+import { sameVersion } from "../../lib/version";
 
 export type MemberRole = "member" | "admin";
 
@@ -118,14 +119,33 @@ export function resetPassword(id: string): Promise<{ temporary_password: string 
   return apiJson(`/admin/members/${encodeURIComponent(id)}/reset-password`, send("POST"));
 }
 
-export function deactivateMember(
-  id: string,
-): Promise<{ member: MemberOut; warning: string | null }> {
+/** The account after an access change, and its version just before the change (T-02-43). */
+export interface MemberChangedOut {
+  member: MemberOut;
+  warning?: string | null;
+  previous_updated_at: string;
+}
+
+export function deactivateMember(id: string): Promise<MemberChangedOut> {
   return apiJson(`/admin/members/${encodeURIComponent(id)}/deactivate`, send("POST"));
 }
 
-export function activateMember(id: string): Promise<{ member: MemberOut }> {
+export function activateMember(id: string): Promise<MemberChangedOut> {
   return apiJson(`/admin/members/${encodeURIComponent(id)}/activate`, send("POST"));
+}
+
+/**
+ * Show an access change on the open account without fetching it again. The cached account takes
+ * the server's row only when the version before the change is the one it holds; otherwise only
+ * `is_active` changes and the old version stays, so a later save gets its 409 (T-02-43).
+ */
+export function putMemberChange(client: QueryClient, result: MemberChangedOut): void {
+  client.setQueryData<MemberOut>(memberKeys.one(result.member.id), (old) => {
+    if (!old) return result.member;
+    return sameVersion(old.updated_at, result.previous_updated_at)
+      ? result.member
+      : { ...old, is_active: result.member.is_active };
+  });
 }
 
 /** After any account change, refresh every cached list and the changed account itself. */

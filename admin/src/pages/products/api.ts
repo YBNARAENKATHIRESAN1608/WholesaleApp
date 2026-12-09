@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { apiFetch, apiJson } from "../../lib/api";
+import { sameVersion } from "../../lib/version";
 import type { Page } from "../members/api";
 
 /*
@@ -186,6 +187,9 @@ export interface StockAdjustOut {
   stock_qty: number;
   stock_status: StockStatus;
   movement: StockMovementOut;
+  /** The product's version just before this change, and after it (T-02-43). */
+  previous_updated_at: string;
+  updated_at: string;
 }
 
 export const MOVEMENTS_PAGE_SIZE = 10;
@@ -193,6 +197,24 @@ export const MOVEMENTS_PAGE_SIZE = 10;
 /** The server computes the new count under a row lock; the browser only sends the request (T-02-54). */
 export function adjustStock(id: string, body: StockAdjustBody): Promise<StockAdjustOut> {
   return apiJson<StockAdjustOut>(`/admin/products/${encodeURIComponent(id)}/stock-adjustments`, send("POST", body));
+}
+
+/**
+ * Show a saved stock change without fetching the product again. A re-fetch would carry any edit
+ * another admin saved meanwhile and silently move the "changed by someone else" check forward
+ * (T-02-43). So the cached product's version moves on only when the version before this change is
+ * the one it holds; otherwise the old version stays and a later save gets its 409.
+ */
+export function applyStockAdjustment(client: QueryClient, id: string, result: StockAdjustOut): Promise<unknown> {
+  client.setQueryData<ProductDetailAdminOut>(productKeys.detail(id), (old) => {
+    if (!old) return old;
+    const patched = { ...old, stock_qty: result.stock_qty, stock_status: result.stock_status };
+    return sameVersion(old.updated_at, result.previous_updated_at) ? { ...patched, updated_at: result.updated_at } : patched;
+  });
+  return Promise.all([
+    client.invalidateQueries({ queryKey: productKeys.all }),
+    client.invalidateQueries({ queryKey: [...productKeys.detail(id), "movements"] }),
+  ]);
 }
 
 export function listMovements(id: string, page: number): Promise<Page<StockMovementOut>> {

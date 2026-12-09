@@ -9,7 +9,8 @@ import { genericMessage } from "../../lib/formErrors";
 import { formatQty } from "../../lib/format";
 import {
   adjustStock,
-  invalidateProducts,
+  applyStockAdjustment,
+  type StockAdjustOut,
   type StockMode,
   type StockReason,
 } from "./api";
@@ -91,6 +92,8 @@ interface AdjustStockDialogProps {
   product: StockTarget;
   /** Called when the dialog is dismissed or the change was saved. The parent then stops rendering it. */
   onClose: () => void;
+  /** Called with the server's answer after a saved change (the edit page checks the version). */
+  onAdjusted?: (result: StockAdjustOut) => void;
 }
 
 /**
@@ -98,7 +101,7 @@ interface AdjustStockDialogProps {
  * itself as a modal and closes through `onClose`. The preview is for the admin's eyes: the server
  * recomputes the count under a row lock and its refusals are shown here with the inputs kept (T-02-54).
  */
-export function AdjustStockDialog({ product, onClose }: AdjustStockDialogProps) {
+export function AdjustStockDialog({ product, onClose, onAdjusted }: AdjustStockDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const quantityRef = useRef<HTMLInputElement>(null);
   const reasonRef = useRef<HTMLSelectElement>(null);
@@ -161,7 +164,8 @@ export function AdjustStockDialog({ product, onClose }: AdjustStockDialogProps) 
         reason,
         ...(trimmed ? { note: trimmed } : {}),
       });
-      void invalidateProducts(queryClient, product.id);
+      void applyStockAdjustment(queryClient, product.id, result);
+      onAdjusted?.(result);
       toast.success(`Stock updated. ${product.name} now has ${formatQty(result.stock_qty)}.`);
       close();
     } catch (error) {

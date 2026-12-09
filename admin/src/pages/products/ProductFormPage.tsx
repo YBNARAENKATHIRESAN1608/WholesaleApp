@@ -17,6 +17,7 @@ import { useUnsavedChangesGuard } from "../../hooks/useUnsavedChangesGuard";
 import { ApiError } from "../../lib/api";
 import { applyServerErrors, genericMessage, uppercased } from "../../lib/formErrors";
 import { parseGstInput, parseMoneyInput } from "../../lib/format";
+import { sameVersion } from "../../lib/version";
 import { categoriesKey, listCategories } from "../categories/api";
 import { CategoryOptions } from "../categories/CategoryOptions";
 import { PhotosCard } from "./PhotosCard";
@@ -30,6 +31,7 @@ import {
   updateProduct,
   type ProductDetailAdminOut,
   type ProductFields,
+  type StockAdjustOut,
 } from "./api";
 
 const SKU_PATTERN = /^[A-Z0-9][A-Z0-9._-]{0,39}$/;
@@ -253,6 +255,12 @@ function ProductForm({ product: existing, onReload }: ProductFormProps) {
   const [stale, setStale] = useState(false);
   const [reloading, setReloading] = useState(false);
   const [createdId, setCreatedId] = useState<string | null>(null);
+  /**
+   * The version this form edits (T-02-43): the one it loaded, moved on only by this page's own
+   * saves and by its own stock changes when nobody else changed the product in between. It is
+   * never read from the live cache, which other refreshes can move.
+   */
+  const version = useRef(existing?.updated_at ?? "");
 
   const categories = useQuery({ queryKey: categoriesKey, queryFn: listCategories });
 
@@ -333,16 +341,23 @@ function ProductForm({ product: existing, onReload }: ProductFormProps) {
     try {
       saved = await updateProduct(account.id, {
         ...fieldsFrom(values),
-        expected_updated_at: account.updated_at,
+        expected_updated_at: version.current,
       });
     } catch (error) {
       showFailure(error);
       return;
     }
+    version.current = saved.updated_at;
     reset(valuesFrom(saved));
     queryClient.setQueryData(productKeys.detail(saved.id), saved);
     void invalidateProducts(queryClient);
     toast.success("Product saved.");
+  }
+
+  /** After a stock change: move on only if the version before it is the one this form holds. */
+  function stockAdjusted(result: StockAdjustOut) {
+    if (sameVersion(result.previous_updated_at, version.current)) version.current = result.updated_at;
+    else setStale(true); // someone else saved the product: the typed values are kept, save is blocked
   }
 
   async function onSubmit(values: FormValues) {
@@ -605,7 +620,7 @@ function ProductForm({ product: existing, onReload }: ProductFormProps) {
           {existing ? (
             <>
               <PhotosCard product={existing} />
-              <StockCard product={existing} />
+              <StockCard product={existing} onAdjusted={stockAdjusted} />
               <StockHistoryCard productId={existing.id} />
             </>
           ) : (

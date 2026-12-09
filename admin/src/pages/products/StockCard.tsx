@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Button } from "../../components/Button";
 import { formatQty } from "../../lib/format";
 import { getSettings, settingsKey } from "../settings/api";
-import type { ProductDetailAdminOut } from "./api";
+import type { ProductDetailAdminOut, StockAdjustOut } from "./api";
 import { AdjustStockDialog } from "./AdjustStockDialog";
 import { StockBadge } from "./StockBadge";
 
@@ -11,7 +11,14 @@ import { StockBadge } from "./StockBadge";
  * The stock count of one product (edit page only). It is read-only here: the product form never
  * edits stock, so every change goes through "Adjust stock" and leaves a record (STK-01, D-09).
  */
-export function StockCard({ product }: { product: ProductDetailAdminOut }) {
+export function StockCard({
+  product,
+  onAdjusted,
+}: {
+  product: ProductDetailAdminOut;
+  /** Called with the server's answer after a saved stock change. */
+  onAdjusted?: (result: StockAdjustOut) => void;
+}) {
   const [adjusting, setAdjusting] = useState(false);
   // The low stock level only feeds a helper line, so a failed load just leaves that line out.
   const settings = useQuery({ queryKey: settingsKey, queryFn: getSettings });
@@ -38,7 +45,9 @@ export function StockCard({ product }: { product: ProductDetailAdminOut }) {
           Adjust stock
         </Button>
       </div>
-      {adjusting ? <AdjustStockDialog product={product} onClose={() => setAdjusting(false)} /> : null}
+      {adjusting ? (
+        <AdjustStockDialog product={product} onClose={() => setAdjusting(false)} onAdjusted={onAdjusted} />
+      ) : null}
     </section>
   );
 }

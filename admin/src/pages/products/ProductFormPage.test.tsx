@@ -421,12 +421,20 @@ describe("Add product", () => {
 describe("Edit product", () => {
   let patched: MockRequest[];
 
-  function serve(options: { patch?: (request: MockRequest) => Response | unknown; get?: () => unknown } = {}) {
+  function serve(
+    options: {
+      patch?: (request: MockRequest) => Response | unknown;
+      get?: () => unknown;
+      adjust?: (request: MockRequest) => Response | unknown;
+    } = {},
+  ) {
     patched = [];
     mockApi({
       "GET /admin/session": adminSession,
       "GET /admin/categories": categories,
       "GET /admin/products": ONE_PAGE,
+      "GET /admin/products/p9/stock-movements": { items: [], page: 1, page_size: 10, total: 0 },
+      "POST /admin/products/p9/stock-adjustments": options.adjust ?? (() => jsonResponse(500, { detail: "x" })),
       "GET /admin/products/p9": options.get ?? (() => detail()),
       "PATCH /admin/products/p9": (request: MockRequest) => {
         patched.push(request);
@@ -503,6 +511,80 @@ describe("Edit product", () => {
     expect(patched[0].body).toMatchObject({ is_active: false });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(await screen.findByText("Product saved.")).toBeInTheDocument();
+  });
+
+  /** Add 5 through the Adjust stock dialog on the Stock card and wait for it to close. */
+  async function addStock(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole("button", { name: "Adjust stock" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Adjust stock" }));
+    await user.type(dialog.getByLabelText(/^Number to add/), "5");
+    await user.selectOptions(dialog.getByLabelText(/^Reason/), "New delivery received");
+    await user.click(dialog.getByRole("button", { name: "Save stock change" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Adjust stock" })).not.toBeInTheDocument());
+  }
+
+  function adjusted(previous: string, next: string) {
+    return {
+      stock_qty: 45,
+      stock_status: "in_stock",
+      movement: {
+        id: "m1",
+        created_at: next,
+        change: 5,
+        stock_after: 45,
+        reason: "new_delivery",
+        note: null,
+        actor_username: "owner",
+      },
+      previous_updated_at: previous,
+      updated_at: next,
+    };
+  }
+
+  it("moves its version on after its own stock change and keeps the typed edits", async () => {
+    let reads = 0;
+    serve({
+      get: () => {
+        reads += 1;
+        return detail();
+      },
+      adjust: () => adjusted("2026-12-09T11:00:00Z", "2026-12-09T11:05:00Z"),
+    });
+    const user = userEvent.setup();
+    renderRoutes("/products/p9");
+    const name = await screen.findByLabelText(/^Name/);
+    await user.clear(name);
+    await user.type(name, "My edit");
+
+    await addStock(user);
+    const card = screen.getByRole("region", { name: "Stock" });
+    await waitFor(() => expect(within(card).getByText("45")).toBeInTheDocument());
+    expect(screen.getByLabelText(/^Name/)).toHaveValue("My edit");
+    expect(formCallout()).toBeNull();
+    expect(reads).toBe(1); // the product is not fetched again under the edits
+
+    await user.click(screen.getByRole("button", { name: "Save product" }));
+    await waitFor(() => expect(patched).toHaveLength(1));
+    expect(patched[0].body).toMatchObject({ name: "My edit", expected_updated_at: "2026-12-09T11:05:00Z" });
+  });
+
+  it("blocks saving after a stock change when someone else saved the product in between", async () => {
+    serve({
+      // Another admin saved at 11:30, after this page loaded the 11:00 version.
+      adjust: () => adjusted("2026-12-09T11:30:00Z", "2026-12-09T11:35:00Z"),
+    });
+    const user = userEvent.setup();
+    renderRoutes("/products/p9");
+    const name = await screen.findByLabelText(/^Name/);
+    await user.clear(name);
+    await user.type(name, "My edit");
+
+    await addStock(user);
+    await waitFor(() => expect(formCallout()).not.toBeNull());
+    expect(formCallout()).toHaveTextContent("This product was changed by someone else. Reload to see their changes.");
+    expect(screen.getByRole("button", { name: "Save product" })).toBeDisabled();
+    expect(screen.getByLabelText(/^Name/)).toHaveValue("My edit");
+    expect(patched).toHaveLength(0);
   });
 
   it("blocks saving after a 409 changed_elsewhere until the product is reloaded", async () => {

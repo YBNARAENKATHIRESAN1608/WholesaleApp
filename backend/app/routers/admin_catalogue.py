@@ -213,6 +213,10 @@ class StockAdjustmentOut(BaseModel):
     stock_qty: int
     stock_status: StockStatusLabel
     movement: MovementOut
+    # The product's version before and after this change. An open edit page moves its own
+    # version on only when ``previous_updated_at`` is the version it loaded (T-02-43).
+    previous_updated_at: datetime
+    updated_at: datetime
 
 
 # ---- builders -------------------------------------------------------------------------------
@@ -380,7 +384,7 @@ def adjust_product_stock(
     principal: Principal = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> StockAdjustmentOut:
-    product, movement = stock.adjust_stock(
+    product, movement, previous_updated_at = stock.adjust_stock(
         db,
         principal.user_id,
         product_id,
@@ -396,6 +400,8 @@ def adjust_product_stock(
         stock_qty=product.stock_qty,
         stock_status=status,
         movement=_movement_out(movement, principal.username),
+        previous_updated_at=previous_updated_at,
+        updated_at=product.updated_at,
     )
 
 

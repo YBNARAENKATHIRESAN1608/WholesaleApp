@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { Link, useNavigate, useParams } from "react-router";
 import { z } from "zod";
@@ -21,6 +21,7 @@ import { ApiError } from "../../lib/api";
 import { applyServerErrors, genericMessage, uppercased } from "../../lib/formErrors";
 import { GSTIN_MESSAGE, GSTIN_PATTERN, GST_STATES } from "../../lib/gstStates";
 import { normalisePhone } from "../../lib/phone";
+import { sameVersion } from "../../lib/version";
 import { AccountAccessCard, LAST_ADMIN, OWN_ACCOUNT } from "./AccountAccessCard";
 import {
   createMember,
@@ -177,6 +178,12 @@ function MemberForm({ member: existing, onReload }: MemberFormProps) {
 
   const [formError, setFormError] = useState<string | null>(null);
   const [stale, setStale] = useState(false);
+  /**
+   * The version this form edits (T-02-43): the one it loaded, moved on only by this page's own
+   * saves and by its own access changes when nobody else changed the account in between. It is
+   * never read from the live cache, which other refreshes can move.
+   */
+  const version = useRef(existing?.updated_at ?? "");
   const [reloading, setReloading] = useState(false);
   const [issued, setIssued] = useState<Issued | null>(null);
 
@@ -276,16 +283,23 @@ function MemberForm({ member: existing, onReload }: MemberFormProps) {
       saved = await updateMember(account.id, {
         ...fieldsFrom(values),
         ...(roleChanged ? { role } : {}),
-        expected_updated_at: account.updated_at,
+        expected_updated_at: version.current,
       });
     } catch (error) {
       showFailure(error);
       return;
     }
+    version.current = saved.updated_at;
     reset(valuesFrom(saved));
     queryClient.setQueryData(memberKeys.one(saved.id), saved);
     void invalidateMembers(queryClient);
     toast.success("Changes saved.");
+  }
+
+  /** After an access change: move on only if the version before it is the one this form holds. */
+  function accessChanged(previous: string, next: string) {
+    if (sameVersion(previous, version.current)) version.current = next;
+    else setStale(true); // someone else saved the account: the typed values are kept, save is blocked
   }
 
   async function onSubmit(values: FormValues) {
@@ -525,7 +539,7 @@ function MemberForm({ member: existing, onReload }: MemberFormProps) {
         </div>
       </form>
 
-      {existing ? <AccountAccessCard member={existing} isSelf={isSelf} /> : null}
+      {existing ? <AccountAccessCard member={existing} isSelf={isSelf} onVersionChange={accessChanged} /> : null}
 
       <TempPasswordDialog
         open={issued !== null}

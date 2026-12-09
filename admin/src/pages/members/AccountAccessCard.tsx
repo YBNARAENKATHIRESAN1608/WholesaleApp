@@ -12,8 +12,9 @@ import {
   activateMember,
   deactivateMember,
   invalidateMembers,
-  memberKeys,
+  putMemberChange,
   resetPassword,
+  type MemberChangedOut,
   type MemberOut,
 } from "./api";
 
@@ -44,9 +45,14 @@ interface AccountAccessCardProps {
   member: MemberOut;
   /** The signed-in admin's own account: it cannot be deactivated here (D-03). */
   isSelf: boolean;
+  /**
+   * Called after an access change with the account's version before and after it, so the edit
+   * form can move its own version on only when nobody else changed the account (T-02-43).
+   */
+  onVersionChange?: (previous: string, next: string) => void;
 }
 
-export function AccountAccessCard({ member, isSelf }: AccountAccessCardProps) {
+export function AccountAccessCard({ member, isSelf, onVersionChange }: AccountAccessCardProps) {
   const toast = useToast();
   const confirm = useConfirm();
   const queryClient = useQueryClient();
@@ -56,9 +62,10 @@ export function AccountAccessCard({ member, isSelf }: AccountAccessCardProps) {
 
   const recipientName = member.business_name ?? member.contact_name ?? member.username;
 
-  function accountChanged(updated: MemberOut) {
-    queryClient.setQueryData(memberKeys.one(updated.id), updated);
+  function accountChanged(result: MemberChangedOut) {
+    putMemberChange(queryClient, result);
     void invalidateMembers(queryClient);
+    onVersionChange?.(result.previous_updated_at, result.member.updated_at);
   }
 
   async function onReset() {
@@ -95,7 +102,7 @@ export function AccountAccessCard({ member, isSelf }: AccountAccessCardProps) {
     setBusy("deactivate");
     try {
       const result = await deactivateMember(member.id);
-      accountChanged(result.member);
+      accountChanged(result);
       if (result.warning === "login_block_pending") toast.warning(DEACTIVATED_PENDING);
       else toast.success(DEACTIVATED_CLEAN);
     } catch (failure) {
@@ -110,7 +117,7 @@ export function AccountAccessCard({ member, isSelf }: AccountAccessCardProps) {
     setBusy("activate");
     try {
       const result = await activateMember(member.id);
-      accountChanged(result.member);
+      accountChanged(result);
       toast.success(`Account reactivated. ${member.username} can sign in again.`);
     } catch (failure) {
       setError(failureMessage(failure));

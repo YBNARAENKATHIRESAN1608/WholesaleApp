@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from datetime import datetime, timedelta
 from uuid import UUID
 
 import pytest
@@ -504,6 +505,31 @@ def test_activating_restores_the_token_and_the_login(
     rows = _audit(db_session, "member.activate")
     assert len(rows) == 1
     assert rows[0].actor_id == admin.id
+
+
+def test_deactivate_and_activate_return_the_version_before_the_change(
+    db_client, admin_headers, member_login, db_session
+):
+    """CR-02: the edit page moves its version on only when nobody else changed the account."""
+    member, _ = member_login
+    loaded = db_client.get(f"/admin/members/{member.id}", headers=admin_headers).json()
+    off = db_client.post(f"/admin/members/{member.id}/deactivate", headers=admin_headers).json()
+    assert off["previous_updated_at"] == loaded["updated_at"]
+
+    # Another admin edits the account (the version is moved on by hand: one test is one
+    # transaction, so the database clock does not move).
+    profile = db_session.get(Profile, member.id)
+    profile.business_name = "Edited Elsewhere"
+    profile.updated_at = profile.updated_at + timedelta(seconds=1)
+    db_session.flush()
+    edited = profile.updated_at
+    on = db_client.post(f"/admin/members/{member.id}/activate", headers=admin_headers).json()
+    assert datetime.fromisoformat(on["previous_updated_at"]) == edited
+    assert on["previous_updated_at"] != off["member"]["updated_at"]
+    db_session.expire_all()
+    assert datetime.fromisoformat(on["member"]["updated_at"]) == db_session.get(
+        Profile, member.id
+    ).updated_at
 
 
 def test_activate_fails_closed_when_the_ban_cannot_be_lifted(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
 
@@ -305,6 +306,49 @@ def test_set_to_a_higher_count(create, db_client, admin_headers):
     )
     assert response.json()["movement"]["change"] == 290
     assert response.json()["stock_status"] == "in_stock"
+
+
+@db
+def test_an_adjustment_returns_the_version_before_and_after(
+    create, db_client, admin_headers, db_session
+):
+    """CR-02: the edit page moves its version on only when nobody else changed the product."""
+    product_id = create(stock_qty=10).json()["id"]
+    loaded = db_client.get(f"/admin/products/{product_id}", headers=admin_headers).json()
+    response = db_client.post(
+        f"/admin/products/{product_id}/stock-adjustments",
+        headers=admin_headers,
+        json={"mode": "add", "quantity": 5, "reason": "new_delivery"},
+    )
+    body = response.json()
+    assert body["previous_updated_at"] == loaded["updated_at"]
+    db_session.expire_all()
+    product = db_session.get(Product, UUID(product_id))
+    assert datetime.fromisoformat(body["updated_at"]) == product.updated_at
+
+
+@db
+def test_an_adjustment_after_someone_elses_edit_reports_their_version(
+    create, db_client, admin_headers, db_session
+):
+    product_id = create(stock_qty=10).json()["id"]
+    loaded = db_client.get(f"/admin/products/{product_id}", headers=admin_headers).json()
+    # Another admin saves the product after this page loaded it. (One test is one transaction,
+    # so the database clock does not move: the version is moved on by hand.)
+    product = db_session.get(Product, UUID(product_id))
+    product.price = Decimal("99.00")
+    product.updated_at = product.updated_at + timedelta(seconds=1)
+    db_session.flush()
+    edited = product.updated_at
+
+    response = db_client.post(
+        f"/admin/products/{product_id}/stock-adjustments",
+        headers=admin_headers,
+        json={"mode": "add", "quantity": 5, "reason": "new_delivery"},
+    )
+    previous = datetime.fromisoformat(response.json()["previous_updated_at"])
+    assert previous == edited
+    assert previous != datetime.fromisoformat(loaded["updated_at"])
 
 
 @db

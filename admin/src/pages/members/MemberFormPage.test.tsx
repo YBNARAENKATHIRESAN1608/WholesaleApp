@@ -437,6 +437,7 @@ describe("Edit member", () => {
       "POST /admin/members/m9/deactivate": () => ({
         member: member({ is_active: false }),
         warning: null,
+        previous_updated_at: "2026-12-09T11:00:00Z",
       }),
     });
     const user = userEvent.setup();
@@ -459,6 +460,7 @@ describe("Edit member", () => {
       "POST /admin/members/m9/deactivate": () => ({
         member: member({ is_active: false }),
         warning: "login_block_pending",
+        previous_updated_at: "2026-12-09T11:00:00Z",
       }),
     });
     const user = userEvent.setup();
@@ -475,9 +477,67 @@ describe("Edit member", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("after its own deactivation, saves with the new version and keeps the typed edits", async () => {
+    serve(member(), {
+      "POST /admin/members/m9/deactivate": () => ({
+        member: member({ is_active: false, updated_at: "2026-12-09T11:05:00Z" }),
+        warning: null,
+        previous_updated_at: "2026-12-09T11:00:00Z",
+      }),
+      "PATCH /admin/members/m9": () => member({ business_name: "Mine", updated_at: "2026-12-09T11:06:00Z" }),
+    });
+    const user = userEvent.setup();
+    renderRoutes("/members/m9");
+    const business = await screen.findByLabelText(/^Business name/);
+    await user.clear(business);
+    await user.type(business, "Mine");
+    await user.click(screen.getByRole("button", { name: "Deactivate account" }));
+    await user.click(within(await dialogNamed("Deactivate sita?")).getByRole("button", { name: "Deactivate account" }));
+    expect(await screen.findByText("This account is deactivated and cannot sign in.")).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Business name/)).toHaveValue("Mine");
+    expect(screen.queryByText(/changed by someone else/)).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Changes saved.")).toBeInTheDocument();
+    expect(calls.find((call) => call.method === "PATCH")?.body).toMatchObject({
+      business_name: "Mine",
+      expected_updated_at: "2026-12-09T11:05:00Z",
+    });
+  });
+
+  it("blocks saving after a deactivation when someone else saved the account in between", async () => {
+    serve(member(), {
+      "POST /admin/members/m9/deactivate": () => ({
+        // Another admin saved at 11:30, after this page loaded the 11:00 version.
+        member: member({ business_name: "Theirs", is_active: false, updated_at: "2026-12-09T11:35:00Z" }),
+        warning: null,
+        previous_updated_at: "2026-12-09T11:30:00Z",
+      }),
+    });
+    const user = userEvent.setup();
+    renderRoutes("/members/m9");
+    const business = await screen.findByLabelText(/^Business name/);
+    await user.clear(business);
+    await user.type(business, "Mine");
+    await user.click(screen.getByRole("button", { name: "Deactivate account" }));
+    await user.click(within(await dialogNamed("Deactivate sita?")).getByRole("button", { name: "Deactivate account" }));
+
+    expect(
+      await screen.findByText("This member was changed by someone else. Reload to see their changes."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+    expect(screen.getByLabelText(/^Business name/)).toHaveValue("Mine");
+    expect(screen.getByText("This account is deactivated and cannot sign in.")).toBeInTheDocument();
+    expect(calls.some((call) => call.method === "PATCH")).toBe(false);
+  });
+
   it("keeps the account active when the confirm is declined", async () => {
     serve(member(), {
-      "POST /admin/members/m9/deactivate": () => ({ member: member({ is_active: false }), warning: null }),
+      "POST /admin/members/m9/deactivate": () => ({
+        member: member({ is_active: false }),
+        warning: null,
+        previous_updated_at: "2026-12-09T11:00:00Z",
+      }),
     });
     const user = userEvent.setup();
     renderRoutes("/members/m9");
@@ -493,7 +553,7 @@ describe("Edit member", () => {
     serve(member({ is_active: false }), {
       "POST /admin/members/m9/activate": () =>
         up
-          ? { member: member() }
+          ? { member: member(), previous_updated_at: "2026-12-09T11:00:00Z" }
           : jsonResponse(502, { detail: "Account service unavailable", code: "auth_unavailable" }),
     });
     const user = userEvent.setup();

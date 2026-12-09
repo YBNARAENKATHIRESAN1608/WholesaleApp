@@ -307,15 +307,18 @@ def _lock_for_guard(db: Session, member_id: UUID) -> tuple[Profile, list[UUID]]:
 
 def deactivate_account(
     db: Session, auth_admin: AuthAdmin, actor: Principal, member_id: UUID
-) -> tuple[Profile, str | None]:
+) -> tuple[Profile, str | None, datetime]:
     """Switch the account off at once (``authenticate`` checks ``is_active`` on every request).
 
     The Supabase ban comes after the commit and blocks new sign-ins and refreshes; if it fails
-    the response still succeeds with the warning ``login_block_pending`` (D-14).
+    the response still succeeds with the warning ``login_block_pending`` (D-14). The account's
+    ``updated_at`` from before the change is returned too, so an open edit page can tell whether
+    anyone else changed the account in between (T-02-43).
     """
     target, active_admins = _lock_for_guard(db, member_id)
+    previous_updated_at = target.updated_at
     if not target.is_active:
-        return target, None
+        return target, None, previous_updated_at
     _guard_admin_change(
         db, actor, target, deactivating=True, new_role=None, active_admins=active_admins
     )
@@ -325,6 +328,7 @@ def deactivate_account(
         {"username": target.username},
     )
     db.commit()
+    db.refresh(target)  # the new updated_at is set by the database
 
     warning = None
     try:
@@ -333,16 +337,20 @@ def deactivate_account(
         logger.warning("Account %s is inactive but its login could not be blocked", target.id)
         warning = "login_block_pending"
     logger.info("Account %s deactivated by %s", target.id, actor.user_id)
-    return target, warning
+    return target, warning, previous_updated_at
 
 
 def activate_account(
     db: Session, auth_admin: AuthAdmin, actor: Principal, member_id: UUID
-) -> Profile:
-    """Lift the Supabase ban first; if that fails nothing changes (the account stays off)."""
+) -> tuple[Profile, datetime]:
+    """Lift the Supabase ban first; if that fails nothing changes (the account stays off).
+
+    Also returns the account's ``updated_at`` from before the change (see ``deactivate_account``).
+    """
     target = _lock_target(db, member_id)
+    previous_updated_at = target.updated_at
     if target.is_active:
-        return target
+        return target, previous_updated_at
     try:
         auth_admin.set_banned(target.id, False)
     except AuthAdminError:
@@ -353,8 +361,9 @@ def activate_account(
         {"username": target.username},
     )
     db.commit()
+    db.refresh(target)  # the new updated_at is set by the database
     logger.info("Account %s reactivated by %s", target.id, actor.user_id)
-    return target
+    return target, previous_updated_at
 
 
 def update_account(db: Session, actor: Principal, member_id: UUID, data: Any) -> Profile:

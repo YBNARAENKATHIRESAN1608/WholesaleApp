@@ -7,6 +7,7 @@ the audit row are committed together. Nothing else in the admin API changes ``st
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -32,9 +33,14 @@ def adjust_stock(
     quantity: int,
     reason: str,
     note: str | None,
-) -> tuple[Product, StockMovement]:
+) -> tuple[Product, StockMovement, datetime]:
+    """Change the stock. Also returns the product's ``updated_at`` from before the change, so an
+    open edit page can tell whether anyone else changed the product in between (T-02-43)."""
     product = db.execute(
-        select(Product).where(Product.id == product_id).with_for_update()
+        select(Product)
+        .where(Product.id == product_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
     ).scalar_one_or_none()
     if product is None:
         raise ApiError(404, "Product not found", "not_found")
@@ -56,6 +62,7 @@ def adjust_stock(
     if new_stock > MAX_STOCK:
         raise ApiError(422, "Stock is too large", "validation_error")
 
+    previous_updated_at = product.updated_at
     product.stock_qty = new_stock
     movement = StockMovement(
         product_id=product.id,
@@ -72,7 +79,8 @@ def adjust_stock(
         {"change": delta, "stock_after": new_stock, "reason": reason},
     )
     db.commit()
-    return product, movement
+    db.refresh(product)  # the new updated_at is set by the database
+    return product, movement, previous_updated_at
 
 
 def list_movements(

@@ -148,6 +148,9 @@ class TemporaryPasswordOut(BaseModel):
 class MemberChangedOut(BaseModel):
     member: MemberOut
     warning: str | None = None
+    # The account's version before this change. An open edit page moves its own version on to
+    # ``member.updated_at`` only when this is the version it loaded (T-02-43).
+    previous_updated_at: datetime
 
 
 def _no_store(response: Response) -> None:
@@ -225,10 +228,14 @@ def deactivate_member(
     principal: Principal = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> MemberChangedOut:
-    profile, warning = accounts.deactivate_account(
+    profile, warning, previous_updated_at = accounts.deactivate_account(
         db, request.app.state.auth_admin, principal, member_id
     )
-    return MemberChangedOut(member=MemberOut.model_validate(profile), warning=warning)
+    return MemberChangedOut(
+        member=MemberOut.model_validate(profile),
+        warning=warning,
+        previous_updated_at=previous_updated_at,
+    )
 
 
 @router.post("/{member_id}/activate", response_model=MemberChangedOut)
@@ -238,5 +245,9 @@ def activate_member(
     principal: Principal = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> MemberChangedOut:
-    profile = accounts.activate_account(db, request.app.state.auth_admin, principal, member_id)
-    return MemberChangedOut(member=MemberOut.model_validate(profile))
+    profile, previous_updated_at = accounts.activate_account(
+        db, request.app.state.auth_admin, principal, member_id
+    )
+    return MemberChangedOut(
+        member=MemberOut.model_validate(profile), previous_updated_at=previous_updated_at
+    )
