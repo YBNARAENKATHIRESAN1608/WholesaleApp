@@ -155,3 +155,14 @@ Out of scope:
 
 *Phase: 03-member-app-cart-checkout-orders*
 *Context gathered: 2026-12-10 (auto)*
+
+## Research open questions — resolved by the orchestrator (autonomy rules, 2026-12-10)
+- **D-16 (Expo SDK):** Target **Expo SDK 57**, not 58. SDK 58 Expo Go was not yet in the Play Store at research time, and Phase 3 testing relies on Expo Go on the owner's Android phone. Use the SDK 57 fallback pins from 03-RESEARCH.md, which must still be ≥14 days old and audit-checked. Upgrading to a newer SDK, together with the dev build, is a Phase 4 task.
+- **D-17 (Expo Go and push):** Guard all `expo-notifications` remote-push code with `isRunningInExpoGo()` and a lazy import, so the app runs in Expo Go without push. If Android Expo Go ever requires a login, that becomes an owner action (a free Expo account), listed in the report, not a blocker.
+- **D-18 (notification IDs):** REQUIREMENTS.md is the source of truth. NTF-01 is the member push on a status change; NTF-02 is the admin new-order e-mail. D-11/D-12 in this file describe the right mechanisms under swapped labels.
+- **D-19 (client-sent values):** Cart and order request bodies use `extra="ignore"`, so client price or total fields are silently ignored (SC3). Every other body keeps `extra="forbid"`, including the public account-request body.
+- **D-20 (quantity rule):** Follow the prototype: a valid quantity is `moq + k × qty_step` (k ≥ 0), and never above the available stock.
+- **D-21 (order timeline):** Use `confirmed_at`, `packed_at`, `dispatched_at`, `delivered_at` and `cancelled_at` columns on `orders`, not an events table. Order numbers come from a `number_counters` table (atomic upsert per key and financial year), which Phase 4 reuses for invoices. Add `orders.idempotency_key`, unique per member. All of this goes in migration 0004 together with `account_requests` and `profiles.email`.
+- **D-22 (colours):** Keep the v5 brand. The orange gradient header, brand marks and backgrounds keep the v5 colours. Any element carrying small text uses darker accessible shades, the same approach as the admin panel: primary button `#c2410c`, cart bar `#117a55`, muted text `#5f6b76`. Report this to the owner as a small accessibility adjustment.
+- **D-23 (live demo GSTIN):** Fix it with a guarded, idempotent one-off script that changes the seeded demo member's GSTIN from `...Z5` to `...Z7` only when it still equals the seed value, and writes an audit row. It runs once, between check_supabase runs.
+- **D-24 (app identity and e-mail sender):** The app name is a placeholder, "Wholesale", with Android package id `com.wholesaleapp.member`. The owner will choose the real name and logo later; that was an open question from the start. The e-mail "From" is the SMTP account's own address, set in backend .env when the owner provides it. Add a `profiles.email` column, filled from the request, so the acceptance e-mail can be sent.
