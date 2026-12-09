@@ -1678,3 +1678,120 @@ textarea.input {
     height: 44px;
   }
 }
+
+/* ---------- Import / Export ---------- */
+
+.import-page {
+  max-width: 960px;
+}
+
+.import-card {
+  display: grid;
+  gap: var(--space-md);
+  align-content: start;
+}
+
+.import-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm) var(--space-lg);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+}
+
+.import-step-current {
+  color: var(--ink);
+  font-weight: var(--weight-strong);
+}
+
+.import-step-number {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--hairline);
+  border-radius: 50%;
+  font-size: var(--size-small);
+}
+
+.import-step-current .import-step-number {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.import-instructions {
+  margin: 0;
+  padding-left: var(--space-lg);
+  display: grid;
+  gap: var(--space-xs);
+}
+
+.import-drop {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-sm);
+  padding: var(--space-lg);
+  border: 2px dashed var(--input-border);
+  border-radius: var(--radius-card);
+  background: var(--table-head);
+}
+
+.import-drop-active {
+  border-color: var(--accent);
+  background: var(--accent-tint);
+}
+
+.import-file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.import-file-name {
+  font-weight: var(--weight-strong);
+}
+
+.import-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) var(--space-md);
+}
+
+.import-result {
+  display: grid;
+  gap: var(--space-md);
+}
+
+/* The problem list scrolls inside its own region so 200 rows never push the buttons away. */
+.import-errors {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.import-errors .table-region {
+  max-height: 360px;
+  overflow: auto;
+}
+
+.import-problem {
+  overflow-wrap: anywhere;
+}
+
+.import-warnings-title {
+  margin: 0 0 var(--space-xs);
+  font-weight: var(--weight-strong);
+}
+
+.import-warnings {
+  max-height: 240px;
+  margin: 0;
+  padding-left: var(--space-md);
+  overflow-y: auto;
+}
