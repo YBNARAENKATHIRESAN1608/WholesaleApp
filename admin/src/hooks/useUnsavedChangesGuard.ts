@@ -17,7 +17,9 @@ export function useUnsavedChangesGuard(isDirty: boolean): void {
   // Once the admin is signed out (for example "Log out without saving") nothing is left to protect.
   const blocker = useBlocker(isDirty && status === "admin");
   const blockerRef = useRef(blocker);
-  blockerRef.current = blocker;
+  useEffect(() => {
+    blockerRef.current = blocker;
+  });
 
   useEffect(() => {
     if (!isDirty) return;
