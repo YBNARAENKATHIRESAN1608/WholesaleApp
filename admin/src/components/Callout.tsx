@@ -12,8 +12,8 @@ const TONE_ICON: Record<CalloutTone, IconName> = {
 
 interface CalloutProps {
   tone: CalloutTone;
-  /** Use "alert" for errors that appear after an action, "status" for polite updates. */
-  role?: "alert" | "status";
+  /** Use "alert" for errors that appear after an action, "status" for polite updates, "note" for a warning that is always shown. */
+  role?: "alert" | "status" | "note";
   children: ReactNode;
 }
 

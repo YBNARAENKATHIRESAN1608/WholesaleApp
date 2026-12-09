@@ -1101,3 +1101,191 @@ a {
   gap: var(--space-sm);
   margin-top: var(--space-sm);
 }
+
+/* ---------- Member and settings forms, temporary password dialog ---------- */
+
+.form-card {
+  width: 100%;
+  max-width: 720px;
+}
+
+.form-section {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.form-section + .form-section {
+  margin-top: var(--space-lg);
+}
+
+.form-section-title {
+  font-size: var(--size-body);
+  font-weight: var(--weight-strong);
+}
+
+.form-grid {
+  display: grid;
+  gap: var(--space-md);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@media (min-width: 768px) {
+  .form-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .form-grid > .field-wide {
+    grid-column: 1 / -1;
+  }
+}
+
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  margin-top: var(--space-lg);
+}
+
+.form-actions-sticky {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  padding: var(--space-md) 0;
+  margin-top: 0;
+  background: var(--page);
+  border-top: 1px solid var(--hairline);
+}
+
+textarea.input {
+  min-height: 88px;
+  padding: 8px 12px;
+  resize: vertical;
+}
+
+.field-counter {
+  justify-self: end;
+  font-size: var(--size-small);
+  color: var(--muted);
+}
+
+.field-readonly {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: var(--control-height);
+  padding: 0 12px;
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius);
+  background: var(--table-head);
+  color: var(--ink);
+}
+
+.radio-cards {
+  display: grid;
+  gap: var(--space-sm);
+  grid-template-columns: minmax(0, 1fr);
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+@media (min-width: 768px) {
+  .radio-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.radio-cards legend {
+  padding: 0;
+  margin-bottom: var(--space-sm);
+  font-size: var(--size-small);
+  font-weight: var(--weight-strong);
+}
+
+.radio-card {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  padding: 12px var(--space-md);
+  border: 1px solid var(--input-border);
+  border-radius: var(--radius);
+  background: var(--card);
+  cursor: pointer;
+}
+
+.radio-card:has(input:checked) {
+  border-color: var(--accent);
+  background: var(--accent-tint);
+}
+
+.radio-card:has(input:disabled) {
+  cursor: not-allowed;
+  background: var(--table-head);
+}
+
+.radio-card:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.radio-card input {
+  margin-top: 4px;
+}
+
+.radio-card-title {
+  display: block;
+  font-weight: var(--weight-strong);
+}
+
+.radio-card-help {
+  display: block;
+  font-size: var(--size-small);
+  color: var(--muted);
+}
+
+.access-row {
+  display: grid;
+  gap: var(--space-xs);
+  justify-items: start;
+}
+
+.temp-dialog {
+  width: 480px;
+}
+
+.temp-panel {
+  display: grid;
+  gap: var(--space-md);
+  margin: var(--space-md) 0;
+  padding: var(--space-md);
+  border-radius: var(--radius);
+  background: #f5f6f8;
+}
+
+.temp-label {
+  display: block;
+  font-size: var(--size-small);
+  color: var(--muted);
+}
+
+.temp-password {
+  display: block;
+  font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.4;
+  user-select: all;
+  /* Wraps only at the hyphens (a <wbr> follows each one) and is never cut off. */
+  word-break: keep-all;
+  overflow-wrap: normal;
+  overflow-x: auto;
+}
+
+.temp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-md);
+}

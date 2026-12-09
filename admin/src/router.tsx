@@ -4,6 +4,7 @@ import { ChangePasswordPage } from "./auth/ChangePasswordPage";
 import { CheckingSignIn, RequireAdmin, useAuth } from "./auth/AuthProvider";
 import { LoginPage } from "./auth/LoginPage";
 import { AppShell } from "./components/AppShell";
+import { MemberFormPage } from "./pages/members/MemberFormPage";
 import { MembersListPage } from "./pages/members/MembersListPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 
@@ -36,6 +37,7 @@ export const routes: RouteObject[] = [
     children: [
       { index: true, element: <Navigate to="/products" replace /> },
       { path: "members", element: <MembersListPage /> },
+      { path: "members/new", element: <MemberFormPage /> },
       { path: "*", element: <NotFoundPage /> },
     ],
   },

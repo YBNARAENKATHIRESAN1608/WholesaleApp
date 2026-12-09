@@ -1,3 +1,4 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { apiJson } from "../../lib/api";
 
 export type MemberRole = "member" | "admin";
@@ -68,3 +69,69 @@ export const memberKeys = {
   list: (params: MemberListParams) => ["members", params] as const,
   one: (id: string) => ["member", id] as const,
 };
+
+// ---------- Writes (Plan 02-11) ----------
+
+export interface MemberFields {
+  business_name?: string | null;
+  contact_name?: string | null;
+  phone?: string | null;
+  gstin?: string | null;
+  address?: string | null;
+  state_code?: string | null;
+}
+
+export interface MemberCreateBody extends MemberFields {
+  username: string;
+  role: MemberRole;
+}
+
+export interface MemberUpdateBody extends MemberFields {
+  role?: MemberRole;
+  expected_updated_at?: string;
+}
+
+function send(method: "POST" | "PATCH", body?: unknown): RequestInit {
+  return {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  };
+}
+
+/*
+ * createMember and resetPassword return a temporary password. They are plain async calls on
+ * purpose: a useMutation would keep the result in the mutation cache (T-02-39). The caller holds
+ * the password in component state only, until the one-time dialog is closed.
+ */
+export function createMember(
+  body: MemberCreateBody,
+): Promise<{ member: MemberOut; temporary_password: string }> {
+  return apiJson("/admin/members", send("POST", body));
+}
+
+export function updateMember(id: string, body: MemberUpdateBody): Promise<MemberOut> {
+  return apiJson(`/admin/members/${encodeURIComponent(id)}`, send("PATCH", body));
+}
+
+export function resetPassword(id: string): Promise<{ temporary_password: string }> {
+  return apiJson(`/admin/members/${encodeURIComponent(id)}/reset-password`, send("POST"));
+}
+
+export function deactivateMember(
+  id: string,
+): Promise<{ member: MemberOut; warning: string | null }> {
+  return apiJson(`/admin/members/${encodeURIComponent(id)}/deactivate`, send("POST"));
+}
+
+export function activateMember(id: string): Promise<{ member: MemberOut }> {
+  return apiJson(`/admin/members/${encodeURIComponent(id)}/activate`, send("POST"));
+}
+
+/** After any account change, refresh every cached list and the changed account itself. */
+export function invalidateMembers(client: QueryClient, id?: string): Promise<unknown> {
+  return Promise.all([
+    client.invalidateQueries({ queryKey: ["members"] }),
+    id ? client.invalidateQueries({ queryKey: memberKeys.one(id) }) : Promise.resolve(),
+  ]);
+}

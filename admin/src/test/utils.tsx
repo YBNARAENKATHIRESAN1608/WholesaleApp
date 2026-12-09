@@ -96,8 +96,9 @@ export function renderRoutes(initialPath: string, options: RenderRoutesOptions =
     return { ...route, index: undefined, children: [...kept, ...options.extraRoutes] };
   });
   const router = createMemoryRouter(tree, { initialEntries: [initialPath] });
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const view = render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <ToastProvider>
           <RouterProvider router={router} />
@@ -105,5 +106,5 @@ export function renderRoutes(initialPath: string, options: RenderRoutesOptions =
       </AuthProvider>
     </QueryClientProvider>,
   );
-  return { router, ...view };
+  return { router, queryClient, ...view };
 }
