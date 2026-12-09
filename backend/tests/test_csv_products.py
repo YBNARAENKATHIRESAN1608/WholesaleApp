@@ -5,13 +5,14 @@ from __future__ import annotations
 import csv
 import io
 import re
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import func, select
 
 from app.models import Category, Product, StockMovement
 from app.models.engagement import AuditLog
+from app.routers.admin_csv import export_file_name
 from app.seed import seed
 from app.services import csv_products
 from tests.test_deny_by_default import _api_routes, _methods
@@ -90,12 +91,30 @@ def _post(db_client, headers, data: bytes, *, dry_run: bool, content_type="text/
 # ---- export ------------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("utc", "name"),
+    [
+        (datetime(2026, 12, 9, 9, 0, tzinfo=UTC), "products-20261209-1430.csv"),
+        (datetime(2026, 12, 9, 18, 45, tzinfo=UTC), "products-20261210-0015.csv"),  # next day
+        (datetime(2027, 3, 31, 18, 29, tzinfo=UTC), "products-20270331-2359.csv"),
+    ],
+)
+def test_export_file_name_has_the_india_date_and_time(utc, name):
+    assert export_file_name(utc) == name
+
+
+def test_two_exports_a_minute_apart_get_different_names():
+    first = datetime(2026, 12, 9, 9, 0, tzinfo=UTC)
+    assert export_file_name(first) != export_file_name(first + timedelta(minutes=1))
+
+
 def test_export_downloads_every_product_as_utf8_with_a_bom(db_client, headers, seeded, db_session):
     response = db_client.get(EXPORT, headers=headers)
     assert response.status_code == 200
     assert response.headers["content-type"] == "text/csv; charset=utf-8"
     assert re.fullmatch(
-        r'attachment; filename="products-\d{8}\.csv"', response.headers["content-disposition"]
+        r'attachment; filename="products-\d{8}-\d{4}\.csv"',
+        response.headers["content-disposition"],
     )
     assert response.content.startswith(BOM)
     lines = response.content[len(BOM):].decode("utf-8").split("\r\n")

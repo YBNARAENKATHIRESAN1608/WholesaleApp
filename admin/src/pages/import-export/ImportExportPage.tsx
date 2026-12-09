@@ -31,6 +31,7 @@ const COPY = {
   notUtf8: "This file is not saved as UTF-8. In Excel choose Save As, then CSV UTF-8 (Comma delimited).",
   notCsv: "Choose a CSV file. In Excel choose Save As, then CSV UTF-8 (Comma delimited).",
   downloadFailed: "We could not download the file. Check your internet connection and try again.",
+  downloadHint: "Each download has the date and time in its name. Open the newest file.",
   checkFailed: "We could not check the file. Nothing was changed. Try again in a moment.",
   importFailed: "We could not import the file. Nothing was changed. Try again in a moment.",
 } as const;
@@ -275,6 +276,7 @@ export function ImportExportPage() {
             Download products CSV
           </Button>
         </div>
+        <p className="text-small text-muted">{COPY.downloadHint}</p>
       </section>
 
       <section className="card import-card" aria-labelledby="import-title">

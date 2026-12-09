@@ -75,20 +75,26 @@ export interface CsvCheckResult {
   applied?: boolean;
 }
 
-/** "20261209": today's date in India, which is the date the owner expects on the file. */
-export function todayStamp(now: Date = new Date()): string {
+/**
+ * "20261209-1430": the date and time in India, which is what the owner expects on the file. The
+ * time keeps two downloads on the same day apart (the server's export_file_name matches it).
+ */
+export function exportStamp(now: Date = new Date()): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Asia/Kolkata",
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
   }).formatToParts(now);
   const part = (type: string) => parts.find((item) => item.type === type)?.value ?? "";
-  return `${part("year")}${part("month")}${part("day")}`;
+  return `${part("year")}${part("month")}${part("day")}-${part("hour")}${part("minute")}`;
 }
 
 /**
- * Download every product as `products-YYYYMMDD.csv`. The browser cannot read the server's
+ * Download every product as `products-YYYYMMDD-HHMM.csv`. The browser cannot read the server's
  * Content-Disposition, so the panel names the file itself. The temporary address for the file is
  * released right after the click (T-02-47).
  */
@@ -99,7 +105,7 @@ export async function downloadProductsCsv(): Promise<void> {
   try {
     const link = document.createElement("a");
     link.href = url;
-    link.download = `products-${todayStamp()}.csv`;
+    link.download = `products-${exportStamp()}.csv`;
     link.style.display = "none";
     document.body.append(link);
     link.click();

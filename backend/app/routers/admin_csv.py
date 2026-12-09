@@ -28,15 +28,23 @@ MAX_CSV_BYTES = 2 * 1024 * 1024
 IST = timezone(timedelta(hours=5, minutes=30))  # India has no daylight saving
 
 
+def export_file_name(now: datetime) -> str:
+    """``products-YYYYMMDD-HHMM.csv`` in India time, so downloads on the same day differ.
+
+    The admin panel names the file the same way (exportStamp in pages/import-export/api.ts).
+    """
+    return f"products-{now.astimezone(IST).strftime('%Y%m%d-%H%M')}.csv"
+
+
 @router.get("/export.csv")
 def export_csv(db: Session = Depends(get_db)) -> Response:
     data = csv_products.export_products_csv(db)
-    stamp = datetime.now(IST).strftime("%Y%m%d")
+    filename = export_file_name(datetime.now(IST))
     return Response(
         content=data,
         media_type="text/csv; charset=utf-8",
         headers={
-            "Content-Disposition": f'attachment; filename="products-{stamp}.csv"',
+            "Content-Disposition": f'attachment; filename="{filename}"',
             "Cache-Control": "no-store",
         },
     )

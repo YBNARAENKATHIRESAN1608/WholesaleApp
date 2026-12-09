@@ -9,7 +9,7 @@ import {
   resetSupabase,
   type MockRequest,
 } from "../../test/utils";
-import type { CsvCheckResult, CsvProblem } from "./api";
+import { exportStamp, type CsvCheckResult, type CsvProblem } from "./api";
 
 vi.mock("../../lib/supabase", async () => (await import("../../test/supabaseFake")).mockSupabase());
 
@@ -91,7 +91,28 @@ async function findAlert(): Promise<HTMLElement> {
 const csv = (content = GOOD_CSV, name = "products.csv") => new File([content], name, { type: "text/csv" });
 
 describe("Import / Export: export", () => {
-  it("downloads the products as products-YYYYMMDD.csv and releases the temporary address", async () => {
+  it.each([
+    ["2026-12-09T09:00:00Z", "20261209-1430"],
+    ["2026-12-09T18:45:00Z", "20261210-0015"], // already the next day in India
+    ["2027-03-31T18:29:00Z", "20270331-2359"],
+  ])("names a download at %s UTC with the India date and time %s", (utc, stamp) => {
+    expect(exportStamp(new Date(utc))).toBe(stamp);
+  });
+
+  it("gives two downloads a minute apart different names", () => {
+    const first = new Date("2026-12-09T09:00:00Z");
+    expect(exportStamp(first)).not.toBe(exportStamp(new Date(first.getTime() + 60_000)));
+  });
+
+  it("tells the admin to open the newest file", async () => {
+    mockApi({ "GET /admin/session": adminSession });
+    await open();
+    expect(
+      screen.getByText("Each download has the date and time in its name. Open the newest file."),
+    ).toBeInTheDocument();
+  });
+
+  it("downloads the products as products-YYYYMMDD-HHMM.csv and releases the temporary address", async () => {
     mockApi({
       "GET /admin/session": adminSession,
       "GET /admin/products/export.csv": new Response("sku\n", { headers: { "Content-Type": "text/csv" } }),
@@ -109,7 +130,7 @@ describe("Import / Export: export", () => {
     await user.click(screen.getByRole("button", { name: "Download products CSV" }));
 
     await waitFor(() => expect(names).toHaveLength(1));
-    expect(names[0]).toMatch(/^products-\d{8}\.csv$/);
+    expect(names[0]).toMatch(/^products-\d{8}-\d{4}\.csv$/);
     expect(revoke).toHaveBeenCalledWith("blob:products");
   });
 
