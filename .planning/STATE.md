@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 2
 current_phase_name: Catalogue, Stock & Admin Panel
 status: executing
-stopped_at: Completed 02-03-PLAN.md
-last_updated: "2026-12-09T08:48:30.249Z"
+stopped_at: Completed 02-04-PLAN.md
+last_updated: "2026-12-09T09:05:50.237Z"
 last_activity: 2026-12-09
 last_activity_desc: Phase 2 execution started
-state_head: d09b65671986fbea8db84dbbabc5cdfc5e26ad17
+state_head: adb2ac45b4f51848b6e2a40d24386eac1f1204d5
 progress:
   total_phases: 5
   completed_phases: 1
   total_plans: 17
-  completed_plans: 6
+  completed_plans: 7
   percent: 20
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-08)
 ## Current Position
 
 Phase: 2 (Catalogue, Stock & Admin Panel) — EXECUTING
-Plan: 4 of 14
+Plan: 5 of 14
 Status: Ready to execute
 Last activity: 2026-12-09 — Phase 2 execution started
 
@@ -62,6 +62,7 @@ Progress: [██░░░░░░░░] 20%
 | Phase 2 P01 | 8 min | 3 tasks | 14 files |
 | Phase 02 P02 | 25min | 3 tasks | 12 files |
 | Phase 2 P03 | 55min | 3 tasks | 8 files |
+| Phase 2 P04 | 1 session | 3 tasks | 10 files |
 
 ## Accumulated Context
 
@@ -91,6 +92,8 @@ Recent decisions affecting current work:
 - [Phase 02]: build_auth_admin accepts an optional shared httpx client so check_supabase runs the production adapter in offline tests
 - [Phase 2]: 02-03: member and admin product search applies word_similarity >= 0.5 explicitly (pg_trgm <% at 0.6 rejects 'basmti'); wildcard terms use ILIKE only; no session GUC
 - [Phase 2]: 02-03: stock_qty changes only via create_product opening stock (admin_set) and adjust_stock (row lock, ledger, audit); PATCH /admin/products rejects stock_qty
+- [Phase 2]: Plan 02-04: route-level max_body_size on photo upload is 8 MiB + 1 MiB so read_capped_body still returns image_too_large for ordinary oversize files
+- [Phase 2]: Plan 02-04: /media uses its own per-client rate bucket (RATE_LIMIT_MEDIA, 1200/minute) checked before auth and failing closed; it never consumes the app-wide bucket
 
 ### Pending Todos
 
@@ -115,6 +118,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-09T08:48:29.865Z
-Stopped at: Completed 02-03-PLAN.md
+Last session: 2026-12-09T09:05:49.844Z
+Stopped at: Completed 02-04-PLAN.md
 Resume file: None
