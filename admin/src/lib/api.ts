@@ -14,10 +14,18 @@ export class ApiError extends Error {
   }
 }
 
-const expiredListeners = new Set<() => void>();
+/**
+ * Called when the API still answers 401 after one token refresh. `retry` repeats the failed
+ * request once with a fresh session. Resolve `true` when the listener handled the expiry itself
+ * (it signed the admin in again and `retry` ran); resolve `false` when it did not, and the caller
+ * then gets the normal 401 error. A rejection (for example from `retry`) is passed on to the caller.
+ */
+export type SessionExpiredListener = (retry: () => Promise<void>) => boolean | Promise<boolean>;
 
-/** Called when the API still answers 401 after one token refresh. Returns an unsubscribe. */
-export function onSessionExpired(listener: () => void): () => void {
+const expiredListeners = new Set<SessionExpiredListener>();
+
+/** Returns an unsubscribe. */
+export function onSessionExpired(listener: SessionExpiredListener): () => void {
   expiredListeners.add(listener);
   return () => {
     expiredListeners.delete(listener);
@@ -28,11 +36,18 @@ function baseUrl(): string {
   return (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "";
 }
 
-export async function apiFetch(
-  path: string,
-  init: RequestInit = {},
-  retried = false,
-): Promise<Response> {
+export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  return request(path, init, { refreshed: false, reauthed: false });
+}
+
+interface Attempt {
+  /** The one token refresh has already been tried. */
+  refreshed: boolean;
+  /** The admin has already signed in again for this request: a 401 now is an ordinary error. */
+  reauthed: boolean;
+}
+
+async function request(path: string, init: RequestInit, attempt: Attempt): Promise<Response> {
   const { data } = await supabase.auth.getSession(); // supabase-js refreshes near expiry
   const token = data.session?.access_token;
   const headers = new Headers(init.headers);
@@ -45,14 +60,23 @@ export async function apiFetch(
     throw new ApiError(0, "network_error", "Cannot reach the server.", cause);
   }
 
-  if (res.status === 401 && !retried) {
+  if (res.status === 401 && !attempt.refreshed) {
     const { error } = await supabase.auth.refreshSession();
-    if (!error) return apiFetch(path, init, true);
+    if (!error) return request(path, init, { ...attempt, refreshed: true });
   }
 
-  if (res.status === 401) {
-    await supabase.auth.signOut({ scope: "local" });
-    expiredListeners.forEach((listener) => listener());
+  if (res.status === 401 && !attempt.reauthed) {
+    // The session is over. A listener may keep the page (a form with unsaved edits) and ask the
+    // admin to sign in again; the save is then repeated exactly once. Otherwise it ends the session.
+    let retried: Response | undefined;
+    const retry = async () => {
+      retried = await request(path, init, { refreshed: true, reauthed: true });
+    };
+    let handled = false;
+    for (const listener of expiredListeners) {
+      if (await listener(retry)) handled = true;
+    }
+    if (handled && retried) return retried;
   }
 
   if (!res.ok) {

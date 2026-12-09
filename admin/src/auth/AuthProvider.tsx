@@ -5,12 +5,14 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
 import { Navigate, useLocation } from "react-router";
 import { ApiError, apiJson, onSessionExpired } from "../lib/api";
 import { supabase, toEmail } from "../lib/supabase";
+import { SessionExpiredDialog } from "./SessionExpiredDialog";
 
 export type AuthStatus = "checking" | "signed-out" | "needs-password-change" | "admin";
 export type SignInResult = "admin" | "needs-password-change" | "failed";
@@ -33,6 +35,28 @@ interface AuthContextValue extends AuthState {
   signIn: (username: string, password: string) => Promise<SignInResult>;
   signOut: () => Promise<void>;
   recheck: () => Promise<void>;
+  /** A form with unsaved edits is open. Returns the function that says it is closed or saved. */
+  registerDirty: () => () => void;
+  /**
+   * Ask the admin to sign in again without leaving the page. Resolves once they signed in and
+   * `retry` ran; rejects with what `retry` threw, or when they chose to log out instead.
+   */
+  requestReauth: (retry: () => Promise<void>) => Promise<void>;
+}
+
+interface PendingReauth {
+  retry: () => Promise<void>;
+  resolve: () => void;
+  reject: (reason: unknown) => void;
+}
+
+/** The message for a failed sign-in, by what Supabase answered. */
+function signInNotice(error: { status?: number; name?: string }): string {
+  const status = error.status;
+  const retryable = error.name === "AuthRetryableFetchError";
+  if (retryable && (status === 0 || status === undefined)) return MESSAGES.network;
+  if (retryable || (typeof status === "number" && status >= 500)) return MESSAGES.server;
+  return MESSAGES.wrongCredentials;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -105,13 +129,87 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => data.subscription.unsubscribe();
   }, []);
 
-  useEffect(
-    () =>
-      onSessionExpired(() => {
-        setState({ status: "signed-out", username: null, notice: MESSAGES.sessionEnded });
+  const dirtyCount = useRef(0);
+  const pendingReauth = useRef<PendingReauth[]>([]);
+  const [reauthOpen, setReauthOpen] = useState(false);
+
+  const registerDirty = useCallback(() => {
+    dirtyCount.current += 1;
+    let active = true;
+    return () => {
+      if (!active) return;
+      active = false;
+      dirtyCount.current -= 1;
+    };
+  }, []);
+
+  const requestReauth = useCallback(
+    (retry: () => Promise<void>) =>
+      new Promise<void>((resolve, reject) => {
+        pendingReauth.current.push({ retry, resolve, reject });
+        setReauthOpen(true);
       }),
     [],
   );
+
+  useEffect(
+    () =>
+      onSessionExpired(async (retry) => {
+        if (dirtyCount.current > 0) {
+          // Unsaved edits: keep the page, sign in again, repeat the save once.
+          await requestReauth(retry);
+          return true;
+        }
+        await supabase.auth.signOut({ scope: "local" });
+        setState({ status: "signed-out", username: null, notice: MESSAGES.sessionEnded });
+        return false;
+      }),
+    [requestReauth],
+  );
+
+  const reauthSignIn = useCallback(
+    async (password: string): Promise<string | null> => {
+      if (!state.username) return MESSAGES.sessionEnded;
+      let signInError: { status?: number; name?: string } | null;
+      try {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: toEmail(state.username),
+          password,
+        });
+        signInError = error;
+      } catch {
+        return MESSAGES.network;
+      }
+      if (signInError) return signInNotice(signInError);
+      const batch = pendingReauth.current;
+      pendingReauth.current = [];
+      setReauthOpen(false);
+      await Promise.all(
+        batch.map(async (pending) => {
+          try {
+            await pending.retry();
+            pending.resolve();
+          } catch (error) {
+            pending.reject(error);
+          }
+        }),
+      );
+      return null;
+    },
+    [state.username],
+  );
+
+  const reauthLogout = useCallback(async () => {
+    const batch = pendingReauth.current;
+    pendingReauth.current = [];
+    setReauthOpen(false);
+    for (const pending of batch) {
+      pending.reject(new ApiError(401, "session_ended", MESSAGES.sessionEnded));
+    }
+    await supabase.auth.signOut({ scope: "local" });
+    queryClient.clear();
+    setState({ status: "signed-out", username: null, notice: null });
+  }, [queryClient]);
 
   const signIn = useCallback(async (username: string, password: string): Promise<SignInResult> => {
     let signInError: { status?: number; name?: string } | null;
@@ -126,14 +224,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return "failed";
     }
     if (signInError) {
-      const status = signInError.status;
-      const retryable = signInError.name === "AuthRetryableFetchError";
-      const notice =
-        retryable && (status === 0 || status === undefined)
-          ? MESSAGES.network
-          : retryable || (typeof status === "number" && status >= 500)
-            ? MESSAGES.server
-            : MESSAGES.wrongCredentials;
+      const notice = signInNotice(signInError);
       setState({ status: "signed-out", username: null, notice });
       return "failed";
     }
@@ -154,11 +245,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<AuthContextValue>(
-    () => ({ ...state, signIn, signOut, recheck }),
-    [state, signIn, signOut, recheck],
+    () => ({ ...state, signIn, signOut, recheck, registerDirty, requestReauth }),
+    [state, signIn, signOut, recheck, registerDirty, requestReauth],
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={value}>
+      {children}
+      {reauthOpen ? (
+        <SessionExpiredDialog
+          username={state.username ?? ""}
+          onSignIn={reauthSignIn}
+          onLogout={() => void reauthLogout()}
+        />
+      ) : null}
+    </AuthContext.Provider>
+  );
 }
 
 export function useAuth(): AuthContextValue {

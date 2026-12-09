@@ -5,7 +5,7 @@ import { Callout } from "../components/Callout";
 import { FormField } from "../components/FormField";
 import { LogoTile } from "../components/LogoTile";
 import { PasswordInput } from "../components/PasswordInput";
-import { CheckingSignIn, useAuth } from "./AuthProvider";
+import { CheckingSignIn, MESSAGES, useAuth } from "./AuthProvider";
 
 /** Only same-site paths: starts with "/" but not "//" (or "/\", which browsers treat the same). */
 function safeReturnPath(from: unknown): string {
@@ -53,7 +53,11 @@ export function LoginPage() {
         <h1>Sign in</h1>
         <p>Admin panel for the shop owner and staff.</p>
         <form className="form-stack" onSubmit={onSubmit} noValidate>
-          {notice ? (
+          {notice === MESSAGES.sessionEnded ? (
+            <Callout tone="info" role="status">
+              {notice}
+            </Callout>
+          ) : notice ? (
             <Callout tone="danger" role="alert">
               {notice}
             </Callout>
