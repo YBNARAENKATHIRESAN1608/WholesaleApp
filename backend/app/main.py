@@ -18,6 +18,7 @@ from app.core.errors import UnhandledErrorMiddleware, register_error_handlers
 from app.core.logging import configure_logging
 from app.core.ratelimit import (
     AppWideSlowAPIMiddleware,
+    MediaRateLimiter,
     PasswordRateLimiter,
     build_limiter,
     rate_limit_exceeded_handler,
@@ -76,6 +77,7 @@ def create_app(
 
     app.state.limiter = build_limiter(settings)
     app.state.password_limiter = PasswordRateLimiter(settings)
+    app.state.media_limiter = MediaRateLimiter(settings)
     app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
 
     # Public: the liveness probe, and the Razorpay webhook (authenticated by HMAC signature).

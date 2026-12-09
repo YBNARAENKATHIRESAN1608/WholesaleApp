@@ -2,6 +2,9 @@
 
 * A per-client limit on every request (``RATE_LIMIT_DEFAULT``), enforced by slowapi.
 * A stricter per-user limit on ``POST /me/password`` (``RATE_LIMIT_PASSWORD``).
+* ``/media/*`` has its own per-client bucket (``RATE_LIMIT_MEDIA``, default 1200/minute) and does
+  not count against the app-wide one, so a table of 40 thumbnails never trips the 120/minute
+  limit (D-20). It is checked before authentication, so unauthenticated floods are limited too.
 
 Keys use the socket peer address only. Trusting X-Forwarded-For from the Caddy reverse proxy
 is a Phase 5 deployment setting; until then every client behind a proxy shares one bucket.
@@ -48,6 +51,9 @@ logger = logging.getLogger(__name__)
 # Paths that still answer when the limit storage is down (fail open for liveness only).
 LIVENESS_PATHS = frozenset({"/health"})
 
+# Photo requests use their own bucket instead of the app-wide one.
+MEDIA_PATH_PREFIX = "/media/"
+
 
 def _limits_unavailable() -> JSONResponse:
     return JSONResponse(
@@ -79,6 +85,8 @@ class AppWideSlowAPIMiddleware(SlowAPIMiddleware):
     """
 
     async def dispatch(self, request, call_next):
+        if request.url.path.startswith(MEDIA_PATH_PREFIX):
+            return await self._dispatch_media(request, call_next)
         limiter: Limiter = request.app.state.limiter
         if (
             not limiter.enabled
@@ -105,6 +113,25 @@ class AppWideSlowAPIMiddleware(SlowAPIMiddleware):
         return await call_next(request)
 
 
+    async def _dispatch_media(self, request, call_next):
+        """The media bucket only: media requests never consume the app-wide budget (D-20)."""
+        try:
+            allowed = request.app.state.media_limiter.hit(get_remote_address(request))
+        except Exception as exc:  # noqa: BLE001 - fail closed, see the module docstring
+            logger.error(
+                "Media rate limit check failed (%s) on %s %s",
+                type(exc).__name__,
+                request.method,
+                request.url.path,
+            )
+            return _limits_unavailable()
+        if not allowed:
+            return JSONResponse(
+                status_code=429, content={"detail": "Too many requests", "code": "rate_limited"}
+            )
+        return await call_next(request)
+
+
 def rate_limit_exceeded_handler(_request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, RateLimitExceeded)  # noqa: S101 - registered for it only
     return JSONResponse(
@@ -122,6 +149,19 @@ class PasswordRateLimiter:
 
     def hit(self, key: str) -> bool:
         """Record an attempt; False when the key is over its limit."""
+        return self._strategy.hit(self._item, key)
+
+
+class MediaRateLimiter:
+    """Moving-window limiter for photo requests, one bucket per client address."""
+
+    def __init__(self, settings: Settings) -> None:
+        storage = storage_from_string(settings.RATE_LIMIT_STORAGE_URI)
+        self._strategy = MovingWindowRateLimiter(storage)
+        self._item = parse(settings.RATE_LIMIT_MEDIA)
+
+    def hit(self, key: str) -> bool:
+        """Record a request; False when the client is over its limit."""
         return self._strategy.hit(self._item, key)
 
 

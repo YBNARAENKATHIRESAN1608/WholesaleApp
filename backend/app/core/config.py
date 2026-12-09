@@ -105,6 +105,7 @@ class Settings(BaseSettings):
 
     RATE_LIMIT_DEFAULT: str = "120/minute"
     RATE_LIMIT_PASSWORD: str = "5/minute"  # noqa: S105 (a rate, not a password)
+    RATE_LIMIT_MEDIA: str = "1200/minute"
     RATE_LIMIT_STORAGE_URI: str = "memory://"
 
     # Product photos live here (relative: under backend/). Production: /data/media.
@@ -165,6 +166,17 @@ class Settings(BaseSettings):
             single = False
         if not single:
             raise ValueError("RATE_LIMIT_PASSWORD must be one rate such as 5/minute")
+        return value
+
+    @field_validator("RATE_LIMIT_MEDIA")
+    @classmethod
+    def _check_media_rate(cls, value: str) -> str:
+        try:
+            single = len(parse_many(value)) == 1
+        except ValueError:
+            single = False
+        if not single:
+            raise ValueError("RATE_LIMIT_MEDIA must be one rate such as 1200/minute")
         return value
 
     @field_validator("JWKS_CACHE_TTL_SECONDS")
