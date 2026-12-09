@@ -106,6 +106,11 @@ class Settings(BaseSettings):
     RATE_LIMIT_DEFAULT: str = "120/minute"
     RATE_LIMIT_PASSWORD: str = "5/minute"  # noqa: S105 (a rate, not a password)
     RATE_LIMIT_STORAGE_URI: str = "memory://"
+
+    # Product photos live here (relative: under backend/). Production: /data/media.
+    MEDIA_ROOT: Path = Path("media")
+    MEDIA_MAX_IMAGE_BYTES: int = 8 * 1024 * 1024
+
     RAZORPAY_WEBHOOK_SECRET: SecretStr | None = None
     LOG_LEVEL: str = "INFO"
 
@@ -193,6 +198,10 @@ class Settings(BaseSettings):
         for name in ("LOCAL_JWKS_PATH", "LOCAL_PRIVATE_KEY_PATH", "LOCAL_AUTH_STORE_PATH"):
             path = Path(getattr(self, name))
             setattr(self, name, path if path.is_absolute() else (BACKEND_DIR / path).resolve())
+        media_root = Path(self.MEDIA_ROOT)
+        self.MEDIA_ROOT = (
+            media_root if media_root.is_absolute() else (BACKEND_DIR / media_root).resolve()
+        )
 
         # The seed passwords file must live outside the repository.
         seed_file = Path(os.path.expanduser(str(self.SEED_PASSWORDS_FILE))).resolve()
