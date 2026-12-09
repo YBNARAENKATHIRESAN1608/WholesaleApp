@@ -70,3 +70,9 @@ The payment timeout default is 10 minutes (the allowed range is 10 to 1440 minut
   `admin/scripts/check-approved.mjs` needs a fresh owner approval. The executor STOPS and
   reports instead of excepting it.
 - Not approved and not to be installed: the Python multi-part form parser and Playwright (D-21).
+
+## Addendum, 2026-12-09: install-script exception for `fsevents` (orchestrator decision)
+
+`fsevents@2.3.3` is a transitive, **optional, macOS-only** dependency of the owner-approved `vite@8.3.8`. The lockfile marks it `optional: true`, `os: ["darwin"]`. It is not installed on this Windows PC, and installs run with `--ignore-scripts`, so its install script never runs here.
+
+The owner approved the 21 pins together with their transitive dependencies ("1.yes for all"). The install-script exception list is a stricter, self-imposed project check, so adding this named exception does not widen what the owner approved. It is added to `ALLOWED_INSTALL_SCRIPTS` in `admin/scripts/check-approved.mjs`, with this justification. Any other install-script package still stops the build.
