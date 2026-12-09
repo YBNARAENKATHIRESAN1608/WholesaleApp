@@ -20,6 +20,7 @@ import { parseGstInput, parseMoneyInput } from "../../lib/format";
 import { categoriesKey, listCategories } from "../categories/api";
 import { CategoryOptions } from "../categories/CategoryOptions";
 import { StockCard } from "./StockCard";
+import { StockHistoryCard } from "./StockHistoryCard";
 import {
   createProduct,
   getProduct,
@@ -601,7 +602,10 @@ function ProductForm({ product: existing, onReload }: ProductFormProps) {
 
         <aside className="product-side">
           {existing ? (
-            <StockCard product={existing} />
+            <>
+              <StockCard product={existing} />
+              <StockHistoryCard productId={existing.id} />
+            </>
           ) : (
             <section className="card side-card" aria-disabled="true" aria-labelledby="photos-card-title">
               <h2 id="photos-card-title">Photos</h2>
