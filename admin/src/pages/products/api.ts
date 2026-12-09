@@ -231,12 +231,17 @@ export function reorderImages(productId: string, imageIds: string[]): Promise<Pr
 /**
  * Show a changed photo list on the open product without fetching it again. A photo change does not
  * touch the product's own `updated_at`, so the "changed by someone else" check stays as it was
- * (T-02-43); the lists are refreshed because they show the first photo.
+ * (T-02-43).
  */
-export function setProductImages(client: QueryClient, id: string, images: ProductImageOut[]): Promise<unknown> {
+export function putProductImages(client: QueryClient, id: string, images: ProductImageOut[]): void {
   const sorted = [...images].sort((a, b) => a.sort_order - b.sort_order);
   client.setQueryData<ProductDetailAdminOut>(productKeys.detail(id), (old) =>
     old ? { ...old, images: sorted, thumb_url: sorted[0]?.thumb_url ?? null } : old,
   );
+}
+
+/** After a saved photo change: show it on the open product, and refresh the lists (they show the first photo). */
+export function setProductImages(client: QueryClient, id: string, images: ProductImageOut[]): Promise<unknown> {
+  putProductImages(client, id, images);
   return client.invalidateQueries({ queryKey: productKeys.all });
 }

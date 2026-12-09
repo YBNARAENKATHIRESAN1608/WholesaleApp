@@ -19,6 +19,7 @@ import { applyServerErrors, genericMessage, uppercased } from "../../lib/formErr
 import { parseGstInput, parseMoneyInput } from "../../lib/format";
 import { categoriesKey, listCategories } from "../categories/api";
 import { CategoryOptions } from "../categories/CategoryOptions";
+import { PhotosCard } from "./PhotosCard";
 import { StockCard } from "./StockCard";
 import { StockHistoryCard } from "./StockHistoryCard";
 import {
@@ -603,6 +604,7 @@ function ProductForm({ product: existing, onReload }: ProductFormProps) {
         <aside className="product-side">
           {existing ? (
             <>
+              <PhotosCard product={existing} />
               <StockCard product={existing} />
               <StockHistoryCard productId={existing.id} />
             </>
