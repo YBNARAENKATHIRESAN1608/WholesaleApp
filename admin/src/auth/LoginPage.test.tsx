@@ -110,4 +110,141 @@ describe("admin sign-in", () => {
       "Settings",
     ]);
   });
+
+  it.each(["admin_required", "account_inactive"])(
+    "refuses a %s account: signs out locally and stays on the login screen",
+    async (code) => {
+      fetchMock.mockResolvedValue(json(403, { detail: "Forbidden", code }));
+      const router = renderApp(["/login"]);
+      await signInAs("ramesh");
+
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "This account cannot use the admin panel. Ask the owner for an admin account.",
+      );
+      expect(fake.signOut).toHaveBeenCalledWith({ scope: "local" });
+      expect(router.state.location.pathname).toBe("/login");
+      expect(screen.getByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    },
+  );
+
+  it("gives one combined message for a wrong username or password, clears the password and keeps the username", async () => {
+    fake.signInWithPassword.mockResolvedValue({
+      data: { session: null },
+      error: { message: "Invalid login credentials", status: 400 },
+    });
+    renderApp(["/login"]);
+    await signInAs("owner", "wrong-password");
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("That username or password is not right. Check both and try again.");
+    expect(alert.textContent).not.toMatch(/username is|password is wrong|no such/i);
+    expect(screen.getByLabelText("Password")).toHaveValue("");
+    expect(screen.getByLabelText("Username")).toHaveValue("owner");
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("sends an admin with a temporary password to /change-password", async () => {
+    fetchMock.mockResolvedValue(
+      json(403, { detail: "Password change required", code: "password_change_required" }),
+    );
+    const router = renderApp(["/login"]);
+    await signInAs();
+
+    expect(
+      await screen.findByRole("heading", { name: "Change your temporary password" }),
+    ).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/change-password");
+    expect(fake.signOut).not.toHaveBeenCalled();
+  });
+
+  it("says the server cannot be reached when fetch rejects", async () => {
+    fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+    renderApp(["/login"]);
+    await signInAs();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Cannot reach the server. Check your internet connection and try again.",
+    );
+    expect(screen.getByLabelText("Password")).toHaveValue("");
+  });
+
+  it("says something went wrong on our side for a 5xx", async () => {
+    fetchMock.mockResolvedValue(json(503, { detail: "Auth unavailable", code: "auth_unavailable" }));
+    renderApp(["/login"]);
+    await signInAs();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Something went wrong on our side. Nothing was changed. Try again in a moment.",
+    );
+  });
+
+  it("logs out of admin and returns to the login screen", async () => {
+    fake.session = { access_token: "tok" };
+    const router = renderApp(["/products"]);
+    const user = userEvent.setup();
+
+    await screen.findByText("Signed in as owner");
+    await user.click(screen.getByRole("button", { name: "Log out of admin" }));
+
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(fake.signOut).toHaveBeenCalledWith({ scope: "local" });
+    expect(router.state.location.pathname).toBe("/login");
+  });
+
+  it("returns to the page the admin came from after sign-in", async () => {
+    const router = renderApp(["/members"]);
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/login");
+
+    await signInAs();
+
+    expect(await screen.findByText("Signed in as owner")).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/members");
+  });
+
+  it.each(["//evil.example", "/\\evil.example", "https://evil.example"])(
+    "ignores an unsafe return path (%s) and goes to /products",
+    async (from) => {
+      const router = renderApp([{ pathname: "/login", state: { from } }]);
+      await signInAs();
+
+      expect(await screen.findByText("Signed in as owner")).toBeInTheDocument();
+      expect(router.state.location.pathname).toBe("/products");
+    },
+  );
+
+  it("shows Checking your sign-in in a status region while the stored session is checked", async () => {
+    let release: (value: { data: { session: null } }) => void = () => {};
+    fake.getSession.mockImplementationOnce(
+      () => new Promise((resolve) => (release = resolve)),
+    );
+    renderApp(["/products"]);
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Checking your sign-in…");
+    release({ data: { session: null } });
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+  });
+
+  it("the Show password toggle switches the input type and aria-pressed", async () => {
+    renderApp(["/login"]);
+    const user = userEvent.setup();
+    const password = await screen.findByLabelText("Password");
+    expect(password).toHaveAttribute("type", "password");
+
+    const show = screen.getByRole("button", { name: "Show password" });
+    expect(show).toHaveAttribute("aria-pressed", "false");
+    await user.click(show);
+
+    expect(password).toHaveAttribute("type", "text");
+    expect(screen.getByRole("button", { name: "Hide password" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("submits with Enter", async () => {
+    renderApp(["/login"]);
+    const user = userEvent.setup();
+    await user.type(await screen.findByLabelText("Username"), "owner");
+    await user.type(screen.getByLabelText("Password"), "a-long-password{Enter}");
+
+    expect(await screen.findByText("Signed in as owner")).toBeInTheDocument();
+  });
 });
