@@ -2,17 +2,17 @@
 gsd_state_version: "1.0"
 current_phase: 2
 current_phase_name: Catalogue, Stock & Admin Panel
-status: executing
-stopped_at: Completed 02-13-PLAN.md
-last_updated: "2026-12-09T14:09:44.179Z"
+status: verifying
+stopped_at: Completed 02-14-PLAN.md
+last_updated: "2026-12-09T14:25:51.979Z"
 last_activity: 2026-12-09
 last_activity_desc: Phase 2 execution started
-state_head: 86c3c8627fc524be8f708e04f8fd31007c6e32e2
+state_head: 55a4aaea2b52c64cb2af5f89257c2fd98a0d7d8c
 progress:
   total_phases: 5
   completed_phases: 1
   total_plans: 17
-  completed_plans: 16
+  completed_plans: 17
   percent: 20
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-12-08)
 
 Phase: 2 (Catalogue, Stock & Admin Panel) — EXECUTING
 Plan: 14 of 14
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-09 — Phase 2 execution started
 
 Progress: [██░░░░░░░░] 20%
@@ -72,6 +72,7 @@ Progress: [██░░░░░░░░] 20%
 | Phase 2 P11 | 55min | 3 tasks | 16 files |
 | Phase 02 P12 | 60min | 2 tasks | 16 files |
 | Phase 02 P13 | 15min | 3 tasks | 14 files |
+| Phase 02 P14 | 16 min | 2 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -118,6 +119,7 @@ Recent decisions affecting current work:
 - [Phase 02]: 02-12: Category select re-applies its saved value once options load (a select cannot hold a value without an option)
 - [Phase 02]: 02-13: Stock adjustments refetch the product detail (server bumps updated_at); photo changes patch the cache in place so the changed-elsewhere check stays exact
 - [Phase 02]: 02-13: ImageUpload does type, 8 MB and free-slot checks and returns {accepted, refused, skipped}; uploads run one at a time
+- [Phase 02]: 02-14: Hiding a category asks for confirmation only when an existing visible category is switched off; a tab-separated CSV gets the same browser-side message as a semicolon one
 
 ### Pending Todos
 
@@ -142,6 +144,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-09T14:09:43.712Z
-Stopped at: Completed 02-13-PLAN.md
+Last session: 2026-12-09T14:25:51.536Z
+Stopped at: Completed 02-14-PLAN.md
 Resume file: None
