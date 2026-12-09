@@ -28,7 +28,7 @@ The build starts with a secure backend core where nothing works without a valid 
   - The `/home` endpoint contract is fixed in Phase 3 (categories, plus empty banner and featured arrays). Phase 4 fills in the promotions.
   - `eas.json` gets a development profile in Phase 3 (the Razorpay native module needs a dev build). The release profiles come in Phase 5.
   - The ownership-test fixtures from Phase 3 are reused in Phase 4 for payments and invoices.
-- **Defaults pending mentor confirmation**, kept as settings so they can flip without rework: prices exclude GST, stock is reserved at order placement, credit is off by default, and there is no delivery charge.
+- **Defaults pending mentor confirmation**, kept as settings so they can flip without rework: prices exclude GST, stock is reserved at order placement and released if an online order stays unpaid past a payment timeout (default 30 minutes), credit is off by default, and there is no delivery charge.
 
 ## Phases
 
@@ -96,13 +96,14 @@ Plans:
 **Goal**: Members can pay for orders through Razorpay and receive correct GST invoices. The owner can run promotions and see a dashboard and a full audit trail.
 **Mode:** mvp
 **Depends on**: Phase 3
-**Requirements**: PAY-01, PAY-02, PAY-03, PAY-04, INV-02, INV-03, INV-04, PRM-01, PRM-02, PRM-03, ADM-01, ADM-03
+**Requirements**: PAY-01, PAY-02, PAY-03, PAY-04, PAY-05, INV-02, INV-03, INV-04, PRM-01, PRM-02, PRM-03, ADM-01, ADM-03
 **Success Criteria** (what must be TRUE):
   1. A member can pay for an order through Razorpay checkout in test mode (UPI, card, net banking). The backend creates the Razorpay order. The order becomes `paid` only after the server verifies the signature or a signed webhook. A forged signature is refused, a duplicate webhook is ignored, and a failed payment shows as failed.
   2. The payment status (pending, paid, failed, refunded) is visible to the member and the admin. An admin can switch "pay later on credit" on for a member. It is off by default, and a credit order is recorded as unpaid for offline settlement.
   3. A GST tax invoice PDF is created for each paid order (or each confirmed credit order), with HSN codes, per-line GST and the amount in words. It splits into CGST+SGST when buyer and seller states match, otherwise IGST. Numbers run in sequence with no gaps within each financial year (for example `INV/2026-27/0001`). A member can download their own invoices from the app, never another member's, and an admin can download any.
   4. An admin can manage home banners (image, title, link to a product or category, dates, order, on/off) and set a product of the day and featured products with optional discount labels. The app home screen loads banners, product of the day, featured products and categories from one `/home` call and shows only the active, in-date items.
   5. The admin dashboard shows orders today, pending orders, new orders and recent orders. The audit log screen lists every admin change (actor, action, entity, details, time) and can be filtered. A test confirms that every mutating admin route writes an audit entry.
+  6. An online order left unpaid past the payment timeout (default 30 minutes) is cancelled automatically and its stock returned, so abandoned checkouts never hold stock. Credit orders are exempt. A payment arriving after expiry is flagged to the admin and never silently marks the cancelled order paid.
 **Plans**: TBD
 **UI hint**: yes
 

@@ -71,6 +71,7 @@
 - [ ] **PAY-02**: An order is marked `paid` only after the backend verifies the Razorpay signature or a signed webhook. Duplicate webhooks are ignored.
 - [ ] **PAY-03**: Payment status (pending, paid, failed, refunded) is visible to the member and the admin.
 - [ ] **PAY-04**: Admin can turn on "pay later on credit" for a member. It is off by default. Credit orders are recorded as unpaid for offline settlement.
+- [ ] **PAY-05**: An online-payment order that is still unpaid after the payment timeout (default 30 minutes, admin-editable in business settings) is cancelled automatically and its reserved stock is restored. Credit orders are exempt. A payment that arrives after the order expired is never silently accepted: it is recorded, flagged to the admin for refund or manual handling, and does not re-reserve stock.
 
 ### GST Invoices
 
@@ -189,6 +190,7 @@
 | PAY-02 | Phase 4 | Pending |
 | PAY-03 | Phase 4 | Pending |
 | PAY-04 | Phase 4 | Pending |
+| PAY-05 | Phase 4 | Pending |
 | INV-01 | Phase 2 | Pending |
 | INV-02 | Phase 4 | Pending |
 | INV-03 | Phase 4 | Pending |
@@ -210,8 +212,8 @@
 | OPS-04 | Phase 5 | Pending |
 
 **Coverage:**
-- v1 requirements: 58 total
-- Mapped to phases: 58 (Phase 1: 5, Phase 2: 14, Phase 3: 21, Phase 4: 12, Phase 5: 6)
+- v1 requirements: 59 total
+- Mapped to phases: 59 (Phase 1: 5, Phase 2: 14, Phase 3: 21, Phase 4: 13, Phase 5: 6)
 - Unmapped: 0
 
 ---

@@ -100,6 +100,7 @@ Approved retailers can place correct bulk orders from their phones. Nobody witho
 | Contabo VPS hosting | Mentor's company provides it | — Pending |
 | Email + dashboard counter for new-order alerts | Free and simple | — Pending |
 | Prices exclude GST; stock reserved at order placement | Defaults until the mentor confirms | ⚠️ Revisit |
+| Unpaid online orders expire after a payment timeout (default 30 min) and release stock | Owner decision 2026-12-09, so abandoned checkouts never hold stock | ✓ Decided |
 
 ## Evolution
 
