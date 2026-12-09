@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 2
 current_phase_name: Catalogue, Stock & Admin Panel
 status: executing
-stopped_at: Completed 02-09-PLAN.md
-last_updated: "2026-12-09T13:20:18.626Z"
+stopped_at: Completed 02-10-PLAN.md
+last_updated: "2026-12-09T13:29:25.031Z"
 last_activity: 2026-12-09
 last_activity_desc: Phase 2 execution started
-state_head: 8cdca70923e10a535b7b3db4637e656b882ac109
+state_head: b7890b33d7952aa8f8e743201a0a31adabfcd992
 progress:
   total_phases: 5
   completed_phases: 1
   total_plans: 17
-  completed_plans: 12
+  completed_plans: 13
   percent: 20
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-08)
 ## Current Position
 
 Phase: 2 (Catalogue, Stock & Admin Panel) — EXECUTING
-Plan: 10 of 14
+Plan: 11 of 14
 Status: Ready to execute
 Last activity: 2026-12-09 — Phase 2 execution started
 
@@ -68,6 +68,7 @@ Progress: [██░░░░░░░░] 20%
 | Phase 2 P07 | 20min | 2 tasks | 16 files |
 | Phase 02 P08 | 25min | 2 tasks | 17 files |
 | Phase 02 P09 | 35min | 3 tasks | 12 files |
+| Phase 02 P10 | 40min | 2 tasks | 15 files |
 
 ## Accumulated Context
 
@@ -107,6 +108,9 @@ Recent decisions affecting current work:
 - [Phase 02]: 02-08: ConfirmDialog is controlled (open/pending); useConfirm is ask-and-answer only. Dates built from formatToParts with fixed month names. Drawer sidebar is inert when closed.
 - [Phase 02]: 02-09: session-expired listeners get a retry function; with a dirty form the dialog re-signs in and repeats the save once, otherwise /login with notice
 - [Phase 02]: 02-09: check-secrets counts sb_secret_ only with 8+ key chars after it (supabase-js contains the bare prefix)
+- [Phase 02]: Members list state (search, type, status, sort, page) lives in the address bar; unknown values fall back to defaults and the page size is always sent as 25
+- [Phase 02]: DataTable shows ErrorState on error and the emptyState element when there are no rows; Pagination moves focus to the table caption on a page change
+- [Phase 02]: Extra test routes replace the real screen with the same path in renderRoutes
 
 ### Pending Todos
 
@@ -131,6 +135,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-09T13:20:18.173Z
-Stopped at: Completed 02-09-PLAN.md
+Last session: 2026-12-09T13:29:24.583Z
+Stopped at: Completed 02-10-PLAN.md
 Resume file: None
