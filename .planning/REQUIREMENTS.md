@@ -94,7 +94,7 @@
 ### Admin Panel
 
 - [ ] **ADM-01**: The dashboard shows orders today, pending orders, new orders and recent orders.
-- [ ] **ADM-02**: The admin panel is a custom React web app built from scratch. Shared table, form, filter, image-upload, dialog and toast components are used across all screens.
+- [x] **ADM-02**: The admin panel is a custom React web app built from scratch. Shared table, form, filter, image-upload, dialog and toast components are used across all screens.
 - [ ] **ADM-03**: Every admin change is written to an audit log (actor, action, entity, details, time), which admins can browse and filter.
 
 ### Member App UX
@@ -201,7 +201,7 @@
 | NTF-01 | Phase 3 | Pending |
 | NTF-02 | Phase 3 | Pending |
 | ADM-01 | Phase 4 | Pending |
-| ADM-02 | Phase 2 | Pending |
+| ADM-02 | Phase 2 | Complete |
 | ADM-03 | Phase 4 | Pending |
 | APP-01 | Phase 3 | Pending |
 | APP-02 | Phase 3 | Pending |
