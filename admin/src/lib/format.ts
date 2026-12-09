@@ -68,3 +68,17 @@ export function formatGst(value: string): string {
   const trimmed = text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text;
   return `${trimmed}%`;
 }
+
+/**
+ * Typed GST rate ("18", "5.5", "12.25%") becomes a two-decimal string ("18.00"), or null when it is
+ * not a rate from 0 to 40 with at most two decimals. String work only, never a float (D-16).
+ */
+export function parseGstInput(text: string): string | null {
+  const match = /^(\d{1,2})(?:\.(\d{1,2}))?$/.exec(text.replace(/[\s%]/g, ""));
+  if (!match) return null;
+  const whole = match[1].replace(/^0+(?=\d)/, "");
+  const fraction = (match[2] ?? "").padEnd(2, "0");
+  if (whole.length === 2 && whole > "40") return null;
+  if (whole === "40" && fraction !== "00") return null;
+  return `${whole}.${fraction}`;
+}

@@ -1,3 +1,4 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { apiJson } from "../../lib/api";
 import type { Page } from "../members/api";
 
@@ -96,4 +97,61 @@ const MEDIA_URL = /^\/media\/([0-9a-fA-F-]{8,64})\/(?:thumb|full)$/;
 export function imageIdFromUrl(url: string | null): string | null {
   if (url === null) return null;
   return MEDIA_URL.exec(url)?.[1] ?? null;
+}
+
+// ---------- Reads and writes of one product (Plan 02-12) ----------
+
+/** The fields an admin edits. Money and GST are two-decimal strings; optional text is null when blank. */
+export interface ProductFields {
+  sku: string;
+  name: string;
+  category_id: string;
+  description: string | null;
+  unit: string;
+  pack_size: string | null;
+  hsn_code: string | null;
+  icon: string | null;
+  moq: number;
+  qty_step: number;
+  price: string;
+  mrp: string | null;
+  gst_rate: string;
+  is_active: boolean;
+}
+
+/** Creating a product also sets its opening stock. */
+export interface ProductCreateBody extends ProductFields {
+  stock_qty: number;
+}
+
+/**
+ * Editing never carries `stock_qty` (the server refuses it): every later stock change is an
+ * adjustment with a record. `expected_updated_at` is the version the screen loaded (T-02-43).
+ */
+export interface ProductUpdateBody extends ProductFields {
+  expected_updated_at: string;
+}
+
+function send(method: "POST" | "PATCH", body: unknown): RequestInit {
+  return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+}
+
+export function getProduct(id: string): Promise<ProductDetailAdminOut> {
+  return apiJson<ProductDetailAdminOut>(`/admin/products/${encodeURIComponent(id)}`);
+}
+
+export function createProduct(body: ProductCreateBody): Promise<ProductDetailAdminOut> {
+  return apiJson<ProductDetailAdminOut>("/admin/products", send("POST", body));
+}
+
+export function updateProduct(id: string, body: ProductUpdateBody): Promise<ProductDetailAdminOut> {
+  return apiJson<ProductDetailAdminOut>(`/admin/products/${encodeURIComponent(id)}`, send("PATCH", body));
+}
+
+/** After a change, refresh every cached list and the changed product itself. */
+export function invalidateProducts(client: QueryClient, id?: string): Promise<unknown> {
+  return Promise.all([
+    client.invalidateQueries({ queryKey: productKeys.all }),
+    id ? client.invalidateQueries({ queryKey: productKeys.detail(id) }) : Promise.resolve(),
+  ]);
 }
