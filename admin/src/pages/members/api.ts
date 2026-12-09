@@ -115,8 +115,32 @@ export function updateMember(id: string, body: MemberUpdateBody): Promise<Member
   return apiJson(`/admin/members/${encodeURIComponent(id)}`, send("PATCH", body));
 }
 
-export function resetPassword(id: string): Promise<{ temporary_password: string }> {
+/** A reset sets "must change password", which moves the account's version on (T-02-43). */
+export interface PasswordResetOut {
+  temporary_password: string;
+  previous_updated_at: string;
+  updated_at: string;
+}
+
+export function resetPassword(id: string): Promise<PasswordResetOut> {
   return apiJson(`/admin/members/${encodeURIComponent(id)}/reset-password`, send("POST"));
+}
+
+/**
+ * Show a password reset on the open account without fetching it again. Only the versions and the
+ * flag go into the cache, never the password (T-02-39). The cached version moves on only when the
+ * version before the reset is the one it holds (T-02-43).
+ */
+export function putPasswordReset(
+  client: QueryClient,
+  id: string,
+  versions: { previous_updated_at: string; updated_at: string },
+): void {
+  client.setQueryData<MemberOut>(memberKeys.one(id), (old) =>
+    old && sameVersion(old.updated_at, versions.previous_updated_at)
+      ? { ...old, must_change_password: true, updated_at: versions.updated_at }
+      : old,
+  );
 }
 
 /** The account after an access change, and its version just before the change (T-02-43). */

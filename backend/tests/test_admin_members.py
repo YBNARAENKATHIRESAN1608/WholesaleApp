@@ -289,13 +289,20 @@ def test_reset_gives_a_new_temporary_password_and_locks_the_old_token(
     member, token = member_login
     member_headers = {"Authorization": f"Bearer {token}"}
     assert db_client.get("/me", headers=member_headers).status_code == 200
+    loaded = db_client.get(f"/admin/members/{member.id}", headers=admin_headers).json()
 
     response = db_client.post(f"/admin/members/{member.id}/reset-password", headers=admin_headers)
     assert response.status_code == 200
     assert response.headers["Cache-Control"] == "no-store"
     temp = response.json()["temporary_password"]
     assert TEMP_RE.match(temp)
-    assert set(response.json()) == {"temporary_password"}
+    # WR-05: only the password and the version before and after; no other account data.
+    assert set(response.json()) == {"temporary_password", "previous_updated_at", "updated_at"}
+    assert response.json()["previous_updated_at"] == loaded["updated_at"]
+    db_session.expire_all()
+    assert datetime.fromisoformat(response.json()["updated_at"]) == db_session.get(
+        Profile, member.id
+    ).updated_at
 
     email = member_email("old.member")
     assert local_auth_admin.verify_password(email, temp) == member.id

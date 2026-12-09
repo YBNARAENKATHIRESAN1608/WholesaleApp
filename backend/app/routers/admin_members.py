@@ -143,6 +143,9 @@ class MemberCreatedOut(BaseModel):
 
 class TemporaryPasswordOut(BaseModel):
     temporary_password: str
+    # The account's version before and after the reset set ``must_change_password`` (T-02-43).
+    previous_updated_at: datetime
+    updated_at: datetime
 
 
 class MemberChangedOut(BaseModel):
@@ -204,11 +207,15 @@ def reset_member_password(
     principal: Principal = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> TemporaryPasswordOut:
-    temporary_password = accounts.reset_password(
+    temporary_password, previous_updated_at, updated_at = accounts.reset_password(
         db, request.app.state.auth_admin, principal, member_id
     )
     _no_store(response)
-    return TemporaryPasswordOut(temporary_password=temporary_password)
+    return TemporaryPasswordOut(
+        temporary_password=temporary_password,
+        previous_updated_at=previous_updated_at,
+        updated_at=updated_at,
+    )
 
 
 @router.patch("/{member_id}", response_model=MemberOut)

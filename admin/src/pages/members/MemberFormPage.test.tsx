@@ -415,7 +415,11 @@ describe("Edit member", () => {
 
   it("resets the password after a confirm and shows the one-time dialog", async () => {
     serve(member(), {
-      "POST /admin/members/m9/reset-password": () => ({ temporary_password: PASSWORD }),
+      "POST /admin/members/m9/reset-password": () => ({
+        temporary_password: PASSWORD,
+        previous_updated_at: "2026-12-09T11:00:00Z",
+        updated_at: "2026-12-09T11:02:00Z",
+      }),
     });
     const user = userEvent.setup();
     renderRoutes("/members/m9");
@@ -430,6 +434,56 @@ describe("Edit member", () => {
     expect(within(shown).getByText(/Maple/, { selector: "output" }).textContent).toBe(PASSWORD);
     await user.click(within(shown).getByRole("button", { name: "I have copied the password" }));
     expect(document.body.textContent).not.toContain("Maple");
+  });
+
+  it("after a password reset, saves with the new version: no false changed-by-someone-else", async () => {
+    serve(member(), {
+      "POST /admin/members/m9/reset-password": () => ({
+        temporary_password: PASSWORD,
+        previous_updated_at: "2026-12-09T11:00:00Z",
+        updated_at: "2026-12-09T11:02:00Z",
+      }),
+      "PATCH /admin/members/m9": () => member({ business_name: "Mine", updated_at: "2026-12-09T11:03:00Z" }),
+    });
+    const user = userEvent.setup();
+    renderRoutes("/members/m9");
+    const business = await screen.findByLabelText(/^Business name/);
+    await user.clear(business);
+    await user.type(business, "Mine");
+    await user.click(screen.getByRole("button", { name: "Reset password" }));
+    await user.click(within(await dialogNamed("Reset password for sita?")).getByRole("button", { name: "Reset password" }));
+    const shown = await screen.findByRole("alertdialog", { name: "Password reset" });
+    await user.click(within(shown).getByRole("button", { name: "I have copied the password" }));
+    expect(screen.getByLabelText(/^Business name/)).toHaveValue("Mine");
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Changes saved.")).toBeInTheDocument();
+    expect(calls.find((call) => call.method === "PATCH")?.body).toMatchObject({
+      business_name: "Mine",
+      expected_updated_at: "2026-12-09T11:02:00Z",
+    });
+    expect(screen.queryByText(/changed by someone else/)).not.toBeInTheDocument();
+  });
+
+  it("after a password reset that followed someone else's save, blocks saving", async () => {
+    serve(member(), {
+      "POST /admin/members/m9/reset-password": () => ({
+        temporary_password: PASSWORD,
+        previous_updated_at: "2026-12-09T11:30:00Z",
+        updated_at: "2026-12-09T11:32:00Z",
+      }),
+    });
+    const user = userEvent.setup();
+    renderRoutes("/members/m9");
+    await screen.findByLabelText(/^Business name/);
+    await user.click(screen.getByRole("button", { name: "Reset password" }));
+    await user.click(within(await dialogNamed("Reset password for sita?")).getByRole("button", { name: "Reset password" }));
+    const shown = await screen.findByRole("alertdialog", { name: "Password reset" });
+    await user.click(within(shown).getByRole("button", { name: "I have copied the password" }));
+    expect(
+      await screen.findByText("This member was changed by someone else. Reload to see their changes."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
   });
 
   it("deactivates after a destructive confirm: a clean answer gives the success toast", async () => {

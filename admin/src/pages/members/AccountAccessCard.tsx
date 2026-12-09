@@ -13,6 +13,7 @@ import {
   deactivateMember,
   invalidateMembers,
   putMemberChange,
+  putPasswordReset,
   resetPassword,
   type MemberChangedOut,
   type MemberOut,
@@ -82,6 +83,11 @@ export function AccountAccessCard({ member, isSelf, onVersionChange }: AccountAc
       // A plain call, not a mutation: the mutation cache would keep the password.
       const result = await resetPassword(member.id);
       setReset({ password: result.temporary_password });
+      // The reset moved the account's version on: without this the next Save would get a false
+      // "changed by someone else" (WR-05). Only the two versions are passed on, not the password.
+      const versions = { previous_updated_at: result.previous_updated_at, updated_at: result.updated_at };
+      putPasswordReset(queryClient, member.id, versions);
+      onVersionChange?.(versions.previous_updated_at, versions.updated_at);
     } catch (failure) {
       setError(failureMessage(failure));
     } finally {

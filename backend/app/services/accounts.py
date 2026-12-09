@@ -203,20 +203,29 @@ def _adopt_orphan(db: Session, auth_admin: AuthAdmin, email: str, temp: str) -> 
 # ---- reset password (AUTH-05) -----------------------------------------------------------------
 
 
-def reset_password(db: Session, auth_admin: AuthAdmin, actor: Principal, member_id: UUID) -> str:
+def reset_password(
+    db: Session, auth_admin: AuthAdmin, actor: Principal, member_id: UUID
+) -> tuple[str, datetime, datetime]:
     """Give the account a new temporary password and sign every old session out.
 
     Flag first: ``must_change_password`` is committed before the password changes, so every
     token the member already holds is stuck behind the change-password gate even if a later step
     fails. A failed password update leaves the flag set (fail closed) and the old password intact.
+
+    Returns the temporary password and the account's ``updated_at`` before and after the flag
+    change, so an open edit page can move its version on without a false "changed by someone
+    else" (T-02-43).
     """
-    profile = get_account(db, member_id)
+    profile = _lock_target(db, member_id)
+    previous_updated_at = profile.updated_at
     profile.must_change_password = True
     audit.record(
         db, actor.user_id, "member.reset_password", "profile", str(profile.id),
         {"username": profile.username},
     )
     db.commit()
+    db.refresh(profile)  # the new updated_at is set by the database
+    updated_at = profile.updated_at
 
     temp = generate_temporary_password()
     try:
@@ -231,7 +240,7 @@ def reset_password(db: Session, auth_admin: AuthAdmin, actor: Principal, member_
     except AuthAdminError:
         logger.warning("Sessions of account %s could not be revoked after a reset", profile.id)
     logger.info("Password of account %s reset by %s", profile.id, actor.user_id)
-    return temp
+    return temp, previous_updated_at, updated_at
 
 
 # ---- deactivate, activate, edit (AUTH-04; D-03, D-14) ----------------------------------------
