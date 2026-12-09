@@ -12,12 +12,15 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.core.db import get_db
+from app.core.errors import ApiError
 from app.models import Profile
 from app.models.engagement import AuditLog
-from app.services import audit
+from app.routers.admin_members import MemberUpdateIn
+from app.services import accounts, audit
 from app.services.auth_admin import AuthAdminError, member_email
+from app.services.profiles import Principal
 from tests.fakes import SpyAuthAdmin
-from tests.test_deny_by_default import _api_routes, _methods
+from tests.test_deny_by_default import _api_routes, _is_public, _methods, _request
 
 pytestmark = pytest.mark.db
 
@@ -409,3 +412,222 @@ def test_an_auth_user_whose_id_already_has_a_profile_is_not_adopted(
     assert response.json()["code"] == "username_taken"
     email = member_email("lakshmi.stores")
     assert local_auth_admin.verify_password(email, OLD_PASSWORD) == taken_id  # untouched
+
+
+# ---- deactivate, activate, edit (AUTH-04; D-03, D-14) ---------------------------------------
+
+
+def _principal(profile: Profile) -> Principal:
+    return Principal(
+        user_id=profile.id,
+        username=profile.username,
+        role=profile.role,
+        is_active=True,
+        must_change_password=False,
+    )
+
+
+def _audit(db_session, action: str) -> list[AuditLog]:
+    return list(db_session.scalars(select(AuditLog).where(AuditLog.action == action)))
+
+
+def test_deactivating_blocks_an_issued_token_on_every_route(
+    db_client, db_app, admin_headers, member_login, local_auth_admin, db_session, admin
+):
+    member, token = member_login
+    assert db_client.get("/me", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+
+    response = db_client.post(f"/admin/members/{member.id}/deactivate", headers=admin_headers)
+    assert response.status_code == 200
+    assert response.json()["member"]["is_active"] is False
+    assert response.json()["warning"] is None
+    assert local_auth_admin.verify_password(member_email("old.member"), OLD_PASSWORD) is None
+
+    walked = []
+    for route in _api_routes(db_app):
+        if _is_public(route):
+            continue
+        for method in _methods(route):
+            result = _request(db_client, method, route.path, token)
+            walked.append(f"{method} {route.path}")
+            assert result.status_code == 403, f"{method} {route.path}"
+            assert result.json()["code"] == "account_inactive", f"{method} {route.path}"
+    assert "GET /me" in walked
+    assert "POST /me/password" in walked
+    assert "POST /admin/members" in walked
+
+    rows = _audit(db_session, "member.deactivate")
+    assert len(rows) == 1
+    assert rows[0].actor_id == admin.id
+    assert rows[0].entity_id == str(member.id)
+
+
+def test_a_failed_ban_still_deactivates_with_a_warning(
+    spy_client, spy, admin_headers, member_login, db_session
+):
+    member, _ = member_login
+    spy.fail["set_banned"] = AuthAdminError("x")
+    response = spy_client.post(f"/admin/members/{member.id}/deactivate", headers=admin_headers)
+    assert response.status_code == 200
+    assert response.json()["warning"] == "login_block_pending"
+    assert response.json()["member"]["is_active"] is False
+    assert db_session.get(Profile, member.id).is_active is False
+    assert len(_audit(db_session, "member.deactivate")) == 1
+
+
+def test_deactivating_twice_changes_nothing_and_audits_once(
+    db_client, admin_headers, member_login, db_session
+):
+    member, _ = member_login
+    for _ in range(2):
+        assert (
+            db_client.post(
+                f"/admin/members/{member.id}/deactivate", headers=admin_headers
+            ).status_code
+            == 200
+        )
+    assert len(_audit(db_session, "member.deactivate")) == 1
+
+
+def test_activating_restores_the_token_and_the_login(
+    db_client, admin_headers, member_login, local_auth_admin, db_session, admin
+):
+    member, token = member_login
+    db_client.post(f"/admin/members/{member.id}/deactivate", headers=admin_headers)
+    response = db_client.post(f"/admin/members/{member.id}/activate", headers=admin_headers)
+    assert response.status_code == 200
+    assert response.json()["member"]["is_active"] is True
+    assert db_client.get("/me", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+    assert (
+        local_auth_admin.verify_password(member_email("old.member"), OLD_PASSWORD) == member.id
+    )
+    rows = _audit(db_session, "member.activate")
+    assert len(rows) == 1
+    assert rows[0].actor_id == admin.id
+
+
+def test_activate_fails_closed_when_the_ban_cannot_be_lifted(
+    db_client, spy_client, spy, admin_headers, member_login, db_session
+):
+    member, _ = member_login
+    db_client.post(f"/admin/members/{member.id}/deactivate", headers=admin_headers)
+    spy.fail["set_banned"] = AuthAdminError("x")
+    response = spy_client.post(f"/admin/members/{member.id}/activate", headers=admin_headers)
+    assert response.status_code == 502
+    assert response.json()["code"] == "auth_unavailable"
+    assert db_session.get(Profile, member.id).is_active is False
+    assert _audit(db_session, "member.activate") == []
+
+
+def test_an_admin_cannot_deactivate_or_demote_themselves(db_client, admin_headers, admin):
+    deactivate = db_client.post(f"/admin/members/{admin.id}/deactivate", headers=admin_headers)
+    assert deactivate.status_code == 409
+    assert deactivate.json()["code"] == "cannot_modify_self"
+    demote = db_client.patch(
+        f"/admin/members/{admin.id}", headers=admin_headers, json={"role": "member"}
+    )
+    assert demote.status_code == 409
+    assert demote.json()["code"] == "cannot_modify_self"
+    assert db_client.get("/me", headers=admin_headers).status_code == 200
+
+
+def test_the_last_active_admin_cannot_be_removed(
+    db_client, admin_headers, admin, make_profile, make_token, db_session, local_auth_admin
+):
+    second = make_profile(role="admin")
+    demoted = db_client.patch(
+        f"/admin/members/{second.id}", headers=admin_headers, json={"role": "member"}
+    )
+    assert demoted.status_code == 200
+    assert demoted.json()["role"] == "member"
+
+    # `second` still holds a valid token and acts as an admin from a stale view: one admin left.
+    stale = _principal(second)
+    with pytest.raises(ApiError) as demote:
+        accounts.update_account(db_session, stale, admin.id, MemberUpdateIn(role="member"))
+    assert demote.value.status_code == 409
+    assert demote.value.code == "last_admin"
+    with pytest.raises(ApiError) as deactivate:
+        accounts.deactivate_account(db_session, local_auth_admin, stale, admin.id)
+    assert deactivate.value.code == "last_admin"
+    assert db_session.get(Profile, admin.id).role == "admin"
+    assert db_session.get(Profile, admin.id).is_active is True
+
+
+def test_patch_edits_details_and_audits_the_changed_fields(
+    db_client, admin_headers, member_login, db_session
+):
+    member, _ = member_login
+    current = db_client.get(f"/admin/members/{member.id}", headers=admin_headers).json()
+    response = db_client.patch(
+        f"/admin/members/{member.id}",
+        headers=admin_headers,
+        json={
+            "business_name": "  New Traders ",
+            "phone": "+91 99887-76655",
+            "state_code": "29",
+            "gstin": "29ABCDE1234F1Z5",
+            "expected_updated_at": current["updated_at"],
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["business_name"] == "New Traders"
+    assert body["phone"] == "9988776655"
+    assert body["state"] == "Karnataka"
+    assert body["username"] == "old.member"
+
+    (row,) = _audit(db_session, "member.update")
+    changed = row.details["changed"]
+    assert changed["business_name"] == [None, "New Traders"]
+    assert changed["state_code"] == [None, "29"]
+    assert "password" not in json.dumps(row.details)
+
+
+def test_patch_refuses_the_username_and_unknown_or_bad_values(
+    db_client, admin_headers, member_login
+):
+    member, _ = member_login
+    url = f"/admin/members/{member.id}"
+    rename = db_client.patch(url, headers=admin_headers, json={"username": "x.y.z"})
+    assert rename.status_code == 422
+    assert db_client.patch(url, headers=admin_headers, json={"phone": "123"}).status_code == 422
+    assert db_client.patch(url, headers=admin_headers, json={"role": "owner"}).status_code == 422
+    mismatch = db_client.patch(
+        url, headers=admin_headers, json={"state_code": "29", "gstin": "33ABCDE1234F1Z5"}
+    )
+    assert mismatch.status_code == 422
+    cleared = db_client.patch(url, headers=admin_headers, json={"business_name": None})
+    assert cleared.status_code == 422  # a member keeps a business name
+    missing = db_client.patch(
+        "/admin/members/00000000-0000-4000-8000-000000000003",
+        headers=admin_headers,
+        json={"business_name": "x"},
+    )
+    assert missing.status_code == 404
+
+
+def test_patch_with_a_stale_expected_updated_at_is_409(
+    db_client, admin_headers, member_login, db_session
+):
+    member, _ = member_login
+    stale = db_client.patch(
+        f"/admin/members/{member.id}",
+        headers=admin_headers,
+        json={"business_name": "Stale Write", "expected_updated_at": "2000-01-01T00:00:00Z"},
+    )
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "changed_elsewhere"
+    assert db_session.get(Profile, member.id).business_name is None
+    assert _audit(db_session, "member.update") == []
+
+
+def test_promoting_a_member_to_admin(db_client, admin_headers, member_login, make_token):
+    member, token = member_login
+    response = db_client.patch(
+        f"/admin/members/{member.id}", headers=admin_headers, json={"role": "admin"}
+    )
+    assert response.status_code == 200
+    assert response.json()["role"] == "admin"
+    promoted = {"Authorization": f"Bearer {token}"}
+    assert db_client.get("/admin/members", headers=promoted).status_code == 200

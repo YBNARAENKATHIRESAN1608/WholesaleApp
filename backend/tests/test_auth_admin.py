@@ -469,3 +469,53 @@ def test_local_revoke_all_sessions_needs_the_matching_password(tmp_path):
         admin.revoke_all_sessions(user_id, "a@members.invalid", "wrong")
     with pytest.raises(AuthAdminError):
         admin.revoke_all_sessions(uuid4(), "a@members.invalid", "pw-one")
+
+
+# ---- plan 02-02: set_banned ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("banned", "duration"), [(True, "876000h"), (False, "none")])
+def test_supabase_set_banned_request_shape(banned, duration):
+    seen = []
+    user_id = uuid4()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"id": str(user_id)})
+
+    make_admin(handler).set_banned(user_id, banned)
+    (request,) = seen
+    assert request.method == "PUT"
+    assert request.url.path == f"/auth/v1/admin/users/{user_id}"
+    assert json.loads(request.content) == {"ban_duration": duration}
+    assert request.headers["apikey"] == LEGACY_KEY
+    assert request.headers["authorization"] == f"Bearer {LEGACY_KEY}"
+
+
+def test_supabase_set_banned_failure_holds_no_key_body_or_id():
+    user_id = uuid4()
+    with pytest.raises(AuthAdminError) as info:
+        make_admin(lambda r: httpx.Response(500, text="secret-body-detail")).set_banned(
+            user_id, True
+        )
+    message = str(info.value)
+    assert "500" in message
+    assert LEGACY_KEY not in message
+    assert "secret-body-detail" not in message
+    assert str(user_id) not in message
+
+
+def test_local_ban_blocks_the_password_until_lifted(tmp_path):
+    admin = LocalAuthAdmin(tmp_path / "users.json")
+    user_id = admin.create_user("a@members.invalid", "pw-one")
+    admin.set_banned(user_id, True)
+    assert admin.verify_password("a@members.invalid", "pw-one") is None
+    with pytest.raises(AuthAdminError):
+        admin.revoke_all_sessions(user_id, "a@members.invalid", "pw-one")
+    admin.set_banned(user_id, False)
+    assert admin.verify_password("a@members.invalid", "pw-one") == user_id
+
+
+def test_local_set_banned_unknown_user_fails(tmp_path):
+    with pytest.raises(AuthAdminError):
+        LocalAuthAdmin(tmp_path / "users.json").set_banned(uuid4(), True)

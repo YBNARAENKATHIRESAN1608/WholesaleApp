@@ -206,3 +206,37 @@ def reset_member_password(
     )
     _no_store(response)
     return TemporaryPasswordOut(temporary_password=temporary_password)
+
+
+@router.patch("/{member_id}", response_model=MemberOut)
+def update_member(
+    member_id: UUID,
+    body: MemberUpdateIn,
+    principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> MemberOut:
+    return MemberOut.model_validate(accounts.update_account(db, principal, member_id, body))
+
+
+@router.post("/{member_id}/deactivate", response_model=MemberChangedOut)
+def deactivate_member(
+    member_id: UUID,
+    request: Request,
+    principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> MemberChangedOut:
+    profile, warning = accounts.deactivate_account(
+        db, request.app.state.auth_admin, principal, member_id
+    )
+    return MemberChangedOut(member=MemberOut.model_validate(profile), warning=warning)
+
+
+@router.post("/{member_id}/activate", response_model=MemberChangedOut)
+def activate_member(
+    member_id: UUID,
+    request: Request,
+    principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> MemberChangedOut:
+    profile = accounts.activate_account(db, request.app.state.auth_admin, principal, member_id)
+    return MemberChangedOut(member=MemberOut.model_validate(profile))

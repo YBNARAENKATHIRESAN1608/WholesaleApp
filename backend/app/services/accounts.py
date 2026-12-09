@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import re
+from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
@@ -231,3 +232,178 @@ def reset_password(db: Session, auth_admin: AuthAdmin, actor: Principal, member_
         logger.warning("Sessions of account %s could not be revoked after a reset", profile.id)
     logger.info("Password of account %s reset by %s", profile.id, actor.user_id)
     return temp
+
+
+# ---- deactivate, activate, edit (AUTH-04; D-03, D-14) ----------------------------------------
+
+EDITABLE = (
+    "role",
+    "business_name",
+    "contact_name",
+    "phone",
+    "gstin",
+    "address",
+    "state_code",
+    "state",
+)
+REQUIRED_FOR_MEMBER = ("business_name", "contact_name", "phone", "address", "state_code")
+
+
+def _as_utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
+
+
+def _lock_active_admins(db: Session) -> list[UUID]:
+    """Lock every active admin row (in id order, so two requests cannot deadlock) and list them."""
+    stmt = (
+        select(Profile)
+        .where(Profile.role == "admin", Profile.is_active.is_(True))
+        .order_by(Profile.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return [admin.id for admin in db.scalars(stmt)]
+
+
+def _lock_target(db: Session, member_id: UUID) -> Profile:
+    stmt = (
+        select(Profile)
+        .where(Profile.id == member_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    profile = db.scalars(stmt).one_or_none()
+    if profile is None:
+        raise ApiError(404, "Account not found", "not_found")
+    return profile
+
+
+def _guard_admin_change(
+    db: Session,
+    actor: Principal,
+    target: Profile,
+    *,
+    deactivating: bool,
+    new_role: str | None,
+    active_admins: list[UUID],
+) -> None:
+    """D-03: nobody locks themselves out, and the last active admin always stays an admin."""
+    demoting = new_role is not None and new_role != "admin"
+    if not (deactivating or demoting):
+        return
+    if target.id == actor.user_id:
+        raise ApiError(
+            409, "You cannot change or deactivate your own account", "cannot_modify_self"
+        )
+    if target.id in active_admins and len(active_admins) <= 1:
+        raise ApiError(409, "The last active admin cannot be removed", "last_admin")
+
+
+def _lock_for_guard(db: Session, member_id: UUID) -> tuple[Profile, list[UUID]]:
+    """Admins first, then the target: one lock order everywhere, so no deadlock."""
+    active_admins = _lock_active_admins(db)
+    return _lock_target(db, member_id), active_admins
+
+
+def deactivate_account(
+    db: Session, auth_admin: AuthAdmin, actor: Principal, member_id: UUID
+) -> tuple[Profile, str | None]:
+    """Switch the account off at once (``authenticate`` checks ``is_active`` on every request).
+
+    The Supabase ban comes after the commit and blocks new sign-ins and refreshes; if it fails
+    the response still succeeds with the warning ``login_block_pending`` (D-14).
+    """
+    target, active_admins = _lock_for_guard(db, member_id)
+    if not target.is_active:
+        return target, None
+    _guard_admin_change(
+        db, actor, target, deactivating=True, new_role=None, active_admins=active_admins
+    )
+    target.is_active = False
+    audit.record(
+        db, actor.user_id, "member.deactivate", "profile", str(target.id),
+        {"username": target.username},
+    )
+    db.commit()
+
+    warning = None
+    try:
+        auth_admin.set_banned(target.id, True)
+    except AuthAdminError:
+        logger.warning("Account %s is inactive but its login could not be blocked", target.id)
+        warning = "login_block_pending"
+    logger.info("Account %s deactivated by %s", target.id, actor.user_id)
+    return target, warning
+
+
+def activate_account(
+    db: Session, auth_admin: AuthAdmin, actor: Principal, member_id: UUID
+) -> Profile:
+    """Lift the Supabase ban first; if that fails nothing changes (the account stays off)."""
+    target = _lock_target(db, member_id)
+    if target.is_active:
+        return target
+    try:
+        auth_admin.set_banned(target.id, False)
+    except AuthAdminError:
+        raise ApiError(502, "Account service unavailable", "auth_unavailable") from None
+    target.is_active = True
+    audit.record(
+        db, actor.user_id, "member.activate", "profile", str(target.id),
+        {"username": target.username},
+    )
+    db.commit()
+    logger.info("Account %s reactivated by %s", target.id, actor.user_id)
+    return target
+
+
+def update_account(db: Session, actor: Principal, member_id: UUID, data: Any) -> Profile:
+    """Edit details or role. The username is immutable: it is the sign-in e-mail."""
+    fields = set(data.model_fields_set) - {"expected_updated_at"}
+    new_role = data.role if "role" in fields else None
+    if new_role is None:
+        fields.discard("role")
+
+    if new_role is not None:
+        target, active_admins = _lock_for_guard(db, member_id)
+    else:
+        target, active_admins = _lock_target(db, member_id), []
+    if data.expected_updated_at is not None and _as_utc(data.expected_updated_at) != _as_utc(
+        target.updated_at
+    ):
+        raise ApiError(409, "This account was changed by someone else", "changed_elsewhere")
+    if new_role is not None:
+        _guard_admin_change(
+            db, actor, target, deactivating=False, new_role=new_role,
+            active_admins=active_admins,
+        )
+
+    before = {name: getattr(target, name) for name in EDITABLE}
+    values = {name: getattr(data, name) for name in fields}
+    role = values.get("role", target.role)
+    try:
+        if values.get("phone"):
+            values["phone"] = normalise_phone(values["phone"])
+        state_code = values.get("state_code", target.state_code)
+        if "state_code" in values:
+            values["state"] = state_name(state_code) if state_code else None
+        gstin = values.get("gstin", target.gstin)
+        if gstin:
+            values["gstin"] = normalise_gstin(gstin, state_code)
+        required = REQUIRED_FOR_MEMBER if role == "member" else ("contact_name",)
+        cleared = [name for name in required if name in values and values[name] is None]
+        if cleared:
+            raise ValueError("Required for this role: " + ", ".join(cleared))
+    except ValueError as exc:
+        raise _invalid(exc) from None
+
+    for name, value in values.items():
+        setattr(target, name, value)
+    after = {name: getattr(target, name) for name in EDITABLE}
+    if after != before:
+        audit.record(
+            db, actor.user_id, "member.update", "profile", str(target.id),
+            audit.changed_fields(before, after),
+        )
+    db.commit()
+    return target
