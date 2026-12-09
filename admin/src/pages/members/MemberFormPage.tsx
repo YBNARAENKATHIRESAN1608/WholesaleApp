@@ -1,13 +1,18 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
-import { Link, useNavigate } from "react-router";
+import { Link, useNavigate, useParams } from "react-router";
 import { z } from "zod";
+import { useAuth } from "../../auth/AuthProvider";
 import { Button } from "../../components/Button";
 import { Callout } from "../../components/Callout";
+import { useConfirm } from "../../components/ConfirmDialog";
+import { ErrorState } from "../../components/ErrorState";
 import { FormField } from "../../components/FormField";
+import { Icon } from "../../components/Icon";
 import { PageHeader } from "../../components/PageHeader";
+import { Skeleton } from "../../components/Skeleton";
 import { TempPasswordDialog } from "../../components/TempPasswordDialog";
 import { useToast } from "../../components/Toast";
 import { usePageTitle } from "../../hooks/usePageTitle";
@@ -16,11 +21,23 @@ import { ApiError } from "../../lib/api";
 import { applyServerErrors, genericMessage, uppercased } from "../../lib/formErrors";
 import { GSTIN_MESSAGE, GSTIN_PATTERN, GST_STATES } from "../../lib/gstStates";
 import { normalisePhone } from "../../lib/phone";
-import { createMember, invalidateMembers, type MemberCreateBody } from "./api";
+import { AccountAccessCard, LAST_ADMIN, OWN_ACCOUNT } from "./AccountAccessCard";
+import {
+  createMember,
+  getMember,
+  invalidateMembers,
+  memberKeys,
+  updateMember,
+  type MemberCreateBody,
+  type MemberOut,
+  type MemberRole,
+} from "./api";
 
 const USERNAME_PATTERN = /^[a-z0-9_.-]{3,32}$/;
 const ADDRESS_MAX = 500;
 const ADDRESS_COUNTER_FROM = 400;
+
+const CHANGED_ELSEWHERE = "This member was changed by someone else. Reload to see their changes.";
 
 const COPY = {
   username: "Use 3 to 32 letters, numbers, dots, dashes or underscores.",
@@ -31,39 +48,49 @@ const COPY = {
   contactMax: "Contact person can have up to 120 characters.",
 } as const;
 
-const schema = z
-  .object({
-    role: z.enum(["member", "admin"]),
-    username: z.string(),
-    business_name: z.string().max(200, COPY.businessMax),
-    contact_name: z.string().max(120, COPY.contactMax),
-    phone: z.string(),
-    gstin: z.string(),
-    address: z.string().max(ADDRESS_MAX, COPY.addressMax),
-    state_code: z.string(),
-  })
-  .superRefine((values, ctx) => {
-    const fail = (path: keyof typeof values, message: string) =>
-      ctx.addIssue({ code: "custom", path: [path], message });
-    const member = values.role === "member";
-    if (!USERNAME_PATTERN.test(values.username.trim().toLowerCase())) {
-      fail("username", values.username.trim() === "" ? "Enter username." : COPY.username);
-    }
-    if (member && values.business_name.trim() === "") fail("business_name", "Enter business name.");
-    if (values.contact_name.trim() === "") fail("contact_name", "Enter contact person.");
-    if (values.phone.trim() === "") {
-      if (member) fail("phone", "Enter phone.");
-    } else if (normalisePhone(values.phone) === null) {
-      fail("phone", COPY.phone);
-    }
-    if (member && values.address.trim() === "") fail("address", "Enter address.");
-    if (member && values.state_code === "") fail("state_code", "Choose state.");
-    if (values.gstin.trim() !== "" && !GSTIN_PATTERN.test(values.gstin.trim().toUpperCase())) {
-      fail("gstin", GSTIN_MESSAGE);
-    }
-  });
+interface SchemaOptions {
+  /** On the admin's own account the account type cannot change, so the radios are not read. */
+  fixedRole?: MemberRole;
+  /** Create only: the username is typed. On edit it is read-only. */
+  checkUsername: boolean;
+}
 
-type FormValues = z.infer<typeof schema>;
+function buildSchema({ fixedRole, checkUsername }: SchemaOptions) {
+  return z
+    .object({
+      role: z.enum(["member", "admin"]).optional(),
+      username: z.string().optional(),
+      business_name: z.string().max(200, COPY.businessMax),
+      contact_name: z.string().max(120, COPY.contactMax),
+      phone: z.string(),
+      gstin: z.string(),
+      address: z.string().max(ADDRESS_MAX, COPY.addressMax),
+      state_code: z.string(),
+    })
+    .superRefine((values, ctx) => {
+      const fail = (path: keyof typeof values, message: string) =>
+        ctx.addIssue({ code: "custom", path: [path], message });
+      const member = (fixedRole ?? values.role ?? "member") === "member";
+      const username = (values.username ?? "").trim().toLowerCase();
+      if (checkUsername && !USERNAME_PATTERN.test(username)) {
+        fail("username", username === "" ? "Enter username." : COPY.username);
+      }
+      if (member && values.business_name.trim() === "") fail("business_name", "Enter business name.");
+      if (values.contact_name.trim() === "") fail("contact_name", "Enter contact person.");
+      if (values.phone.trim() === "") {
+        if (member) fail("phone", "Enter phone.");
+      } else if (normalisePhone(values.phone) === null) {
+        fail("phone", COPY.phone);
+      }
+      if (member && values.address.trim() === "") fail("address", "Enter address.");
+      if (member && values.state_code === "") fail("state_code", "Choose state.");
+      if (values.gstin.trim() !== "" && !GSTIN_PATTERN.test(values.gstin.trim().toUpperCase())) {
+        fail("gstin", GSTIN_MESSAGE);
+      }
+    });
+}
+
+type FormValues = z.infer<ReturnType<typeof buildSchema>>;
 type FieldName = keyof FormValues;
 
 const FIELD_NAMES: readonly FieldName[] = [
@@ -88,12 +115,23 @@ const EMPTY: FormValues = {
   state_code: "",
 };
 
+function valuesFrom(member: MemberOut): FormValues {
+  return {
+    role: member.role,
+    username: member.username,
+    business_name: member.business_name ?? "",
+    contact_name: member.contact_name ?? "",
+    phone: member.phone ?? "",
+    gstin: member.gstin ?? "",
+    address: member.address ?? "",
+    state_code: member.state_code ?? "",
+  };
+}
+
 const blankToNull = (value: string) => (value.trim() === "" ? null : value.trim());
 
-function toBody(values: FormValues): MemberCreateBody {
+function fieldsFrom(values: FormValues) {
   return {
-    username: values.username.trim().toLowerCase(),
-    role: values.role,
     business_name: blankToNull(values.business_name),
     contact_name: blankToNull(values.contact_name),
     phone: values.phone.trim() === "" ? null : normalisePhone(values.phone),
@@ -112,13 +150,41 @@ interface Issued {
   memberId: string;
 }
 
-export function MemberFormPage() {
-  usePageTitle("Add member");
+/** A plain error message sent by the API for a rule that is not tied to one field. */
+function detailMessage(error: unknown): string | null {
+  if (!(error instanceof ApiError) || error.status !== 422) return null;
+  const detail = (error.body as { detail?: unknown } | null)?.detail;
+  return typeof detail === "string" ? detail : null;
+}
+
+interface MemberFormProps {
+  /** Present when editing. */
+  member?: MemberOut;
+  /** Edit only: fetch the account again, replacing any edits. */
+  onReload?: () => Promise<void>;
+}
+
+function MemberForm({ member: existing, onReload }: MemberFormProps) {
+  const editing = existing !== undefined;
+  usePageTitle(editing ? "Edit member" : "Add member");
   const toast = useToast();
+  const confirm = useConfirm();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const { username: me } = useAuth();
+  const isSelf =
+    editing && me !== null && existing.username.toLowerCase() === me.toLowerCase();
+
   const [formError, setFormError] = useState<string | null>(null);
+  const [stale, setStale] = useState(false);
+  const [reloading, setReloading] = useState(false);
   const [issued, setIssued] = useState<Issued | null>(null);
+
+  const fixedRole = isSelf ? existing.role : undefined;
+  const schema = useMemo(
+    () => buildSchema({ fixedRole, checkUsername: !editing }),
+    [fixedRole, editing],
+  );
   const {
     register,
     handleSubmit,
@@ -128,33 +194,46 @@ export function MemberFormPage() {
     formState: { errors, isSubmitting, isDirty },
   } = useForm<FormValues>({
     resolver: zodResolver(schema),
-    defaultValues: EMPTY,
+    defaultValues: existing ? valuesFrom(existing) : EMPTY,
     mode: "onBlur",
     reValidateMode: "onChange",
   });
   useUnsavedChangesGuard(isDirty);
 
-  const role = watch("role");
+  const watchedRole = watch("role") ?? "member";
+  const role = fixedRole ?? watchedRole;
   const address = watch("address");
-  const member = role === "member";
-  const optionalHint = member ? undefined : "Optional for admins";
+  const isMember = role === "member";
+  const optionalHint = isMember ? undefined : "Optional for admins";
 
-  async function onSubmit(values: FormValues) {
-    setFormError(null);
+  function showFailure(error: unknown) {
+    if (error instanceof ApiError && error.status === 409) {
+      if (error.code === "username_taken") {
+        setError("username", { type: "server", message: COPY.usernameTaken }, { shouldFocus: true });
+        return;
+      }
+      if (error.code === "changed_elsewhere") {
+        setStale(true);
+        return;
+      }
+      if (error.code === "last_admin") return setFormError(LAST_ADMIN);
+      if (error.code === "cannot_modify_self") return setFormError(OWN_ACCOUNT);
+    }
+    if (applyServerErrors(error, setError, FIELD_NAMES)) return;
+    setFormError(detailMessage(error) ?? genericMessage(error));
+  }
+
+  async function create(values: FormValues) {
+    const body: MemberCreateBody = {
+      username: (values.username ?? "").trim().toLowerCase(),
+      role,
+      ...fieldsFrom(values),
+    };
     let created: Awaited<ReturnType<typeof createMember>>;
     try {
-      created = await createMember(toBody(values));
+      created = await createMember(body);
     } catch (error) {
-      if (error instanceof ApiError && error.status === 409 && error.code === "username_taken") {
-        setError("username", { type: "server", message: COPY.usernameTaken }, { shouldFocus: true });
-      } else if (!applyServerErrors(error, setError, FIELD_NAMES)) {
-        setFormError(
-          error instanceof ApiError && error.status === 422 && error.code === "validation_error" &&
-            typeof (error.body as { detail?: unknown })?.detail === "string"
-            ? error.message
-            : genericMessage(error),
-        );
-      }
+      showFailure(error);
       return;
     }
     // The form is saved: leaving it must not ask "Leave without saving?".
@@ -170,6 +249,51 @@ export function MemberFormPage() {
     });
   }
 
+  async function save(account: MemberOut, values: FormValues) {
+    const roleChanged = !isSelf && role !== account.role;
+    if (roleChanged) {
+      const toAdmin = role === "admin";
+      const ok = await confirm(
+        toAdmin
+          ? {
+              title: `Make ${account.username} an admin?`,
+              body: "Admins can change products, stock, members and settings. All admins have the same rights.",
+              confirmLabel: "Make admin",
+              cancelLabel: "Keep as member",
+            }
+          : {
+              title: `Change ${account.username} to a member?`,
+              body: "They will lose access to this admin panel and can only use the shop app.",
+              confirmLabel: "Change to member",
+              cancelLabel: "Keep as admin",
+              destructive: true,
+            },
+      );
+      if (!ok) return;
+    }
+    let saved: MemberOut;
+    try {
+      saved = await updateMember(account.id, {
+        ...fieldsFrom(values),
+        ...(roleChanged ? { role } : {}),
+        expected_updated_at: account.updated_at,
+      });
+    } catch (error) {
+      showFailure(error);
+      return;
+    }
+    reset(valuesFrom(saved));
+    queryClient.setQueryData(memberKeys.one(saved.id), saved);
+    void invalidateMembers(queryClient);
+    toast.success("Changes saved.");
+  }
+
+  async function onSubmit(values: FormValues) {
+    setFormError(null);
+    if (existing) await save(existing, values);
+    else await create(values);
+  }
+
   function closeDialog() {
     if (!issued) return;
     const { memberId, username } = issued;
@@ -178,10 +302,35 @@ export function MemberFormPage() {
     navigate(`/members/${memberId}`);
   }
 
+  async function reload() {
+    if (!onReload) return;
+    setReloading(true);
+    try {
+      await onReload();
+    } finally {
+      setReloading(false);
+    }
+  }
+
+  const ownAccountHint = isSelf ? OWN_ACCOUNT : undefined;
+
   return (
     <div className="page-content">
-      <PageHeader title="Add member" />
+      <PageHeader title={editing ? "Edit member" : "Add member"} />
       <form className="card form-card" onSubmit={handleSubmit(onSubmit)} noValidate>
+        {stale ? (
+          <div style={{ marginBottom: "var(--space-md)" }}>
+            <Callout tone="danger" role="alert">
+              <p>{CHANGED_ELSEWHERE}</p>
+              <div className="state-actions" style={{ marginTop: "var(--space-sm)" }}>
+                <Button variant="secondary" pending={reloading} pendingLabel="Reloading…" onClick={() => void reload()}>
+                  Reload member
+                </Button>
+                <span>Your unsaved edits will be replaced.</span>
+              </div>
+            </Callout>
+          </div>
+        ) : null}
         {formError ? (
           <div style={{ marginBottom: "var(--space-md)" }}>
             <Callout tone="danger" role="alert">
@@ -192,17 +341,27 @@ export function MemberFormPage() {
         <p className="text-small text-muted">* Required</p>
 
         <div className="form-section" style={{ marginTop: "var(--space-md)" }}>
-          <fieldset className="radio-cards">
+          <fieldset className="radio-cards" aria-describedby={ownAccountHint ? "own-account-hint" : undefined}>
             <legend>Account type</legend>
             <label className="radio-card">
-              <input type="radio" value="member" {...register("role")} />
+              <input
+                type="radio"
+                value="member"
+                disabled={isSelf}
+                {...register("role")}
+              />
               <span>
                 <span className="radio-card-title">Member</span>
                 <span className="radio-card-help">A shop that orders from the app.</span>
               </span>
             </label>
             <label className="radio-card">
-              <input type="radio" value="admin" {...register("role")} />
+              <input
+                type="radio"
+                value="admin"
+                disabled={isSelf}
+                {...register("role")}
+              />
               <span>
                 <span className="radio-card-title">Admin</span>
                 <span className="radio-card-help">
@@ -212,27 +371,52 @@ export function MemberFormPage() {
               </span>
             </label>
           </fieldset>
+          {ownAccountHint ? (
+            <p id="own-account-hint" className="field-hint">
+              {ownAccountHint}
+            </p>
+          ) : null}
         </div>
 
         <div className="form-section">
           <h2 className="form-section-title">Login</h2>
-          <FormField
-            label="Username"
-            required
-            hint="The member types this to sign in. 3 to 32 letters, numbers, dots, dashes or underscores. It cannot be changed later."
-            error={errors.username?.message}
-          >
-            {(control) => (
-              <input
-                {...control}
-                className="input"
-                autoComplete="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                {...register("username")}
-              />
-            )}
-          </FormField>
+          {existing ? (
+            <FormField
+              label="Username"
+              hint="The username is locked. It is what the member types to sign in, so it cannot be changed."
+            >
+              {(control) => (
+                <div className="field-readonly">
+                  <Icon name="lock" />
+                  <input
+                    {...control}
+                    className="input"
+                    style={{ border: 0, background: "transparent", padding: 0 }}
+                    value={existing.username}
+                    readOnly
+                  />
+                </div>
+              )}
+            </FormField>
+          ) : (
+            <FormField
+              label="Username"
+              required
+              hint="The member types this to sign in. 3 to 32 letters, numbers, dots, dashes or underscores. It cannot be changed later."
+              error={errors.username?.message}
+            >
+              {(control) => (
+                <input
+                  {...control}
+                  className="input"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  {...register("username")}
+                />
+              )}
+            </FormField>
+          )}
         </div>
 
         <div className="form-section">
@@ -240,7 +424,7 @@ export function MemberFormPage() {
           <div className="form-grid">
             <FormField
               label="Business name"
-              required={member}
+              required={isMember}
               hint={optionalHint}
               error={errors.business_name?.message}
             >
@@ -251,12 +435,18 @@ export function MemberFormPage() {
             </FormField>
             <FormField
               label="Phone"
-              required={member}
+              required={isMember}
               hint={optionalHint}
               error={errors.phone?.message}
             >
               {(control) => (
-                <input {...control} className="input" type="tel" autoComplete="off" {...register("phone")} />
+                <input
+                  {...control}
+                  className="input"
+                  type="tel"
+                  autoComplete="off"
+                  {...register("phone")}
+                />
               )}
             </FormField>
             <FormField
@@ -277,7 +467,7 @@ export function MemberFormPage() {
             <div className="field-wide">
               <FormField
                 label="Address"
-                required={member}
+                required={isMember}
                 hint={optionalHint}
                 error={errors.address?.message}
               >
@@ -301,7 +491,7 @@ export function MemberFormPage() {
             </div>
             <FormField
               label="State"
-              required={member}
+              required={isMember}
               hint={optionalHint}
               error={errors.state_code?.message}
             >
@@ -320,14 +510,22 @@ export function MemberFormPage() {
         </div>
 
         <div className="form-actions">
-          <Button type="submit" pending={isSubmitting} pendingLabel="Creating…">
-            Create account
-          </Button>
+          {editing ? (
+            <Button type="submit" disabled={stale} pending={isSubmitting} pendingLabel="Saving…">
+              Save changes
+            </Button>
+          ) : (
+            <Button type="submit" pending={isSubmitting} pendingLabel="Creating…">
+              Create account
+            </Button>
+          )}
           <Link to="/members" className="button button-secondary">
             Back to members
           </Link>
         </div>
       </form>
+
+      {existing ? <AccountAccessCard member={existing} isSelf={isSelf} /> : null}
 
       <TempPasswordDialog
         open={issued !== null}
@@ -339,4 +537,69 @@ export function MemberFormPage() {
       />
     </div>
   );
+}
+
+function EditMember({ id }: { id: string }) {
+  usePageTitle("Edit member");
+  // The page keeps the account as it was when opened (and as this page changed it): a background
+  // refetch would silently move the "changed by someone else" check forward.
+  const query = useQuery({
+    queryKey: memberKeys.one(id),
+    queryFn: () => getMember(id),
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+  });
+  const [reloads, setReloads] = useState(0);
+
+  if (query.isPending) {
+    return (
+      <div className="page-content" aria-busy="true">
+        <PageHeader title="Edit member" />
+        <div className="card form-card" style={{ display: "grid", gap: "var(--space-md)" }}>
+          <Skeleton width="40%" />
+          <Skeleton />
+          <Skeleton />
+          <Skeleton width="70%" />
+        </div>
+      </div>
+    );
+  }
+  if (query.isError || !query.data) {
+    if (query.error instanceof ApiError && query.error.status === 404) {
+      return (
+        <div className="page-content">
+          <div className="state-box" role="alert">
+            <h2>That member no longer exists.</h2>
+            <p className="text-muted">It may have been removed. Go back to the list.</p>
+            <div className="state-actions">
+              <Link to="/members" className="button button-secondary">
+                Back to members
+              </Link>
+            </div>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div className="page-content">
+        <ErrorState things="this member" onRetry={() => void query.refetch()} />
+      </div>
+    );
+  }
+  return (
+    <MemberForm
+      key={`${query.data.id}:${reloads}`}
+      member={query.data}
+      onReload={async () => {
+        await query.refetch();
+        setReloads((count) => count + 1);
+      }}
+    />
+  );
+}
+
+/** /members/new creates an account; /members/:memberId edits one. */
+export function MemberFormPage() {
+  const { memberId } = useParams();
+  return memberId ? <EditMember id={memberId} /> : <MemberForm />;
 }

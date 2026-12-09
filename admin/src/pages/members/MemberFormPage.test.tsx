@@ -292,3 +292,253 @@ describe("Add member", () => {
     expect(screen.getByLabelText(/^GSTIN/)).toHaveAttribute("aria-invalid", "true");
   });
 });
+
+describe("Edit member", () => {
+  let current: MemberOut;
+  let calls: MockRequest[];
+
+  function serve(
+    account: MemberOut,
+    extra: Record<string, (request: MockRequest) => Response | unknown> = {},
+  ) {
+    current = account;
+    calls = [];
+    const record =
+      (handler: (request: MockRequest) => Response | unknown) => (request: MockRequest) => {
+        calls.push(request);
+        return handler(request);
+      };
+    const routes: Record<string, (request: MockRequest) => Response | unknown> = {
+      [`GET /admin/members/${account.id}`]: () => current,
+      ...extra,
+    };
+    mockApi({
+      "GET /admin/session": adminSession,
+      "GET /admin/members": { items: [], page: 1, page_size: 25, total: 0 },
+      ...Object.fromEntries(Object.entries(routes).map(([key, fn]) => [key, record(fn)])),
+    });
+  }
+
+  const dialogNamed = (name: string) => screen.findByRole("dialog", { name });
+
+  it("loads the account with the username locked and its status shown", async () => {
+    serve(member());
+    renderRoutes("/members/m9");
+    const username = await screen.findByLabelText("Username");
+    expect(username).toHaveValue("sita");
+    expect(username).toHaveAttribute("readonly");
+    expect(screen.getByText(/The username is locked/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeInTheDocument();
+    expect(screen.getByText("This account can sign in.")).toBeInTheDocument();
+    expect(screen.getByLabelText(/^Business name/)).toHaveValue("Sita Stores");
+    expect(screen.getByLabelText(/^State/)).toHaveValue("33");
+  });
+
+  it("saves changes with the version it opened, and says so", async () => {
+    const saved = member({ business_name: "Sita Mart", updated_at: "2026-12-09T12:00:00Z" });
+    serve(member(), { "PATCH /admin/members/m9": () => saved });
+    const user = userEvent.setup();
+    renderRoutes("/members/m9");
+    const business = await screen.findByLabelText(/^Business name/);
+    await user.clear(business);
+    await user.type(business, "Sita Mart");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Changes saved.")).toBeInTheDocument();
+    const patch = calls.find((call) => call.method === "PATCH");
+    expect(patch?.body).toMatchObject({
+      business_name: "Sita Mart",
+      expected_updated_at: "2026-12-09T11:00:00Z",
+    });
+    expect(patch?.body).not.toHaveProperty("role");
+    expect(patch?.body).not.toHaveProperty("username");
+  });
+
+  it("asks before making a member an admin, and does nothing when declined", async () => {
+    serve(member(), { "PATCH /admin/members/m9": () => member({ role: "admin" }) });
+    const user = userEvent.setup();
+    renderRoutes("/members/m9");
+    await user.click(await screen.findByRole("radio", { name: /^Admin/ }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const dialog = await dialogNamed("Make sita an admin?");
+    expect(dialog).toHaveTextContent(
+      "Admins can change products, stock, members and settings. All admins have the same rights.",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Keep as member" }));
+    expect(calls.some((call) => call.method === "PATCH")).toBe(false);
+
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const again = await dialogNamed("Make sita an admin?");
+    await user.click(within(again).getByRole("button", { name: "Make admin" }));
+    await waitFor(() => expect(calls.some((call) => call.method === "PATCH")).toBe(true));
+    expect(calls.find((call) => call.method === "PATCH")?.body).toMatchObject({ role: "admin" });
+  });
+
+  it("asks before changing an admin to a member, with the safe button focused", async () => {
+    serve(member({ id: "m9", username: "meena", role: "admin" }), {
+      "PATCH /admin/members/m9": () => member({ username: "meena", role: "member" }),
+    });
+    const user = userEvent.setup();
+    renderRoutes("/members/m9");
+    await user.click(await screen.findByRole("radio", { name: /^Member/ }));
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const dialog = await dialogNamed("Change meena to a member?");
+    expect(dialog).toHaveTextContent(
+      "They will lose access to this admin panel and can only use the shop app.",
+    );
+    expect(within(dialog).getByRole("button", { name: "Keep as admin" })).toHaveFocus();
+    expect(within(dialog).getByRole("button", { name: "Change to member" })).toBeInTheDocument();
+  });
+
+  it("on a stale save shows the changed-by-someone-else notice, blocks saving, and reloads", async () => {
+    serve(member(), {
+      "PATCH /admin/members/m9": () =>
+        jsonResponse(409, { detail: "This account was changed by someone else", code: "changed_elsewhere" }),
+    });
+    const user = userEvent.setup();
+    renderRoutes("/members/m9");
+    const business = await screen.findByLabelText(/^Business name/);
+    await user.clear(business);
+    await user.type(business, "Mine");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(
+      await screen.findByText("This member was changed by someone else. Reload to see their changes."),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Your unsaved edits will be replaced.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+
+    current = member({ business_name: "Theirs", updated_at: "2026-12-09T13:00:00Z" });
+    await user.click(screen.getByRole("button", { name: "Reload member" }));
+    await waitFor(() => expect(screen.getByLabelText(/^Business name/)).toHaveValue("Theirs"));
+    expect(screen.queryByText(/changed by someone else/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
+  });
+
+  it("resets the password after a confirm and shows the one-time dialog", async () => {
+    serve(member(), {
+      "POST /admin/members/m9/reset-password": () => ({ temporary_password: PASSWORD }),
+    });
+    const user = userEvent.setup();
+    renderRoutes("/members/m9");
+    await user.click(await screen.findByRole("button", { name: "Reset password" }));
+    const confirmation = await dialogNamed("Reset password for sita?");
+    expect(confirmation).toHaveTextContent(
+      "A new temporary password will be created. Their current password stops working and they will be signed out.",
+    );
+    expect(within(confirmation).getByRole("button", { name: "Keep current password" })).toBeInTheDocument();
+    await user.click(within(confirmation).getByRole("button", { name: "Reset password" }));
+    const shown = await screen.findByRole("alertdialog", { name: "Password reset" });
+    expect(within(shown).getByText(/Maple/, { selector: "output" }).textContent).toBe(PASSWORD);
+    await user.click(within(shown).getByRole("button", { name: "I have copied the password" }));
+    expect(document.body.textContent).not.toContain("Maple");
+  });
+
+  it("deactivates after a destructive confirm: a clean answer gives the success toast", async () => {
+    serve(member(), {
+      "POST /admin/members/m9/deactivate": () => ({
+        member: member({ is_active: false }),
+        warning: null,
+      }),
+    });
+    const user = userEvent.setup();
+    renderRoutes("/members/m9");
+    await user.click(await screen.findByRole("button", { name: "Deactivate account" }));
+    const dialog = await dialogNamed("Deactivate sita?");
+    expect(dialog).toHaveTextContent(
+      "They will be signed out straight away and cannot sign in until you reactivate the account. Their old orders are kept.",
+    );
+    expect(within(dialog).getByRole("button", { name: "Keep account active" })).toHaveFocus();
+    await user.click(within(dialog).getByRole("button", { name: "Deactivate account" }));
+    const toast = await screen.findByText("Account deactivated. Their access is already blocked.");
+    expect(toast.closest('[role="status"]')).not.toBeNull();
+    expect(await screen.findByText("This account is deactivated and cannot sign in.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reactivate account" })).toBeInTheDocument();
+  });
+
+  it("deactivates with login_block_pending: a plain-English warning toast, not the success one", async () => {
+    serve(member(), {
+      "POST /admin/members/m9/deactivate": () => ({
+        member: member({ is_active: false }),
+        warning: "login_block_pending",
+      }),
+    });
+    const user = userEvent.setup();
+    renderRoutes("/members/m9");
+    await user.click(await screen.findByRole("button", { name: "Deactivate account" }));
+    const dialog = await dialogNamed("Deactivate sita?");
+    await user.click(within(dialog).getByRole("button", { name: "Deactivate account" }));
+    const toast = await screen.findByText(
+      "Account deactivated. They can no longer use the app — our server already refuses every request from this account. The sign-in service did not confirm the block, so their login screen may still accept the password.",
+    );
+    expect(toast.closest('[role="alert"]')).not.toBeNull();
+    expect(
+      screen.queryByText("Account deactivated. Their access is already blocked."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("keeps the account active when the confirm is declined", async () => {
+    serve(member(), {
+      "POST /admin/members/m9/deactivate": () => ({ member: member({ is_active: false }), warning: null }),
+    });
+    const user = userEvent.setup();
+    renderRoutes("/members/m9");
+    await user.click(await screen.findByRole("button", { name: "Deactivate account" }));
+    const dialog = await dialogNamed("Deactivate sita?");
+    await user.click(within(dialog).getByRole("button", { name: "Keep account active" }));
+    expect(calls.some((call) => call.method === "POST")).toBe(false);
+    expect(screen.getByText("This account can sign in.")).toBeInTheDocument();
+  });
+
+  it("reactivates without a confirm, and explains a sign-in service failure", async () => {
+    let up = false;
+    serve(member({ is_active: false }), {
+      "POST /admin/members/m9/activate": () =>
+        up
+          ? { member: member() }
+          : jsonResponse(502, { detail: "Account service unavailable", code: "auth_unavailable" }),
+    });
+    const user = userEvent.setup();
+    renderRoutes("/members/m9");
+    await user.click(await screen.findByRole("button", { name: "Reactivate account" }));
+    expect(
+      await screen.findByText(
+        "The sign-in service is not responding. Nothing was changed. Try again in a minute.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    up = true;
+    await user.click(screen.getByRole("button", { name: "Reactivate account" }));
+    expect(
+      await screen.findByText("Account reactivated. sita can sign in again."),
+    ).toBeInTheDocument();
+    expect(await screen.findByText("This account can sign in.")).toBeInTheDocument();
+  });
+
+  it("on the admin's own account, disables the account type and Deactivate", async () => {
+    serve(member({ id: "m9", username: "owner", role: "admin", business_name: null }));
+    renderRoutes("/members/m9");
+    const admin = await screen.findByRole("radio", { name: /^Admin/ });
+    expect(admin).toBeChecked();
+    expect(admin).toBeDisabled();
+    expect(screen.getByRole("radio", { name: /^Member/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Deactivate account" })).toBeDisabled();
+    expect(screen.getAllByText("You cannot change or deactivate your own account.")).toHaveLength(2);
+    // Admin rules: only the contact person is required, so a save is not blocked by the rest.
+    expect(screen.getAllByText("Optional for admins").length).toBeGreaterThan(0);
+  });
+
+  it("shows the last-admin message when the server refuses", async () => {
+    serve(member({ username: "meena", role: "admin" }), {
+      "POST /admin/members/m9/deactivate": () =>
+        jsonResponse(409, { detail: "The last active admin cannot be removed", code: "last_admin" }),
+    });
+    const user = userEvent.setup();
+    renderRoutes("/members/m9");
+    await user.click(await screen.findByRole("button", { name: "Deactivate account" }));
+    const dialog = await dialogNamed("Deactivate meena?");
+    await user.click(within(dialog).getByRole("button", { name: "Deactivate account" }));
+    expect(
+      await screen.findByText("This is the last active admin. Make another admin first."),
+    ).toBeInTheDocument();
+  });
+});

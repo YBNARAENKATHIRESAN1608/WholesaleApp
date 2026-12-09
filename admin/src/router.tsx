@@ -38,6 +38,7 @@ export const routes: RouteObject[] = [
       { index: true, element: <Navigate to="/products" replace /> },
       { path: "members", element: <MembersListPage /> },
       { path: "members/new", element: <MemberFormPage /> },
+      { path: "members/:memberId", element: <MemberFormPage /> },
       { path: "*", element: <NotFoundPage /> },
     ],
   },
