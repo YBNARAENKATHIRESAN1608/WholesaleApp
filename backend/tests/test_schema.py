@@ -6,6 +6,7 @@ import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from app.core.dbsecurity import LOCKDOWN_ROLES, RELATION_KINDS, lockdown_violations
 from app.models import Base
@@ -351,3 +352,133 @@ def test_downgrade_to_0001_and_upgrade_again(test_database_url):
 
 def test_models_match_the_17_tables():
     assert set(Base.metadata.tables) == EXPECTED_TABLES
+
+
+# ---- (j) migration 0003 ------------------------------------------------------------------
+
+REASONS_0003 = [
+    "seed",
+    "admin_set",
+    "order_placed",
+    "order_cancelled",
+    "csv_import",
+    "adjustment",
+    "new_delivery",
+    "damaged",
+    "returned",
+    "count_correction",
+    "other",
+]
+
+_CATEGORY_ID = "00000000-0000-0000-0000-0000000000c3"
+_PRODUCT_ID = "00000000-0000-0000-0000-0000000000a3"
+
+
+def _insert_product(executor, gst_rate="5") -> None:
+    executor.execute(
+        text("INSERT INTO categories (id, slug, name) VALUES (:id, 'zz-cat', 'ZZ')"),
+        {"id": _CATEGORY_ID},
+    )
+    executor.execute(
+        text(
+            "INSERT INTO products (id, category_id, sku, name, price, gst_rate) "
+            "VALUES (:pid, :cid, 'ZZ-1', 'ZZ product', 10, :gst)"
+        ),
+        {"pid": _PRODUCT_ID, "cid": _CATEGORY_ID, "gst": gst_rate},
+    )
+
+
+def _insert_movement(executor, reason: str) -> None:
+    executor.execute(
+        text(
+            "INSERT INTO stock_movements (product_id, change, stock_after, reason) "
+            "VALUES (:pid, 5, 5, :reason)"
+        ),
+        {"pid": _PRODUCT_ID, "reason": reason},
+    )
+
+
+def test_revision_0003_follows_0002_and_is_head():
+    revision = _script().get_revision("0003")
+    assert revision is not None
+    assert revision.down_revision == "0002"
+    assert _script().get_current_head() == "0003"
+
+
+def test_settings_defaults_and_ranges(db_session):
+    db_session.execute(text("INSERT INTO business_settings (singleton) VALUES (true)"))
+    row = db_session.execute(
+        text("SELECT low_stock_threshold, payment_timeout_minutes FROM business_settings")
+    ).one()
+    assert tuple(row) == (10, 10)
+
+    for column, value in (
+        ("payment_timeout_minutes", 9),
+        ("payment_timeout_minutes", 1441),
+        ("low_stock_threshold", -1),
+        ("low_stock_threshold", 100001),
+    ):
+        with pytest.raises(IntegrityError), db_session.begin_nested():
+            db_session.execute(text(f"UPDATE business_settings SET {column} = {value}"))  # noqa: S608
+    for column, value in (
+        ("payment_timeout_minutes", 10),
+        ("payment_timeout_minutes", 1440),
+        ("low_stock_threshold", 0),
+        ("low_stock_threshold", 100000),
+    ):
+        with db_session.begin_nested():
+            db_session.execute(text(f"UPDATE business_settings SET {column} = {value}"))  # noqa: S608
+
+
+def test_every_stock_reason_is_accepted_and_bogus_is_refused(db_session):
+    _insert_product(db_session)
+    for reason in REASONS_0003:
+        with db_session.begin_nested():
+            _insert_movement(db_session, reason)
+    with pytest.raises(IntegrityError), db_session.begin_nested():
+        _insert_movement(db_session, "bogus")
+
+
+def test_gst_rate_goes_up_to_40(db_session):
+    _insert_product(db_session, gst_rate="40.00")
+    with pytest.raises(IntegrityError), db_session.begin_nested():
+        db_session.execute(text("UPDATE products SET gst_rate = 40.01"))
+
+
+def test_downgrade_to_0002_and_upgrade_again(test_database_url):
+    from app.core.db import make_engine
+
+    schema = dbutil.new_schema_name()
+    engine = make_engine(test_database_url, schema, pool_size=1, max_overflow=0)
+    try:
+        with engine.connect() as conn:
+            dbutil.create_schema(conn, schema)
+            dbutil.migrate(conn, schema)
+
+            dbutil.downgrade(conn, schema, "0002")
+            columns = {
+                row[0]
+                for row in conn.execute(
+                    text(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_schema = :s AND table_name = 'business_settings'"
+                    ),
+                    {"s": schema},
+                )
+            }
+            assert "low_stock_threshold" not in columns
+            assert "payment_timeout_minutes" not in columns
+            conn.rollback()
+
+            _insert_product(conn)
+            with pytest.raises(IntegrityError):
+                _insert_movement(conn, "new_delivery")
+            conn.rollback()
+
+            dbutil.migrate(conn, schema)
+            assert lockdown_violations(conn, schema) == []
+            conn.rollback()
+    finally:
+        with engine.connect() as conn:
+            dbutil.drop_schema(conn, schema)
+        engine.dispose()
