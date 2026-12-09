@@ -4,9 +4,10 @@ Usage, from the repo root (PowerShell or Git Bash), once:
     backend/.venv/Scripts/python backend/scripts/write_admin_env.py
 
 Only PUBLIC values are copied from the backend settings: the Supabase project URL and the
-anon/publishable key, plus the local API address. The service key (``service_role`` / ``sb_secret_``)
-is never copied, and the script refuses to write anything when the key it would copy looks like one.
-No value is ever printed. admin/.env.local is ignored by git (the root .gitignore ignores ``.env.*``).
+anon/publishable key, plus the local API address. The service key (``service_role`` /
+``sb_secret_``) is never copied, and the script refuses to write anything when the key it
+would copy looks like one. No value is ever printed. admin/.env.local is ignored by git
+(the root .gitignore ignores ``.env.*``).
 """
 
 from __future__ import annotations
@@ -28,7 +29,10 @@ PANEL_ORIGIN = "http://localhost:5173"
 
 
 def _jwt_role(token: str) -> str | None:
-    """The ``role`` claim of a JWT-shaped key, or None when it is not a JWT (new sb_ keys are not)."""
+    """The ``role`` claim of a JWT-shaped key, or None when it is not a JWT.
+
+    The newer ``sb_`` keys are not JWTs.
+    """
     parts = token.split(".")
     if len(parts) != 3:
         return None
@@ -57,9 +61,10 @@ def main() -> int:
     url = (settings.SUPABASE_URL or "").strip()
     if not url.startswith("https://"):
         return _refuse("SUPABASE_URL is missing or is not an https address.")
-    if settings.SUPABASE_ANON_KEY is None or not settings.SUPABASE_ANON_KEY.get_secret_value().strip():
+    anon_secret = settings.SUPABASE_ANON_KEY
+    anon_key = anon_secret.get_secret_value().strip() if anon_secret is not None else ""
+    if not anon_key:
         return _refuse("SUPABASE_ANON_KEY is empty.")
-    anon_key = settings.SUPABASE_ANON_KEY.get_secret_value().strip()
 
     service_key = (
         settings.SUPABASE_SERVICE_ROLE_KEY.get_secret_value().strip()
@@ -74,7 +79,8 @@ def main() -> int:
         return _refuse("a value contains a line break.")
 
     TARGET.write_text(
-        "# Written by backend/scripts/write_admin_env.py. Public values only. Never commit this file.\n"
+        "# Written by backend/scripts/write_admin_env.py.\n"
+        "# Public values only. Never commit this file.\n"
         f"VITE_SUPABASE_URL={url}\n"
         f"VITE_SUPABASE_ANON_KEY={anon_key}\n"
         f"VITE_API_BASE_URL={API_BASE_URL}\n",
