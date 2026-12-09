@@ -1795,3 +1795,90 @@ textarea.input {
   padding-left: var(--space-md);
   overflow-y: auto;
 }
+
+/* ---------- Categories: tree and dialog ---------- */
+
+.category-card {
+  padding-top: var(--space-sm);
+  padding-bottom: var(--space-sm);
+}
+
+.category-tree,
+.category-children {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Sub-categories sit 32px in, behind a 2px rule. */
+.category-children {
+  margin-left: var(--space-xl);
+  border-left: 2px solid var(--hairline);
+}
+
+.category-group + .category-group {
+  border-top: 1px solid var(--hairline);
+}
+
+.category-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) var(--space-md);
+  min-height: 48px;
+  padding: var(--space-sm) 0;
+}
+
+.category-row-child {
+  padding-left: var(--space-md);
+  font-size: var(--size-small);
+  font-weight: var(--weight-regular);
+}
+
+.category-icon {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  font-size: 24px;
+  line-height: 1;
+  color: var(--muted);
+}
+
+.category-name {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: var(--weight-strong);
+}
+
+.category-row-child .category-name {
+  font-weight: var(--weight-regular);
+}
+
+.category-sort {
+  font-size: var(--size-small);
+  white-space: nowrap;
+}
+
+.category-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+/* On a phone the buttons wrap below the name instead of squeezing it. */
+@media (max-width: 640px) {
+  .category-actions {
+    flex: 1 0 100%;
+  }
+}
+
+.category-body {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.category-dialog {
+  width: 480px;
+}

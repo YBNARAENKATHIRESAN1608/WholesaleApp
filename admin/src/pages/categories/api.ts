@@ -1,4 +1,6 @@
+import type { QueryClient } from "@tanstack/react-query";
 import { apiJson } from "../../lib/api";
+import { productKeys } from "../products/api";
 
 /** One category, as the server sends it (Plan 02-03). A parent has `parent_id: null`. */
 export interface CategoryOut {
@@ -40,4 +42,43 @@ export function categoryOptions(categories: CategoryOut[]): CategoryGroup[] {
     parent,
     children: categories.filter((category) => category.parent_id === parent.id).sort(bySortThenName),
   }));
+}
+
+/** What the dialog sends to add a category. A missing `sort_order` is placed by the server. */
+export interface CategoryCreateBody {
+  name: string;
+  parent_id?: string | null;
+  icon?: string | null;
+  sort_order?: number;
+  is_active?: boolean;
+}
+
+/** Editing always sends every field and the version the dialog opened with (T-02-43). */
+export interface CategoryUpdateBody {
+  name: string;
+  parent_id: string | null;
+  icon: string | null;
+  sort_order: number;
+  is_active: boolean;
+  expected_updated_at: string;
+}
+
+function send(method: "POST" | "PATCH", body: unknown): RequestInit {
+  return { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+}
+
+export function createCategory(body: CategoryCreateBody): Promise<CategoryOut> {
+  return apiJson<CategoryOut>("/admin/categories", send("POST", body));
+}
+
+export function updateCategory(id: string, body: CategoryUpdateBody): Promise<CategoryOut> {
+  return apiJson<CategoryOut>(`/admin/categories/${encodeURIComponent(id)}`, send("PATCH", body));
+}
+
+/** After a change: the tree, every category select, and the product lists (they show category names). */
+export function invalidateCategories(client: QueryClient): Promise<unknown> {
+  return Promise.all([
+    client.invalidateQueries({ queryKey: categoriesKey }),
+    client.invalidateQueries({ queryKey: productKeys.all }),
+  ]);
 }

@@ -4,6 +4,7 @@ import { ChangePasswordPage } from "./auth/ChangePasswordPage";
 import { CheckingSignIn, RequireAdmin, useAuth } from "./auth/AuthProvider";
 import { LoginPage } from "./auth/LoginPage";
 import { AppShell } from "./components/AppShell";
+import { CategoriesPage } from "./pages/categories/CategoriesPage";
 import { ImportExportPage } from "./pages/import-export/ImportExportPage";
 import { MemberFormPage } from "./pages/members/MemberFormPage";
 import { MembersListPage } from "./pages/members/MembersListPage";
@@ -43,6 +44,7 @@ export const routes: RouteObject[] = [
       { path: "products", element: <ProductsListPage /> },
       { path: "products/new", element: <ProductFormPage /> },
       { path: "products/:productId", element: <ProductFormPage /> },
+      { path: "categories", element: <CategoriesPage /> },
       { path: "members", element: <MembersListPage /> },
       { path: "members/new", element: <MemberFormPage /> },
       { path: "members/:memberId", element: <MemberFormPage /> },
