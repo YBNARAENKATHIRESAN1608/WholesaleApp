@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach } from "vitest";
 import { setMatchMedia } from "./matchMedia";
 
@@ -42,6 +42,12 @@ if (typeof HTMLDialogElement !== "undefined" && !HTMLDialogElement.prototype.sho
     if (!cancel.defaultPrevented) top.close();
   });
 }
+
+// findBy* and waitFor wait for an exact state. Their default 1 s is shorter than the first render
+// of a lazily transformed page takes when the whole suite runs in parallel, which made the first
+// test of a file fail now and then (WR-10). Waiting longer for the same state keeps every test as
+// strict, and stays under the test timeout in vite.config.ts.
+configure({ asyncUtilTimeout: 3000 });
 
 // Default viewport: wide (permanent sidebar).
 setMatchMedia(false);

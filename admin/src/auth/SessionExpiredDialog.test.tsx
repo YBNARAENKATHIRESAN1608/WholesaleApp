@@ -206,8 +206,13 @@ describe("leaving a form with unsaved edits", () => {
     await user.click(screen.getByRole("link", { name: "Categories" }));
     await user.click(await screen.findByRole("button", { name: "Leave without saving" }));
 
-    await waitFor(() => expect(router.state.location.pathname).toBe("/categories"));
-    expect(screen.queryByLabelText("Product name")).not.toBeInTheDocument();
+    // The router's location changes before React re-renders, so wait for both, not one then the
+    // other: checking the form synchronously after the path changed was flaky (WR-10).
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/categories");
+      expect(screen.queryByLabelText("Product name")).not.toBeInTheDocument();
+    });
+    expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).not.toBeInTheDocument();
   });
 
   it("navigates without asking while the form is clean", async () => {
@@ -217,7 +222,10 @@ describe("leaving a form with unsaved edits", () => {
     await screen.findByLabelText("Product name");
     await user.click(screen.getByRole("link", { name: "Categories" }));
 
-    await waitFor(() => expect(router.state.location.pathname).toBe("/categories"));
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/categories");
+      expect(screen.queryByLabelText("Product name")).not.toBeInTheDocument();
+    });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 

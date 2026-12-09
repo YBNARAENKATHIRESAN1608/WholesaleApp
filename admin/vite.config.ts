@@ -7,6 +7,9 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     css: false,
+    // The longest tests type a whole form with userEvent; on a loaded machine they passed 5 s
+    // (WR-10). They still fail if the state they wait for never comes.
+    testTimeout: 20_000,
     setupFiles: ["src/test/setup.ts"],
     // Public values only; the real ones come from admin/.env.local (never committed).
     env: {
