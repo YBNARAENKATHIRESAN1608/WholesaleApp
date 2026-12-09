@@ -9,12 +9,51 @@ from sqlalchemy import select
 
 from app.models.engagement import AuditLog, BusinessSettings
 from app.services import audit
+from app.services.gst_states import gstin_check_char, gstin_checksum_ok
 
 pytestmark = pytest.mark.db
 
+_CHARSET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def _with_check(first14: str) -> str:
+    """Append the mod-36 check digit, re-stated here so the tests do not trust the code."""
+    total = 0
+    for index, char in enumerate(first14):
+        product = _CHARSET.index(char) * (2 if index % 2 else 1)
+        total += product // 36 + product % 36
+    return first14 + _CHARSET[(36 - total % 36) % 36]
+
+
+# Made-up GSTINs (not real businesses) with a correct check digit.
+GSTIN_TN = _with_check("33ABCDE1234F1Z")
+GSTIN_KA = _with_check("29ABCDE1234F1Z")
+GENERATED = [
+    _with_check(base)
+    for base in (
+        "33ABCDE1234F1Z",
+        "29PQRST6789K2Z",
+        "07ZZZZZ0000A9Z",
+        "27AAAAA9999ZAZ",
+        "36MNOPQ5555LBZ",
+        "99XYZAB1357C1Z",
+    )
+]
+
+
+def _typo(gstin: str, position: int) -> str:
+    """Change one character to another of the same kind (digit for digit, letter for letter)."""
+    char = gstin[position]
+    if char.isdigit():
+        replacement = str((int(char) + 1) % 10)
+    else:
+        replacement = chr((ord(char) - ord("A") + 1) % 26 + ord("A"))
+    return gstin[:position] + replacement + gstin[position + 1 :]
+
+
 VALID = {
     "legal_name": "Sri Ganesh Traders",
-    "gstin": "33ABCDE1234F1Z5",
+    "gstin": GSTIN_TN,
     "address": "12 Market Road, Chennai",
     "state_code": "33",
     "invoice_prefix": "INV",
@@ -36,6 +75,13 @@ def _put(client, headers, **overrides):
 
 def _loc_ends_with(response, field: str) -> bool:
     return any(error["loc"][-1] == field for error in response.json()["detail"])
+
+
+def _message(response, field: str) -> str:
+    for error in response.json()["detail"]:
+        if error["loc"][-1] == field:
+            return error["msg"].removeprefix("Value error, ")
+    raise AssertionError(f"no error for {field}: {response.json()}")
 
 
 def test_get_without_a_row_returns_defaults(db_client, admin_headers):
@@ -67,11 +113,11 @@ def test_put_saves_and_get_returns_it(db_client, admin_headers):
 def test_put_normalises_gstin_and_prefix_and_blank_email(db_client, admin_headers):
     headers, _ = admin_headers
     response = _put(
-        db_client, headers, gstin=" 33abcde1234f1z5 ", invoice_prefix="inv/24", alert_email="  "
+        db_client, headers, gstin=f" {GSTIN_TN.lower()} ", invoice_prefix="inv/24", alert_email="  "
     )
     assert response.status_code == 200
     body = response.json()
-    assert body["gstin"] == "33ABCDE1234F1Z5"
+    assert body["gstin"] == GSTIN_TN
     assert body["invoice_prefix"] == "INV/24"
     assert body["alert_email"] is None
 
@@ -98,7 +144,7 @@ def test_low_stock_bounds(db_client, admin_headers, level, status):
     ("overrides", "field"),
     [
         ({"gstin": "BADGSTIN"}, "gstin"),
-        ({"gstin": "29ABCDE1234F1Z5"}, "gstin"),
+        ({"gstin": GSTIN_KA}, "gstin"),
         ({"state_code": "25"}, "state_code"),
         ({"invoice_prefix": "inv@1"}, "invoice_prefix"),
         ({"invoice_prefix": "ABCDEFGHIJK"}, "invoice_prefix"),
@@ -111,6 +157,56 @@ def test_invalid_details_are_refused(db_client, admin_headers, overrides, field)
     assert response.status_code == 422
     assert response.json()["code"] == "validation_error"
     assert _loc_ends_with(response, field)
+
+
+@pytest.mark.parametrize("gstin", GENERATED)
+def test_generated_gstins_pass_the_check_digit(gstin):
+    assert len(gstin) == 15
+    assert gstin_checksum_ok(gstin)
+    assert gstin_check_char(gstin[:14]) == gstin[14]
+
+
+@pytest.mark.parametrize("gstin", GENERATED)
+def test_every_one_character_typo_fails_the_check_digit(gstin):
+    for position in range(15):
+        if position == 13:
+            continue  # always "Z"; the format check catches a change there
+        typo = _typo(gstin, position)
+        assert typo != gstin
+        assert not gstin_checksum_ok(typo), (gstin, position, typo)
+
+
+def test_check_digit_refuses_bad_characters_and_lengths():
+    assert not gstin_checksum_ok("")
+    assert not gstin_checksum_ok(GSTIN_TN[:14])
+    assert not gstin_checksum_ok(GSTIN_TN + "1")
+    assert not gstin_checksum_ok(GSTIN_TN.lower())
+    assert gstin_check_char("33ABCDE1234F1*") is None
+    assert gstin_check_char("33ABCDE1234F1") is None
+
+
+FORMAT_MESSAGE = "This GSTIN doesn't follow the GST format, for example 33ABCDE1234F1Z5."
+CHECKSUM_MESSAGE = "This GSTIN's last character doesn't match — please check for a typo."
+
+
+@pytest.mark.parametrize(
+    ("gstin", "message"),
+    [
+        ("33ABC", "A GSTIN has exactly 15 characters. You typed 5."),
+        (GSTIN_TN + "9", "A GSTIN has exactly 15 characters. You typed 16."),
+        (GSTIN_TN[:14], "A GSTIN has exactly 15 characters. You typed 14."),
+        ("33ABCDE1234F1X5", FORMAT_MESSAGE),
+        ("3XABCDE1234F1Z5", FORMAT_MESSAGE),
+        (_typo(GSTIN_TN, 14), CHECKSUM_MESSAGE),
+        (_typo(GSTIN_TN, 6), CHECKSUM_MESSAGE),
+        (GSTIN_KA, "The first two digits of the GSTIN must match the state code"),
+    ],
+)
+def test_gstin_messages(db_client, admin_headers, gstin, message):
+    headers, _ = admin_headers
+    response = _put(db_client, headers, gstin=gstin)
+    assert response.status_code == 422
+    assert _message(response, "gstin") == message
 
 
 def test_unknown_field_is_refused(db_client, admin_headers):

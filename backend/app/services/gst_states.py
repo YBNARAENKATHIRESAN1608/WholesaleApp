@@ -50,6 +50,29 @@ GST_STATES: dict[str, str] = {
 
 GSTIN_RE = re.compile(r"^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$")
 
+# The GSTIN check digit (character 15) is a Luhn mod-36 code over characters 1-14.
+# ``admin/src/lib/gstStates.ts`` (gstinChecksumOk) mirrors this; keep both in step.
+_GSTIN_CHARSET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+
+def gstin_check_char(first14: str) -> str | None:
+    """The check character for the first 14 characters, or None if any is outside 0-9A-Z."""
+    if len(first14) != 14:
+        return None
+    total = 0
+    for index, char in enumerate(first14):
+        value = _GSTIN_CHARSET.find(char)
+        if value < 0:
+            return None
+        product = value * (1 if index % 2 == 0 else 2)
+        total += product // 36 + product % 36
+    return _GSTIN_CHARSET[(36 - total % 36) % 36]
+
+
+def gstin_checksum_ok(gstin: str) -> bool:
+    """True when a 15-character GSTIN's last character is the right check digit."""
+    return len(gstin) == 15 and gstin_check_char(gstin[:14]) == gstin[14]
+
 
 def state_name(code: str) -> str | None:
     return GST_STATES.get(code)

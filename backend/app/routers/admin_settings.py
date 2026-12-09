@@ -23,7 +23,7 @@ from app.core.db import get_db
 from app.core.errors import ApiError
 from app.models.engagement import BusinessSettings
 from app.services import audit
-from app.services.gst_states import GST_STATES, GSTIN_RE, state_name
+from app.services.gst_states import GST_STATES, GSTIN_RE, gstin_checksum_ok, state_name
 from app.services.profiles import Principal
 
 router = APIRouter(prefix="/admin/settings", tags=["admin"])
@@ -34,6 +34,11 @@ DEFAULT_PAYMENT_TIMEOUT_MINUTES = 10
 
 _PREFIX_RE = re.compile(r"^[A-Z0-9/-]{1,10}$")
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+# The same wording is in admin/src/pages/settings/SettingsPage.tsx.
+GSTIN_LENGTH_MESSAGE = "A GSTIN has exactly 15 characters. You typed {n}."
+GSTIN_FORMAT_MESSAGE = "This GSTIN doesn't follow the GST format, for example 33ABCDE1234F1Z5."
+GSTIN_CHECKSUM_MESSAGE = "This GSTIN's last character doesn't match — please check for a typo."
 
 _EDITABLE = (
     "legal_name",
@@ -91,11 +96,15 @@ class SettingsIn(BaseModel):
     @classmethod
     def _gstin_valid(cls, value: str, info: ValidationInfo) -> str:
         value = value.upper()
+        if len(value) != 15:
+            raise ValueError(GSTIN_LENGTH_MESSAGE.format(n=len(value)))
         if not GSTIN_RE.match(value):
-            raise ValueError("GSTIN must be 15 characters in the standard format")
+            raise ValueError(GSTIN_FORMAT_MESSAGE)
         state_code = info.data.get("state_code")
         if state_code is not None and value[:2] != state_code:
             raise ValueError("The first two digits of the GSTIN must match the state code")
+        if not gstin_checksum_ok(value):
+            raise ValueError(GSTIN_CHECKSUM_MESSAGE)
         return value
 
     @field_validator("invoice_prefix")

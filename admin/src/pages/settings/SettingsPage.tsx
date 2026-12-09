@@ -14,7 +14,7 @@ import { usePageTitle } from "../../hooks/usePageTitle";
 import { useUnsavedChangesGuard } from "../../hooks/useUnsavedChangesGuard";
 import { ApiError } from "../../lib/api";
 import { applyServerErrors, genericMessage, uppercased } from "../../lib/formErrors";
-import { GSTIN_MESSAGE, GSTIN_PATTERN, GST_STATES } from "../../lib/gstStates";
+import { GSTIN_PATTERN, GST_STATES, gstinChecksumOk } from "../../lib/gstStates";
 import { getSettings, saveSettings, settingsKey, type SettingsOut } from "./api";
 
 const ADDRESS_MAX = 500;
@@ -26,6 +26,10 @@ const COPY = {
   legalName: "Enter legal name.",
   legalNameMax: "Legal name can have up to 200 characters.",
   gstin: "Enter GSTIN.",
+  // The same wording as backend/app/routers/admin_settings.py.
+  gstinLength: (n: number) => `A GSTIN has exactly 15 characters. You typed ${n}.`,
+  gstinFormat: "This GSTIN doesn't follow the GST format, for example 33ABCDE1234F1Z5.",
+  gstinChecksum: "This GSTIN's last character doesn't match — please check for a typo.",
   gstinState: "The first two digits of the GSTIN must match the state.",
   address: "Enter address.",
   addressMax: "Address can have up to 500 characters.",
@@ -61,11 +65,13 @@ const schema = z
     else if (legal.length > 200) fail("legal_name", COPY.legalNameMax);
 
     const gstin = values.gstin.trim().toUpperCase();
+    const gstinLength = [...gstin].length;
     if (gstin === "") fail("gstin", COPY.gstin);
-    else if (!GSTIN_PATTERN.test(gstin)) fail("gstin", GSTIN_MESSAGE);
+    else if (gstinLength !== 15) fail("gstin", COPY.gstinLength(gstinLength));
+    else if (!GSTIN_PATTERN.test(gstin)) fail("gstin", COPY.gstinFormat);
     else if (values.state_code !== "" && gstin.slice(0, 2) !== values.state_code) {
       fail("gstin", COPY.gstinState);
-    }
+    } else if (!gstinChecksumOk(gstin)) fail("gstin", COPY.gstinChecksum);
 
     const address = values.address.trim();
     if (address === "") fail("address", COPY.address);

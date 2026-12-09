@@ -9,9 +9,42 @@ import {
   resetSupabase,
   type MockRequest,
 } from "../../test/utils";
+import { gstinCheckChar, gstinChecksumOk } from "../../lib/gstStates";
 import type { SettingsOut } from "./api";
 
 vi.mock("../../lib/supabase", async () => (await import("../../test/supabaseFake")).mockSupabase());
+
+const CHARSET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+
+/** Append the mod-36 check digit, re-stated here so the tests do not trust the code. */
+function withCheck(first14: string): string {
+  let total = 0;
+  for (let index = 0; index < first14.length; index += 1) {
+    const product = CHARSET.indexOf(first14[index]) * (index % 2 === 0 ? 1 : 2);
+    total += Math.floor(product / 36) + (product % 36);
+  }
+  return first14 + CHARSET[(36 - (total % 36)) % 36];
+}
+
+/** Change one character to another of the same kind (digit for digit, letter for letter). */
+function typo(gstin: string, position: number): string {
+  const char = gstin[position];
+  const replacement = /[0-9]/.test(char)
+    ? String((Number(char) + 1) % 10)
+    : String.fromCharCode(((char.charCodeAt(0) - 65 + 1) % 26) + 65);
+  return gstin.slice(0, position) + replacement + gstin.slice(position + 1);
+}
+
+// Made-up GSTINs (not real businesses) with a correct check digit.
+const GSTIN_TN = withCheck("33ABCDE1234F1Z");
+const GENERATED = [
+  "33ABCDE1234F1Z",
+  "29PQRST6789K2Z",
+  "07ZZZZZ0000A9Z",
+  "27AAAAA9999ZAZ",
+  "36MNOPQ5555LBZ",
+  "99XYZAB1357C1Z",
+].map(withCheck);
 
 const FIRST_RUN: SettingsOut = {
   legal_name: null,
@@ -28,7 +61,7 @@ const FIRST_RUN: SettingsOut = {
 
 const SAVED: SettingsOut = {
   legal_name: "Kumar Wholesale Pvt Ltd",
-  gstin: "33ABCDE1234F1Z5",
+  gstin: GSTIN_TN,
   address: "12 Market Road, Chennai",
   state: "Tamil Nadu",
   state_code: "33",
@@ -68,12 +101,38 @@ afterEach(() => {
 
 async function fillAll(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText(/^Legal name/), "Kumar Wholesale Pvt Ltd");
-  await user.type(screen.getByLabelText(/^GSTIN/), "33abcde1234f1z5");
+  await user.type(screen.getByLabelText(/^GSTIN/), GSTIN_TN.toLowerCase());
   await user.type(screen.getByLabelText(/^Address/), "12 Market Road, Chennai");
   await user.selectOptions(screen.getByLabelText(/^State \*/), "Tamil Nadu");
   await user.clear(screen.getByLabelText(/^Invoice prefix/));
   await user.type(screen.getByLabelText(/^Invoice prefix/), "kw");
 }
+
+describe("GSTIN check digit", () => {
+  it.each(GENERATED)("accepts the generated GSTIN %s", (gstin) => {
+    expect(gstin).toHaveLength(15);
+    expect(gstinChecksumOk(gstin)).toBe(true);
+    expect(gstinCheckChar(gstin.slice(0, 14))).toBe(gstin[14]);
+  });
+
+  it.each(GENERATED)("refuses every one-character typo in %s", (gstin) => {
+    for (let position = 0; position < 15; position += 1) {
+      if (position === 13) continue; // always "Z"; the format check catches a change there
+      const changed = typo(gstin, position);
+      expect(changed).not.toBe(gstin);
+      expect(gstinChecksumOk(changed)).toBe(false);
+    }
+  });
+
+  it("refuses bad characters and lengths", () => {
+    expect(gstinChecksumOk("")).toBe(false);
+    expect(gstinChecksumOk(GSTIN_TN.slice(0, 14))).toBe(false);
+    expect(gstinChecksumOk(GSTIN_TN + "1")).toBe(false);
+    expect(gstinChecksumOk(GSTIN_TN.toLowerCase())).toBe(false);
+    expect(gstinCheckChar("33ABCDE1234F1*")).toBeNull();
+    expect(gstinCheckChar("33ABCDE1234F1")).toBeNull();
+  });
+});
 
 describe("Settings", () => {
   it("on first run leaves every required field blank, shows the defaults, and no errors", async () => {
@@ -160,6 +219,36 @@ describe("Settings", () => {
     ).toBeInTheDocument();
   });
 
+  it.each([
+    ["33ABC", "A GSTIN has exactly 15 characters. You typed 5."],
+    [GSTIN_TN + "9", "A GSTIN has exactly 15 characters. You typed 16."],
+    ["33ABCDE1234F1X5", "This GSTIN doesn't follow the GST format, for example 33ABCDE1234F1Z5."],
+    [typo(GSTIN_TN, 14), "This GSTIN's last character doesn't match — please check for a typo."],
+    [typo(GSTIN_TN, 6), "This GSTIN's last character doesn't match — please check for a typo."],
+    [withCheck("29ABCDE1234F1Z"), "The first two digits of the GSTIN must match the state."],
+  ])("explains what is wrong with the GSTIN %s", async (gstin, message) => {
+    serve(FIRST_RUN);
+    const user = userEvent.setup();
+    renderRoutes("/settings");
+    await screen.findByLabelText(/^Legal name/);
+    await user.selectOptions(screen.getByLabelText(/^State \*/), "Tamil Nadu");
+    await user.type(screen.getByLabelText(/^GSTIN/), gstin);
+    await user.tab();
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.getByLabelText(/^GSTIN/)).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("accepts a GSTIN with the right check digit", async () => {
+    serve(FIRST_RUN);
+    const user = userEvent.setup();
+    renderRoutes("/settings");
+    await screen.findByLabelText(/^Legal name/);
+    await user.selectOptions(screen.getByLabelText(/^State \*/), "Tamil Nadu");
+    await user.type(screen.getByLabelText(/^GSTIN/), GSTIN_TN);
+    await user.tab();
+    expect(screen.getByLabelText(/^GSTIN/)).not.toHaveAttribute("aria-invalid", "true");
+  });
+
   it("saves with the version it opened and says so", async () => {
     serve(FIRST_RUN);
     const user = userEvent.setup();
@@ -170,7 +259,7 @@ describe("Settings", () => {
     expect(await screen.findByText("Settings saved.")).toBeInTheDocument();
     expect(puts[0].body).toEqual({
       legal_name: "Kumar Wholesale Pvt Ltd",
-      gstin: "33ABCDE1234F1Z5",
+      gstin: GSTIN_TN,
       address: "12 Market Road, Chennai",
       state_code: "33",
       invoice_prefix: "KW",
@@ -221,7 +310,11 @@ describe("Settings", () => {
     serve(FIRST_RUN, () =>
       jsonResponse(422, {
         detail: [
-          { loc: ["body", "gstin"], msg: "Value error, GSTIN must be 15 characters in the standard format", type: "value_error" },
+          {
+            loc: ["body", "gstin"],
+            msg: "Value error, This GSTIN's last character doesn't match — please check for a typo.",
+            type: "value_error",
+          },
         ],
         code: "validation_error",
       }),
@@ -232,7 +325,7 @@ describe("Settings", () => {
     await fillAll(user);
     await user.click(screen.getByRole("button", { name: "Save settings" }));
     expect(
-      await screen.findByText("GSTIN must be 15 characters in the standard format"),
+      await screen.findByText("This GSTIN's last character doesn't match — please check for a typo."),
     ).toBeInTheDocument();
     expect(screen.getByLabelText(/^GSTIN/)).toHaveAttribute("aria-invalid", "true");
   });
