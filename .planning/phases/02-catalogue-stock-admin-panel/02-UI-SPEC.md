@@ -123,7 +123,7 @@ Brand source: prototype v5 `:root` (`--pri:#f26a1b; --pri-d:#d9570f; --pri-l:#ff
 
 Status colors (green, amber, red) carry meaning only together with text and an icon; never color alone.
 
-Destructive color is reserved for: Deactivate account, Remove photo, Hide category/product confirmations, Discard changes, and the red stock-change/out-of-stock/error indicators.
+Destructive color is reserved for: the Deactivate account button and its confirm, the Remove photo confirm, the Hide category confirm, the Change to member confirm, the Leave without saving confirm, the Log out without saving button in the session-expired dialog, and the red stock-change/out-of-stock/error indicators. It is NOT used for "Discard changes" on Settings (secondary style) and there is no product-hiding confirmation: hiding a product is a normal form field saved with "Save product".
 
 ---
 
@@ -165,11 +165,19 @@ List state (search text, filters, sort, page) lives in the URL query string so r
 - Dialogs keep their width but never exceed `100vw - 32px`; their body scrolls and the footer stays visible.
 - Filter bars wrap: search takes a full row below 640px, each select takes a full row below 480px.
 
+**Primary visual anchors (one focal point per screen)**
+
+| Screen | Focal point | How it is made dominant |
+|--------|-------------|-------------------------|
+| Products list | The Name column of the table: the 48px photo thumbnail beside the product name link (Label, 600) in the first row group | It is the largest, highest-contrast element on the page; "Add product" is the only accent-filled button and sits beside the title as the entry action, not as the anchor |
+| Members list | The Username column: username link (Label, 600) followed by its Account type badge | First sticky column, the only 600-weight text in each row; badges and status are visually lighter |
+| Categories | The top-level category rows: 24px emoji icon plus category name (Label, 600) | Sub-category rows are indented, Small/400 and lighter, so the top-level names form the visual spine of the card |
+
 ---
 
 ## In-House Component Contract (ADM-02)
 
-All screens must use these shared components. No screen may hand-roll its own table, form field, dialog, upload or toast.
+All screens must use these shared components. No screen may hand-roll its own table, form field, dialog, upload or toast. This list is the **minimum required set**, not a closed list: a screen may add a small local component (for example a stock-status badge wrapper or a step indicator) only when none of the listed components fits, and the local component must reuse the shared `Button`, `Badge`, `Callout` and theme tokens.
 
 | Component | Contract |
 |-----------|----------|
@@ -181,9 +189,9 @@ All screens must use these shared components. No screen may hand-roll its own ta
 | `Button` | Variants: primary (accent fill), secondary (white, `#7b8591` border, ink text), destructive (`#b91c1c` fill, white text), destructive-outline (white, red border and text), text (link-style). Sizes 40/44. Pending state: spinner replaces icon, label changes to its "-ing" form, button disabled, `aria-busy` |
 | `Badge` | Pill (999px), Small/Label text, 4px 8px padding, always icon + text |
 | `Switch` | Native checkbox with `role="switch"`, 40x24 track, visible On/Off text next to it |
-| `ImageUpload` | See Product form. Up to 5 photos, move earlier/later buttons (no drag-only interaction), remove behind ConfirmDialog |
+| `ImageUpload` | See Product form. Up to 5 photos, "Move photo earlier" / "Move photo later" buttons (no drag-only interaction), "Remove photo" behind ConfirmDialog |
 | `AuthImage` | Fetches `/media/{id}/{size}` with the Bearer token as a blob, revokes the URL on unmount, shows the placeholder while loading or on failure |
-| `ConfirmDialog` | Native `<dialog>` with `showModal()`, `aria-labelledby`/`aria-describedby`, Esc closes, backdrop `rgba(35,42,49,0.5)`, 16px radius. Focus starts on **Cancel** for destructive confirmations and on the first field for form dialogs. Returned promise from `useConfirm()`. While the action is pending both buttons are disabled and Esc is ignored |
+| `ConfirmDialog` | Native `<dialog>` with `showModal()`, `aria-labelledby`/`aria-describedby`, Esc closes, backdrop `rgba(35,42,49,0.5)`, 16px radius. Focus starts on the safe button (the one that keeps things as they are, for example "Keep account active") for destructive confirmations and on the first field for form dialogs. Returned promise from `useConfirm()`. While the action is pending both buttons are disabled and Esc is ignored |
 | `TempPasswordDialog` | See Members. Esc and backdrop click do NOT close it |
 | `Toast` | Provider with two live regions. See Toasts |
 | `Spinner`, `Skeleton`, `EmptyState`, `ErrorState`, `PageHeader`, `Callout` | Shared building blocks used by every screen so states look identical |
@@ -230,7 +238,7 @@ Single card, max 720px, two-column grid from 768px.
 - **Business** section: Business name, Contact person, Phone, GSTIN (optional), Address (textarea, 3 rows, 500 max with counter at 400+), State (select of all Indian states and union territories, alphabetical). Required for Member type; for Admin type only Contact person is required and the rest are optional (hint "Optional for admins").
 - GSTIN: auto-uppercased, 15 characters, hint "Leave blank if the shop is not GST registered." Validation message: "That GSTIN doesn't look right. It has 15 letters and numbers, for example 33ABCDE1234F1Z5."
 - Phone: 10 digits, accepts "+91" and spaces, normalised on submit. Error "Enter a 10-digit mobile number."
-- Footer: primary "Create account" (edit: "Save changes"), secondary "Cancel".
+- Footer: primary "Create account" (edit: "Save changes"), secondary "Back to members" (leaves the form; asks "Leave without saving?" only if edited).
 - **Create success:** TempPasswordDialog opens over the form. Closing it goes to the member's edit page and shows toast "Account created for {username}."
 - **Edit page extra card "Account access"** (below the form):
   - Status row: badge + sentence ("This account can sign in." / "This account is deactivated and cannot sign in.").
@@ -249,15 +257,15 @@ Opens after create and after reset. `role="alertdialog"`, 480px.
 - Two read-only rows in a `#f5f6f8` panel: Username (Body) and Temporary password (Heading size, monospace, 600, `user-select: all`, in an `<output>` element, not truncated, wraps only at the hyphens).
 - Primary button "Copy password" (uses `navigator.clipboard.writeText`; if clipboard is blocked, the value is auto-selected and the label stays, with the error text "Could not copy. Select the password and copy it yourself."). After a successful copy the label changes to "Copied" with a check icon for 3 seconds and "Password copied" is announced in the polite live region. Secondary text button "Copy username and password".
 - Warning Callout (amber, icon + text), always visible, `role="note"`: "This will not be shown again. Copy it now and send it to them safely. If it is lost, use Reset password to make a new one."
-- Footer: primary-neutral (secondary style) button "I have copied it. Close". Esc and backdrop click are disabled so it cannot be dismissed by accident. Initial focus is on "Copy password".
+- Footer: one button, secondary variant, "I have copied it. Close". Esc and backdrop click are disabled so it cannot be dismissed by accident. Initial focus is on "Copy password".
 - The password lives only in component state. It is removed when the dialog closes, is never put in the URL, router state, localStorage, sessionStorage, query cache or console.
 
 ### 6. Category tree (`/categories`)
 
 - Header: `h1` "Categories", primary "Add category".
 - One white card listing top-level categories in sort order, each followed by its sub-categories indented 32px with a 2px `#e8ebf0` left rule. Everything is always expanded (about 11 categories).
-- Each row (48px min): emoji icon (24px) or neutral glyph, Name (Label), "Hidden" badge when inactive, "Sort {n}" (Small, muted), actions on the right: "Add sub-category" (top-level rows only, secondary small), "Edit" (secondary small). On phone the actions wrap under the name.
-- Create / edit opens a 480px form dialog with fields: Name (required), Parent category (select: "None (top-level category)" plus top-level categories; disabled with hint "This category has sub-categories, so it must stay at the top level." when it has children), Icon (optional emoji, hint "Shown when a product has no photo."), Sort order (number >= 0, hint "Lower numbers show first. Equal numbers are sorted by name."; new categories default to the highest existing number + 1), Show to retailers (Switch, on by default). Buttons "Save category" / "Cancel".
+- Each row (48px min): emoji icon (24px) or neutral glyph, Name (Label), "Hidden" badge when inactive, "Sort {n}" (Small, muted), actions on the right: "Add sub-category" (top-level rows only, secondary small), "Edit category" (secondary small, `aria-label="Edit category {name}"`). On phone the actions wrap under the name.
+- Create / edit opens a 480px form dialog with fields: Name (required), Parent category (select: "None (top-level category)" plus top-level categories; disabled with hint "This category has sub-categories, so it must stay at the top level." when it has children), Icon (optional emoji, hint "Shown when a product has no photo."), Sort order (number >= 0, hint "Lower numbers show first. Equal numbers are sorted by name."; new categories default to the highest existing number + 1), Show to retailers (Switch, on by default). Buttons "Save category" / "Back to categories".
 - Turning "Show to retailers" off and saving triggers a destructive ConfirmDialog (see Copywriting).
 - The web-address slug is generated by the server and is never shown or edited.
 
@@ -267,7 +275,7 @@ Opens after create and after reset. `role="alertdialog"`, 480px.
 - FilterBar: Search ("Search by name or SKU"; typo-tolerant on the server), Category select (all categories; sub-categories grouped under their parent with `<optgroup>`; choosing a parent includes its sub-categories), Status select (All / Active / Hidden), Stock select (All / Low stock / Out of stock).
 - Columns: Photo (48px thumbnail via AuthImage, placeholder if none), Name (sticky, link to edit; on <768px SKU shows as Small muted second line), SKU (hide below 768px), Category ("Parent › Sub", hide below 1024px), Price ex-GST (right, `₹1,234.50`), GST (right, "18%"; hide below 768px), Stock (right, quantity plus badge: "In stock" green, "Low stock" amber, "Out of stock" red), Visibility badge (Active green / Hidden grey; hide below 1024px), Actions ("Adjust stock" secondary small button, `aria-label="Adjust stock for {name}"`).
 - Sort: name, SKU, price, stock, last updated (default name A–Z). 25 per page.
-- Low-stock rule shown in a helper line under the Stock filter when "Low stock" is chosen: "Low stock means {threshold} or fewer. You can change this in Settings." (threshold read from settings).
+- Helper line under the Stock filter. When "Low stock" is chosen: "Low stock means {threshold} or fewer. You can change this in Settings." (threshold read from settings). When "Out of stock" is chosen: "Out of stock means fewer left than the minimum order quantity. For example, 5 in stock with a minimum order of 10."
 - Row click is not a target; only the name link and the Adjust stock button are.
 
 ### 8. Product create / edit (`/products/new`, `/products/:id`)
@@ -294,12 +302,12 @@ Desktop: two columns. Left (about 2/3): "Product details" card. Right (about 1/3
 | Show to retailers | Switch, on by default | Hint "Hidden products cannot be found or ordered, but stay in old orders." |
 | Opening stock* (create only) | integer >= 0, default 0 | Hint "How many you have right now. Later changes use Adjust stock so there is a record." |
 
-Footer: primary "Save product" (create: "Add product"), secondary "Cancel". After create the app goes to the new product's edit page with toast "Product added. You can now add photos."
+Footer: primary "Save product" (create: "Add product"), secondary "Back to products" (asks "Leave without saving?" only if edited). After create the app goes to the new product's edit page with toast "Product added. You can now add photos."
 
 **Photos card (D-05, D-06)**
 
 - Create page: card is shown in a disabled state with text "Save the product first, then add photos."
-- Edit page: a row/grid of up to 5 tiles (112px). Order is the retailer order; the first tile has the "Main photo" accent badge. Each tile: image, icon buttons "Move earlier" (left arrow) and "Move later" (right arrow) (`aria-label="Move photo 2 earlier"`; disabled at the ends), and "Remove" (trash). Reordering saves immediately (optimistic with rollback and an error toast) and announces "Photo moved to position 2 of 3" in the polite live region.
+- Edit page: a row/grid of up to 5 tiles (112px). Order is the retailer order; the first tile has the "Main photo" accent badge. Each tile: image, icon buttons "Move photo earlier" (left arrow) and "Move photo later" (right arrow) (`aria-label="Move photo 2 earlier"` / `"Move photo 2 later"`; disabled at the ends), and "Remove photo" (trash, `aria-label="Remove photo 2"`). Reordering saves immediately (optimistic with rollback and an error toast) and announces "Photo moved to position 2 of 3" in the polite live region.
 - "Add photo" tile (dashed `#7b8591` border, 112px) opens the file picker (`accept="image/jpeg,image/png,image/webp"`, multiple allowed) and also accepts drag and drop. Under the grid: "JPEG, PNG or WebP, up to 8 MB each. The first photo is the main one retailers see." and counter "3 of 5 photos".
 - At 5 photos the Add tile is replaced by the text "You have added the maximum of 5 photos."
 - Uploads run one at a time. An uploading tile shows a spinner and "Uploading…" (indeterminate, no fake progress bar). Files over the remaining slots are skipped with a warning toast. Client pre-check on type and size is for speed only; the server decides.
@@ -308,7 +316,7 @@ Footer: primary "Save product" (create: "Add product"), secondary "Cancel". Afte
 
 **Stock card (edit only)**
 
-- Display number (28px/600) "{n}" with label "In stock now", the status badge, and "Low stock at {threshold} or fewer". Primary-secondary button "Adjust stock" (secondary style, opens the dialog below).
+- Display number (28px/600) "{n}" with label "In stock now", the status badge, and the helper lines "Low stock at {threshold} or fewer." and "Shows as Out of stock when stock is below the minimum order quantity. For example, 5 in stock with a minimum order of 10 counts as out of stock." (D-21). Primary-secondary button "Adjust stock" (secondary style, opens the dialog below).
 - The stock number is read-only here. The product form never edits stock directly (every change must create a stock movement).
 
 **Stock history card (edit only)**
@@ -325,7 +333,7 @@ Opened from the Products list row button or the Stock card. 480px form dialog, t
 - Live preview line (Body, `aria-live="polite"`): "Stock after this change: {n}". If the result would be below 0 the line turns red with "That would take stock below 0. You only have {n}." and Save is disabled. This preview is display only; the server decides.
 - **Reason** (required select, first option "Choose a reason"): New delivery received, Damaged or expired, Returned by a retailer, Stock count correction, Other.
 - **Note** (optional textarea 3 rows, max 500, counter): hint "Add details if useful, for example the supplier or invoice number." The note is optional for every reason (D-09), but when "Other" is chosen the hint changes to "Please say what happened."
-- Buttons: primary "Save stock change", secondary "Cancel". On success: close, toast "Stock updated. {name} now has {n}." and refresh the row, the Stock card and the history.
+- Buttons: primary "Save stock change", secondary "Keep current stock" (closes the dialog, changes nothing). On success: close, toast "Stock updated. {name} now has {n}." and refresh the row, the Stock card and the history.
 - If the server rejects (`stock_negative`, `stock_unchanged`) show the mapped message inside the dialog, keep it open and keep the inputs.
 - "Set exact count" with the same number as now: Save disabled with the line "That is the same as the current stock."
 
@@ -343,12 +351,13 @@ Two stacked cards, max 960px.
   - "A SKU that already exists updates that product. A new SKU adds a new product."
   - "If you fill in stock_qty, stock changes and is recorded as a CSV import. Leave it blank to keep the stock as it is."
   - "If any row has a problem, nothing is imported."
-- Step 1: file picker button "Choose CSV file" plus drop zone; shows the chosen file name and size with a "Remove" text button. Client check: `.csv`, 2 MB max.
+- Step 1: file picker button "Choose CSV file" plus drop zone; shows the chosen file name and size with a "Remove file" text button. Client check: `.csv`, 2 MB max.
 - Step 2: primary "Check file" (pending "Checking…"). This is the dry run and changes nothing; the reassurance line "Checking does not change any products." sits beside the button.
 - Result A, problems found (Callout red, `role="alert"`): "Nothing was imported. {n} problems found in your file. Fix them and check the file again." Then an error table: Row (spreadsheet row, header is row 1), Column, Problem. Capped at 200 with the line "Showing the first 200 problems." Buttons: "Choose a different file" (primary). No Import button is shown.
 - Result B, file valid (Callout green): "File looks good. Importing will add {a} new products, update {b} and leave {c} unchanged." If warnings exist, an amber list under it titled "Warnings (these do not stop the import)", for example "Row 14, hsn_code: 902 was changed to 0902." Buttons: primary "Import {a+b} products" and secondary "Choose a different file". Choosing a new file or editing nothing else resets the result.
 - Step 3: after Import is clicked, the file is checked again on the server and applied in one go. Pending label "Importing…" with all controls disabled. Success: green Callout "Import finished. {a} added, {b} updated." plus toast, and "Import another file" secondary button. If the server finds a new problem at this step, show Result A.
-- Errors for the whole file (one row): not UTF-8 → "This file is not saved as UTF-8. In Excel choose Save As, then CSV UTF-8 (Comma delimited)."; wrong columns → "The column names do not match. Missing: {list}. Not recognised: {list}. Start from the exported file."; too many rows/too large → "This file is too big. Import up to 5,000 products at a time (2 MB)."
+- The browser reads the first line of the chosen file before upload. If it has no commas but has semicolons (or tabs), the file is rejected on the spot with the delimiter message below, and Check file is not offered. The server header check remains the backstop.
+- Errors for the whole file (one row): semicolon or tab separated → "This file uses semicolons between columns. In Excel choose Save As, then CSV UTF-8 (Comma delimited), and choose that file."; not UTF-8 → "This file is not saved as UTF-8. In Excel choose Save As, then CSV UTF-8 (Comma delimited)."; wrong columns → "The column names do not match. Missing: {list}. Not recognised: {list}. Start from the exported file."; too many rows/too large → "This file is too big. Import up to 5,000 products at a time (2 MB)."
 
 ### 11. Business settings (`/settings`)
 
@@ -357,7 +366,7 @@ Single form, max 720px, three cards, one sticky "Save settings" action bar.
 - Card "Business details" (needed for GST invoices): Legal name*, GSTIN* (uppercase, same validation as members), Address* (textarea 3 rows, 500), State* (select; choosing a state fills the code), State code (read-only, filled from State, hint "Filled in automatically from the state."), Invoice prefix* (uppercase, max 10, `A–Z 0–9 / -`, hint "Starts every invoice number, for example INV."), Alert e-mail (optional, hint "New-order alerts will be sent here.").
 - Card "Stock alerts": "Low stock level" (integer 0–100,000, default 10). Hint "A product shows as Low stock when it has this many or fewer left."
 - Card "Online payments": "Payment timeout (minutes)" (integer 10–1440, default 30). Hint "An online order that is not paid within this time is cancelled and its stock goes back. Orders on credit are not affected." (D-17)
-- Primary "Save settings"; secondary "Discard changes" (resets the form, only enabled when changed). First run (empty singleton): all required fields blank, no error shown until blur or submit.
+- Primary "Save settings"; secondary-style "Discard changes" (resets the form to the saved values, only enabled when changed; this is a normal secondary button, not destructive, because nothing saved is lost). First run (empty singleton): all required fields blank, no error shown until blur or submit.
 - Success toast "Settings saved."
 
 ---
@@ -371,9 +380,15 @@ Single form, max 720px, three cards, one sticky "Save settings" action bar.
 - Warning and error: `role="alert"`, stay until closed.
 - Never use a toast for field validation or for a result the user must read before continuing (use a Callout or dialog).
 
-**Confirm dialogs.** Used only for: remove photo, hide category, role change, reset password, deactivate account, leave with unsaved changes. Never for saving. Destructive confirm button uses the destructive variant, the Cancel button is focused first, the confirm label is the action ("Deactivate account"), never "OK" or "Yes".
+**Confirm dialogs.** Used only for: remove photo, hide category, role change, reset password, deactivate account, leave with unsaved changes. Never for saving. Destructive confirm button uses the destructive variant, the safe button is focused first, and the confirm label is the action ("Deactivate account"), never "OK" or "Yes".
+
+**Label rule (every button is verb + noun; no generic "Cancel", "OK", "Yes" or "No" anywhere).** The mechanism used: the dismiss button names what the user keeps or returns to ("Keep account active", "Keep photo", "Back to products"), and the confirm button names the action and its object. The per-dialog labels are in the Copywriting Contract.
 
 **Loading.** First load of a list or page: skeleton (DataTable 5 rows; form pages show skeleton blocks for each card). Refetch while paging keeps the previous rows visible at 60% opacity with `aria-busy`. Whole-app auth check on start shows a centered spinner with the text "Checking your sign-in…". No full-screen blocking spinners elsewhere.
+
+**Session expires while a form is open.** The form stays mounted with all edits kept. A modal dialog (`role="alertdialog"`, Esc and backdrop disabled) titled "Sign in again to save" says "Your session ended. Sign in to save your changes." It shows the username (read-only) and a Password field, with the primary button "Sign in and save" and a destructive-outline button "Log out without saving". After a successful sign in the failed save is retried automatically once; success shows the normal success toast, failure shows the normal error. A session that expires while no form has unsaved edits goes to `/login` instead.
+
+**Changed by someone else (product edit).** The edit form remembers the product's `updated_at` from when it was opened and sends it with Save. If the server says the record has changed since (409), the form shows a red Callout "This product was changed by someone else. Reload to see their changes." with a button "Reload product" (it says: "Your unsaved edits will be replaced."), and "Save product" stays disabled until the product is reloaded. Otherwise the last save wins. The same pattern applies to the member, category and settings edit forms when the API returns `updated_at`.
 
 **Errors on load.** `ErrorState` replaces the table or card: heading "We could not load {things}", body "Check your internet connection and try again.", button "Try again". A 401 or an expired session sends the admin to `/login` with the Callout "Your session ended. Please sign in again." and returns to the same page after sign in.
 
@@ -406,7 +421,9 @@ Tone: plain English, short sentences, say what happened and what to do next. No 
 | Error: network | "Cannot reach the server. Check your internet connection and try again." |
 | Error: server (5xx) | "Something went wrong on our side. Nothing was changed. Try again in a moment." |
 | Error: too many requests (429) | "You are doing that too fast. Wait a minute and try again." |
-| Error: session ended (401) | "Your session ended. Please sign in again." |
+| Error: session ended (401) | "Your session ended. Please sign in again." (on a form with edits: dialog "Sign in again to save", "Your session ended. Sign in to save your changes.", buttons "Sign in and save", "Log out without saving") |
+| Error: changed by someone else | "This product was changed by someone else. Reload to see their changes." + button "Reload product" |
+| Error: CSV semicolons | "This file uses semicolons between columns. In Excel choose Save As, then CSV UTF-8 (Comma delimited), and choose that file." |
 | Error: not found | "That item no longer exists. It may have been removed. Go back to the list." |
 | Error: login wrong | "That username or password is not right. Check both and try again." |
 | Error: login not admin or deactivated | "This account cannot use the admin panel. Ask the owner for an admin account." |
@@ -432,16 +449,16 @@ Tone: plain English, short sentences, say what happened and what to do next. No 
 | Field error: e-mail | "Enter an e-mail address like name@example.com." |
 | Success toasts | "Product saved." / "Product added. You can now add photos." / "Category saved." / "Settings saved." / "Account created for {username}." / "Changes saved." / "Account reactivated. {username} can sign in again." / "Stock updated. {name} now has {n}." / "Photo added." / "Photo removed." / "Password changed. You are all set." / "Import finished. {a} added, {b} updated." |
 | Warning toasts | "{n} photos were not added. A product can have up to 5." / "Account deactivated. Their access is already blocked." |
-| Destructive: Deactivate account | Title "Deactivate {username}?" / Body "They will be signed out straight away and cannot sign in until you reactivate the account. Their old orders are kept." / Buttons "Deactivate account" (destructive), "Cancel" |
-| Destructive: Remove photo | Title "Remove this photo?" / Body "It will be deleted from this product. This cannot be undone." / Buttons "Remove photo" (destructive), "Cancel" |
-| Destructive: Hide category | Title "Hide {name}?" / Body "Retailers will no longer see this category or anything inside it. Existing orders keep their history. You can show it again later." / Buttons "Hide category" (destructive), "Cancel" |
-| Confirm: Reset password | Title "Reset password for {username}?" / Body "A new temporary password will be created. Their current password stops working and they will be signed out." / Buttons "Reset password" (primary), "Cancel" |
-| Confirm: Make admin | Title "Make {username} an admin?" / Body "Admins can change products, stock, members and settings. All admins have the same rights." / Buttons "Make admin" (primary), "Cancel" |
-| Confirm: Make member | Title "Change {username} to a member?" / Body "They will lose access to this admin panel and can only use the shop app." / Buttons "Change to member" (destructive), "Cancel" |
+| Destructive: Deactivate account | Title "Deactivate {username}?" / Body "They will be signed out straight away and cannot sign in until you reactivate the account. Their old orders are kept." / Buttons "Deactivate account" (destructive), "Keep account active" (focused first) |
+| Destructive: Remove photo | Title "Remove this photo?" / Body "It will be deleted from this product. This cannot be undone." / Buttons "Remove photo" (destructive), "Keep photo" (focused first) |
+| Destructive: Hide category | Title "Hide {name}?" / Body "Retailers will no longer see this category or anything inside it. Existing orders keep their history. You can show it again later." / Buttons "Hide category" (destructive), "Keep category visible" (focused first) |
+| Confirm: Reset password | Title "Reset password for {username}?" / Body "A new temporary password will be created. Their current password stops working and they will be signed out." / Buttons "Reset password" (primary), "Keep current password" |
+| Confirm: Make admin | Title "Make {username} an admin?" / Body "Admins can change products, stock, members and settings. All admins have the same rights." / Buttons "Make admin" (primary), "Keep as member" |
+| Confirm: Make member | Title "Change {username} to a member?" / Body "They will lose access to this admin panel and can only use the shop app." / Buttons "Change to member" (destructive), "Keep as admin" (focused first) |
 | Confirm: Unsaved changes | Title "Leave without saving?" / Body "Your changes will be lost." / Buttons "Leave without saving" (destructive), "Keep editing" (focused first) |
 | Temporary password warning | "This will not be shown again. Copy it now and send it to them safely. If it is lost, use Reset password to make a new one." |
 
-Labels for states and statuses: stock "In stock", "Low stock", "Out of stock" (admin view; members see "Only few left" for low stock in Phase 3). Visibility "Active" / "Hidden". Account "Active" / "Deactivated". Account type "Member" / "Admin".
+Labels for states and statuses: stock "In stock", "Low stock", "Out of stock" ("Out of stock" also applies when stock is below the minimum order quantity, for example 5 left with a minimum order of 10; admin view; members see "Only few left" for low stock in Phase 3). Visibility "Active" / "Hidden". Account "Active" / "Deactivated". Account type "Member" / "Admin".
 
 ---
 
@@ -449,7 +466,7 @@ Labels for states and statuses: stock "In stock", "Low stock", "Out of stock" (a
 
 > State coverage for the elements this phase builds. Empty and error COPY lives in the Copywriting Contract above; this table references it.
 
-Applicable state considerations resolved: 31 covered, 6 backstop, 3 unresolved
+Applicable state considerations resolved: 34 covered, 6 backstop, 0 unresolved
 
 | Category | Element(s) | Status | Resolution / Reason |
 |----------|------------|--------|---------------------|
@@ -490,9 +507,9 @@ Applicable state considerations resolved: 31 covered, 6 backstop, 3 unresolved
 | long-text | Toast and dialog text | 🧪 backstop | Wrap, never truncate; dialog body scrolls; verify with a 200-character message |
 | nav | Sidebar drawer below 1024px | 🧪 backstop | Focus trap, Esc, route-change close, focus return; verify by keyboard and at 375px |
 | overflow | Temporary password value | 🧪 backstop | Wraps only at hyphens, never truncated, readable at 320px |
-| partial | CSV opened or saved with a semicolon delimiter (some Excel regional settings) | ⚠ unresolved | Planner assumption: a semicolon file fails with the "column names do not match" message; instructions tell the owner to use "CSV UTF-8 (Comma delimited)". Delimiter sniffing is not specified |
-| error | Session expiry while a form has unsaved edits | ⚠ unresolved | Planner assumption: the admin goes to login and returns to the page; unsaved edits are lost |
-| partial | Two admins editing the same product at once | ⚠ unresolved | Planner assumption: last save wins; no conflict detection in v1 |
+| partial | CSV saved with a semicolon delimiter (some Excel regional settings) | ✅ covered | Decision: the browser checks the first line and rejects the file with the delimiter message naming Excel's "CSV UTF-8 (Comma delimited)" |
+| error | Session expiry while a form has unsaved edits | ✅ covered | Decision: the form stays open, a "Sign in again to save" dialog appears, and the save is retried once after sign in |
+| partial | Two admins editing the same product at once | ✅ covered | Decision: last save wins, except when `updated_at` shows a change since opening; then the "changed by someone else" Callout blocks Save until reload |
 
 ---
 
@@ -509,6 +526,7 @@ These are contract assumptions, not new decisions. If any is wrong, adjust the U
 | Member list returns `must_change_password` | Omit the "Has not signed in yet" line |
 | Product and category rows return `icon` | Omit the Icon field and use only the neutral placeholder |
 | `GET /admin/settings` returns `low_stock_threshold` for the Products filter helper text | Omit the helper line |
+| Product (and ideally member, category, settings) responses include `updated_at`, and `PATCH` accepts it back and returns 409 `changed_elsewhere` when it no longer matches | Drop the "changed by someone else" check; last save wins silently |
 
 In-house data file: `admin/src/lib/gstStates.ts` holds Indian states and union territories with their two-digit GST codes (01 Jammu and Kashmir through 38 Ladakh, plus 97 Other Territory and 99 Centre Jurisdiction; there is no 25 or 28). The executor must verify the list against the official GST state-code list before shipping.
 
@@ -531,6 +549,6 @@ In-house data file: `admin/src/lib/gstStates.ts` holds Indian states and union t
 - [ ] Dimension 4 Typography: PASS
 - [ ] Dimension 5 Spacing: PASS
 - [ ] Dimension 6 Registry Safety: PASS
-- [ ] Dimension 7 Inventory Provenance: PASS (not applicable, `Tool: none`)
+- [ ] Dimension 7 Inventory Provenance: PASS
 
 **Approval:** pending
