@@ -2,6 +2,7 @@ import { act, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { usePageTitle } from "../hooks/usePageTitle";
+import { useConfirm } from "./ConfirmDialog";
 import {
   adminSession,
   mockApi,
@@ -17,7 +18,30 @@ function MembersStub() {
   return <h1>Members</h1>;
 }
 
-const extraRoutes = [{ path: "members", element: <MembersStub /> }];
+function ConfirmStub() {
+  const confirm = useConfirm();
+  return (
+    <button
+      type="button"
+      onClick={() =>
+        void confirm({
+          title: "Hide this category?",
+          body: "Retailers will not see it.",
+          confirmLabel: "Hide category",
+          cancelLabel: "Keep category visible",
+          destructive: true,
+        })
+      }
+    >
+      Ask
+    </button>
+  );
+}
+
+const extraRoutes = [
+  { path: "members", element: <MembersStub /> },
+  { path: "ask", element: <ConfirmStub /> },
+];
 
 beforeEach(() => {
   resetSupabase(true);
@@ -87,6 +111,14 @@ describe("office shell (wide)", () => {
     expect(document.title).toBe("Members · Wholesale Admin");
     const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
     expect(within(crumbs).getByText("Members")).toHaveAttribute("aria-current", "page");
+  });
+
+  it("offers the shared confirm dialog to every screen inside the shell", async () => {
+    await renderShell("/ask");
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Ask" }));
+    expect(await screen.findByRole("dialog", { name: "Hide this category?" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Keep category visible" })).toHaveFocus();
   });
 
   it("shows the not found message with a link to the list for an unknown path", async () => {

@@ -761,3 +761,58 @@ a {
     padding: var(--space-md);
   }
 }
+
+/* ---------- Confirm dialog ---------- */
+
+.dialog {
+  width: 400px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 32px);
+  padding: 0;
+  border: 0;
+  border-radius: 16px;
+  background: var(--card);
+  color: var(--ink);
+  box-shadow: 0 8px 32px rgba(35, 42, 49, 0.24);
+}
+
+.dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.dialog::backdrop {
+  background: rgba(35, 42, 49, 0.5);
+}
+
+.dialog-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  max-height: calc(100vh - 32px);
+}
+
+.dialog-title {
+  flex: none;
+  padding: var(--space-lg) var(--space-lg) var(--space-sm);
+  overflow-wrap: anywhere;
+}
+
+/* The body scrolls; the footer buttons stay visible. Text wraps and is never truncated. */
+.dialog-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 var(--space-lg) var(--space-md);
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+}
+
+.dialog-footer {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-sm);
+  padding: var(--space-md) var(--space-lg) var(--space-lg);
+  border-top: 1px solid var(--hairline);
+}

@@ -11,6 +11,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useAuth } from "../auth/AuthProvider";
 import { PageTitleContext } from "../hooks/usePageTitle";
 import { Button } from "./Button";
+import { ConfirmProvider } from "./ConfirmDialog";
 import { Icon, type IconName } from "./Icon";
 import { LogoTile } from "./LogoTile";
 
@@ -187,7 +188,9 @@ export function AppShell() {
             </div>
           </header>
           <main id="main" ref={mainRef} tabIndex={-1} className="main">
-            <Outlet />
+            <ConfirmProvider>
+              <Outlet />
+            </ConfirmProvider>
           </main>
         </div>
       </div>

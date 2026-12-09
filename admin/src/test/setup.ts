@@ -9,10 +9,11 @@ import { setMatchMedia } from "./matchMedia";
  * dialog polyfill also reproduces the browser's Esc behaviour (a cancelable "cancel" event, then close).
  */
 
-type DialogProto = HTMLDialogElement & { __modal?: boolean };
+type DialogProto = HTMLDialogElement & { __modal?: boolean; __opener?: Element | null };
 
 if (typeof HTMLDialogElement !== "undefined" && !HTMLDialogElement.prototype.showModal) {
   HTMLDialogElement.prototype.showModal = function showModal(this: DialogProto) {
+    this.__opener = document.activeElement;
     this.setAttribute("open", "");
     this.__modal = true;
   };
@@ -24,6 +25,9 @@ if (typeof HTMLDialogElement !== "undefined" && !HTMLDialogElement.prototype.sho
     this.removeAttribute("open");
     this.__modal = false;
     if (returnValue !== undefined) this.returnValue = returnValue;
+    // Like a browser: focus goes back to whatever had it before showModal().
+    if (this.__opener instanceof HTMLElement && this.__opener.isConnected) this.__opener.focus();
+    this.__opener = null;
     this.dispatchEvent(new Event("close"));
   };
   document.addEventListener("keydown", (event) => {
