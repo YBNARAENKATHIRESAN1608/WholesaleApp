@@ -12,6 +12,7 @@ import io
 import logging
 import os
 import secrets
+import threading
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -30,6 +31,12 @@ MAX_PIXELS = 40_000_000
 FULL_SIZE = 1600
 THUMB_SIZE = 400
 MAX_IMAGES_PER_PRODUCT = 5
+# A 40-megapixel PNG fits in the 8 MiB upload cap and decodes to about 160 MB. Uploads run in the
+# server's thread pool, so at most this many photos are decoded at once; the API shares one small
+# VPS with Postgres. A request that waits longer than DECODE_WAIT_SECONDS gets a 503.
+MAX_PARALLEL_DECODES = 2
+DECODE_WAIT_SECONDS = 60
+_decode_slots = threading.BoundedSemaphore(MAX_PARALLEL_DECODES)
 
 
 class UnsupportedImage(Exception):
@@ -44,7 +51,21 @@ def _encode(image: Image.Image, quality: int) -> bytes:
 
 
 def process_upload(data: bytes) -> tuple[bytes, bytes]:
-    """Return ``(full, thumb)`` WebP bytes for an uploaded photo, or raise ``UnsupportedImage``."""
+    """Return ``(full, thumb)`` WebP bytes for an uploaded photo, or raise ``UnsupportedImage``.
+
+    At most ``MAX_PARALLEL_DECODES`` photos are decoded at the same time (WR-09).
+    """
+    if not _decode_slots.acquire(timeout=DECODE_WAIT_SECONDS):
+        raise ApiError(
+            503, "The server is busy with other photos. Try again in a moment.", "images_busy"
+        )
+    try:
+        return _process(data)
+    finally:
+        _decode_slots.release()
+
+
+def _process(data: bytes) -> tuple[bytes, bytes]:
     try:
         # The format list is checked while opening, so a GIF or TIFF is refused before decoding.
         with Image.open(io.BytesIO(data), formats=ALLOWED_FORMATS) as probe:
@@ -63,11 +84,17 @@ def process_upload(data: bytes) -> tuple[bytes, bytes]:
             if image.format in ("JPEG", "MPO"):
                 image.draft("RGB", (FULL_SIZE, FULL_SIZE))  # decode a JPEG at reduced size
             image.load()
-            oriented = ImageOps.exif_transpose(image)
-        oriented.info.clear()
-        has_alpha = oriented.mode in ("RGBA", "LA", "P", "PA")
-        full = oriented.convert("RGBA" if has_alpha else "RGB")
-        full.thumbnail((FULL_SIZE, FULL_SIZE))
+            # In place: no second full-size copy of the decoded photo.
+            ImageOps.exif_transpose(image, in_place=True)
+            image.info.clear()
+            if image.mode in ("RGB", "RGBA"):
+                # Shrink first, so the full-size pixels are never copied again.
+                image.thumbnail((FULL_SIZE, FULL_SIZE))
+                full = image.copy()
+            else:  # palette, grey or 1-bit: convert first, as resizing them directly is poor
+                has_alpha = image.mode in ("LA", "P", "PA")
+                full = image.convert("RGBA" if has_alpha else "RGB")
+                full.thumbnail((FULL_SIZE, FULL_SIZE))
         thumb = full.copy()
         thumb.thumbnail((THUMB_SIZE, THUMB_SIZE))
         return _encode(full, 82), _encode(thumb, 78)

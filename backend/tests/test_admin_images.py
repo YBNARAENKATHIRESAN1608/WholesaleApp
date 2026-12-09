@@ -253,6 +253,54 @@ def _animated_webp() -> bytes:
     return buffer.getvalue()
 
 
+def test_at_most_two_photos_are_decoded_at_once(monkeypatch):
+    """WR-09: parallel uploads queue for a decode slot instead of all decoding together."""
+    import threading
+    import time
+
+    from app.services import images
+
+    running = peak = 0
+    lock = threading.Lock()
+
+    def slow_process(data: bytes) -> tuple[bytes, bytes]:
+        nonlocal running, peak
+        with lock:
+            running += 1
+            peak = max(peak, running)
+        time.sleep(0.05)
+        with lock:
+            running -= 1
+        return b"full", b"thumb"
+
+    monkeypatch.setattr(images, "_process", slow_process)
+    threads = [
+        threading.Thread(target=images.process_upload, args=(b"x",)) for _ in range(6)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert peak == images.MAX_PARALLEL_DECODES == 2
+
+
+def test_an_upload_that_waits_too_long_for_a_decode_slot_is_503(
+    client, admin_headers, product, media_root, monkeypatch
+):
+    import threading
+
+    from app.services import images
+
+    busy = threading.BoundedSemaphore(1)
+    busy.acquire()  # every slot is taken
+    monkeypatch.setattr(images, "_decode_slots", busy)
+    monkeypatch.setattr(images, "DECODE_WAIT_SECONDS", 0.01)
+    response = upload(client, admin_headers, product.id, make_image((200, 100)))
+    assert response.status_code == 503
+    assert response.json()["code"] == "images_busy"
+    assert files_under(media_root, product.id) == []
+
+
 def _phone_mpo() -> bytes:
     """A camera JPEG with a second frame (as phones write for a preview or depth map): MPO."""
     photo = Image.new("RGB", (800, 600), "teal")
