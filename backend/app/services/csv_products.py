@@ -145,12 +145,16 @@ class _Bad(Exception):
 
 
 class _Problems:
-    def __init__(self) -> None:
+    def __init__(self, max_errors: int) -> None:
+        self.max_errors = max_errors
         self.errors: list[dict[str, Any]] = []
         self.warnings: list[dict[str, Any]] = []
         self.truncated = False
 
     def error(self, row: int, column: str | None, code: str, message: str, **extra: Any) -> None:
+        if len(self.errors) >= self.max_errors:
+            self.truncated = True  # one more than the cap exists; the rest are not listed
+            return
         self.errors.append(
             {"row": row, "column": column, "code": code, "message": message, **extra}
         )
@@ -182,6 +186,32 @@ def _empty_cell(column: str) -> _Bad:
     return _Bad("required", f"{column}: this cannot be empty.")
 
 
+def _text(column: str, cell: str, *, limit: int, required: bool) -> str | None:
+    if not cell:
+        if required:
+            raise _empty_cell(column)
+        return None
+    if len(cell) > limit:
+        raise _Bad(
+            "too_long",
+            f"{column}: this is {len(cell):,} characters. Keep it to {limit:,} or fewer.",
+        )
+    return cell
+
+
+_HSN_HELP = "hsn_code: enter 4, 6 or 8 digits, such as 0902."
+
+
+def _hsn(cell: str, row: int, problems: _Problems) -> str:
+    if not re.fullmatch(r"[0-9]{3,8}", cell):
+        raise _Bad("invalid_hsn", _HSN_HELP)
+    if len(cell) in (3, 5, 7):  # a spreadsheet drops the leading zero of a number-looking cell
+        padded = "0" + cell
+        problems.warning(row, "hsn_code", f"hsn_code: {cell} was changed to {padded}.")
+        return padded
+    return cell
+
+
 def _parse_cell(column: str, cell: str, row: int, problems: _Problems) -> Any:
     """Parse one cell to its stored value. Raises ``_Bad`` for a cell that cannot be accepted."""
     if column in TEXT_COLUMNS:
@@ -194,21 +224,18 @@ def _parse_cell(column: str, cell: str, row: int, problems: _Problems) -> Any:
         except ValueError as exc:
             raise _Bad("invalid_sku", f"sku: {exc}") from None
     if column == "name":
-        if not cell:
-            raise _empty_cell(column)
-        return cell
+        return _text(column, cell, limit=200, required=True)
     if column == "category_slug":
-        if not cell:
-            raise _empty_cell(column)
-        return cell.lower()
-    if column in ("description", "pack_size"):
-        return cell or None
+        slug = _text(column, cell, limit=200, required=True)
+        return slug.lower() if slug else slug
+    if column == "description":
+        return _text(column, cell, limit=2000, required=False)
     if column == "unit":
-        if not cell:
-            raise _empty_cell(column)
-        return cell
+        return _text(column, cell, limit=40, required=True)
+    if column == "pack_size":
+        return _text(column, cell, limit=80, required=False)
     if column == "hsn_code":
-        return cell or None
+        return _hsn(cell, row, problems) if cell else None
     if column in ("moq", "qty_step"):
         if not cell:
             raise _empty_cell(column)
@@ -238,10 +265,42 @@ def _parse_cell(column: str, cell: str, row: int, problems: _Problems) -> Any:
 
 def check_products_csv(db: Session, data: bytes, settings: Any) -> CheckResult:
     """Check the whole file and say what an import would do. Writes nothing."""
-    problems = _Problems()
-    text = data.decode("utf-8-sig")
-    records = list(csv.reader(io.StringIO(text, newline="")))
+    problems = _Problems(settings.CSV_MAX_ERRORS)
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        problems.error(
+            1,
+            None,
+            "not_utf8",
+            "This file is not saved as UTF-8. In Excel choose Save As, then "
+            "CSV UTF-8 (Comma delimited).",
+        )
+        return _finish(problems, [])
+    try:
+        if "\x00" in text:
+            raise csv.Error("NUL character")
+        records = list(csv.reader(io.StringIO(text, newline="")))
+    except csv.Error:
+        problems.error(
+            1,
+            None,
+            "unreadable",
+            "This file could not be read as a CSV. Start from the exported file.",
+        )
+        return _finish(problems, [])
+    if not records or not any(cell.strip() for cell in records[0]):
+        return _empty_file(problems)
     header = [cell.strip().lower() for cell in records[0]]
+    if len(header) == 1 and (";" in header[0] or "\t" in header[0]):
+        problems.error(
+            1,
+            None,
+            "semicolon_separated",
+            "This file uses semicolons between columns. In Excel choose Save As, then "
+            "CSV UTF-8 (Comma delimited), and choose that file.",
+        )
+        return _finish(problems, [])
     missing = [name for name in COLUMNS if name not in header]
     unknown = [name for name in dict.fromkeys(header) if name not in COLUMNS]
     if missing or unknown or len(set(header)) != len(header):
@@ -257,15 +316,35 @@ def check_products_csv(db: Session, data: bytes, settings: Any) -> CheckResult:
         )
         return _finish(problems, [])
 
+    data_rows = [(n, cells) for n, cells in enumerate(records[1:], start=2) if _has_content(cells)]
+    if not data_rows:
+        return _empty_file(problems)
+    if len(data_rows) > settings.CSV_MAX_ROWS:
+        problems.error(
+            1,
+            None,
+            "too_many_rows",
+            f"This file is too big. Import up to {settings.CSV_MAX_ROWS:,} products at a time "
+            f"({settings.CSV_MAX_BYTES // (1024 * 1024)} MB).",
+        )
+        return _finish(problems, [])
+
     categories = {c.slug: c for c in db.scalars(select(Category))}
     parents = set(db.scalars(select(Category.parent_id).where(Category.parent_id.is_not(None))))
 
     parsed: list[ParsedRow] = []
     seen: dict[str, int] = {}
-    for number, cells in enumerate(records[1:], start=2):
-        if not any(cell.strip() for cell in cells):
+    for number, cells in data_rows:
+        if len(cells) != len(header):
+            problems.error(
+                number,
+                None,
+                "column_count",
+                f"This row has {len(cells)} columns but the header has {len(header)}. "
+                "Check for a missing or extra comma.",
+            )
             continue
-        by_name = dict(zip(header, cells, strict=False))
+        by_name = dict(zip(header, cells, strict=True))
         values: dict[str, Any] = {}
         ok = True
         for column in COLUMNS:
@@ -334,6 +413,17 @@ def check_products_csv(db: Session, data: bytes, settings: Any) -> CheckResult:
             summary["update" if item.changed else "unchanged"] += 1
     problems.errors.sort(key=lambda e: e["row"])
     return _finish(problems, parsed, summary)
+
+
+def _has_content(cells: list[str]) -> bool:
+    return any(cell.strip() for cell in cells)
+
+
+def _empty_file(problems: _Problems) -> CheckResult:
+    problems.error(
+        1, None, "empty_file", "This file has no products in it. Start from the exported file."
+    )
+    return _finish(problems, [])
 
 
 def _finish(
