@@ -46,7 +46,7 @@ class Product(TimestampMixin, Base):
         CheckConstraint("qty_step > 0", name="ck_products_qty_step_positive"),
         CheckConstraint("price >= 0", name="ck_products_price_non_negative"),
         CheckConstraint("mrp >= 0", name="ck_products_mrp_non_negative"),
-        CheckConstraint("gst_rate BETWEEN 0 AND 28", name="ck_products_gst_rate_range"),
+        CheckConstraint("gst_rate BETWEEN 0 AND 40", name="ck_products_gst_rate_range"),
         CheckConstraint("stock_qty >= 0", name="ck_products_stock_non_negative"),
         Index("ix_products_category_id", "category_id"),
     )

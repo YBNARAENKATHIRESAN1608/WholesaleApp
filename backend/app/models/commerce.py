@@ -183,7 +183,8 @@ class StockMovement(TimestampMixin, Base):
         CheckConstraint("stock_after >= 0", name="ck_stock_movements_stock_after_non_negative"),
         CheckConstraint(
             "reason IN ('seed', 'admin_set', 'order_placed', 'order_cancelled', "
-            "'csv_import', 'adjustment')",
+            "'csv_import', 'adjustment', 'new_delivery', 'damaged', 'returned', "
+            "'count_correction', 'other')",
             name="ck_stock_movements_reason",
         ),
         Index("ix_stock_movements_product_created", "product_id", "created_at"),
