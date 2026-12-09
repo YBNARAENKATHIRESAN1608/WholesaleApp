@@ -15,6 +15,7 @@
 - [x] **AUTH-05**: Admin can reset a member's password, which sets a new temporary password and forces a change again.
 - [ ] **AUTH-06**: The member app stays signed in between launches. The session is held in secure device storage (Keychain or Keystore).
 - [x] **AUTH-07**: Admin users log into the admin panel with the same login system, and only accounts with the admin role are admitted.
+- [ ] **AUTH-08**: A new retailer can request an account from the member app: business name, contact, phone, e-mail (required), optional GSTIN, address, state, and a username and password they choose. The request grants no access. The person cannot sign in or see any catalogue data until an admin approves. Admins see pending requests on a Requests screen in the admin panel and can accept them, or reject them with an optional reason that the requester sees in the app; a rejected requester may apply again. On acceptance the retailer receives an e-mail and can sign in with the password they chose. The public request endpoint is rate-limited and spam-protected. Admins can still add members directly, and admin or staff accounts can only be created by an admin, never by request.
 
 ### Security
 
@@ -180,6 +181,7 @@
 | CART-02 | Phase 3 | Pending |
 | CART-03 | Phase 3 | Pending |
 | CART-04 | Phase 3 | Pending |
+| AUTH-08 | Phase 3 | Pending |
 | ORD-01 | Phase 3 | Pending |
 | ORD-02 | Phase 3 | Pending |
 | ORD-03 | Phase 3 | Pending |
@@ -212,8 +214,8 @@
 | OPS-04 | Phase 5 | Pending |
 
 **Coverage:**
-- v1 requirements: 59 total
-- Mapped to phases: 59 (Phase 1: 5, Phase 2: 14, Phase 3: 21, Phase 4: 13, Phase 5: 6)
+- v1 requirements: 60 total
+- Mapped to phases: 60 (Phase 1: 5, Phase 2: 14, Phase 3: 22, Phase 4: 13, Phase 5: 6)
 - Unmapped: 0
 
 ---

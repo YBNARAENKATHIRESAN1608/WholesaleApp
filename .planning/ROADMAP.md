@@ -98,13 +98,14 @@ Plans:
 **Goal**: Retailers use the v5-style mobile app to log in, browse, search, build a server-side cart and place orders with stock reserved. The owner sees and processes those orders and gets alerted.
 **Mode:** mvp
 **Depends on**: Phase 2
-**Requirements**: AUTH-02, AUTH-06, SEC-03, SEC-04, STK-02, STK-03, CART-01, CART-02, CART-03, CART-04, ORD-01, ORD-02, ORD-03, ORD-04, ORD-05, ORD-06, NTF-01, NTF-02, APP-01, APP-02, APP-03
+**Requirements**: AUTH-02, AUTH-06, SEC-03, SEC-04, STK-02, STK-03, CART-01, CART-02, CART-03, CART-04, ORD-01, ORD-02, ORD-03, ORD-04, ORD-05, ORD-06, NTF-01, NTF-02, APP-01, APP-02, APP-03, AUTH-08
 **Success Criteria** (what must be TRUE):
   1. A member can log in on the phone with a username and password, is forced to set a new password on first login, and stays signed in after closing and reopening the app. The session lives in secure device storage.
   2. The app has all the PRD screens: login, change password, home, categories and sub-categories, product list and search, product detail, cart, checkout, payment, confirmation, orders, order detail and account. The look matches prototype v5: orange-red gradient header with a white search bar, round category icons, ADD buttons on product cards, a floating green cart bar, a peach product-detail screen and a cream background. Steppers respect MOQ and step and show the line total live, and an out-of-stock product cannot be added. The payment screen shows the order total and payment status, and Phase 4 wires in Razorpay.
   3. The cart lives on the server and survives logout and reinstall. It shows the server-calculated subtotal, GST and total: 24 Premium Tea + 24 Basmati Rice shows ₹4,680 + ₹234 GST = ₹4,914. A price or total changed in a captured request is ignored, and a quantity below the MOQ or off the step is refused.
   4. A member confirms the delivery address (pre-filled, editable per order), adds notes and places the order. The server re-checks active status, price, MOQ, step and stock, and saves a snapshot. When two members order the last units at once, exactly one succeeds. A member can see their order history and details with status, cancel an order while it is still `placed` (which restores the stock), and reorder a past order into the cart. Another member's order ID returns 404.
   5. An admin can list orders, filter them by status, member and date, open details and export CSV. They can move an order only through valid transitions (placed, confirmed, packed, dispatched, delivered, or cancelled). The member gets a push notification on each status change, the admin gets an e-mail for each new order, and the admin panel shows a new-orders counter.
+  6. A new retailer can request an account in the app (with their own username and password). They cannot sign in or see anything until an admin accepts the request on the admin panel's Requests screen. A rejected request shows the admin's reason and can be resent. Acceptance e-mails the retailer. Admins can still add members directly, and staff/admin accounts are created only by an admin.
 **Plans**: TBD
 **UI hint**: yes
 
