@@ -177,3 +177,87 @@ describe("session ends with no unsaved edits", () => {
     await waitFor(() => expect(screen.getByLabelText("Product name")).toBeInTheDocument());
   });
 });
+
+describe("leaving a form with unsaved edits", () => {
+  it("asks first, and 'Keep editing' stays on the page", async () => {
+    mockApi({ "GET /admin/session": adminSession });
+    const { router } = renderRoutes("/form", { extraRoutes });
+    const user = await typeEdit();
+    await user.click(screen.getByRole("link", { name: "Categories" }));
+
+    const dialog = await screen.findByRole("dialog", { name: "Leave without saving?" });
+    expect(dialog).toHaveTextContent("Your changes will be lost.");
+    const keep = screen.getByRole("button", { name: "Keep editing" });
+    expect(keep).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Leave without saving" })).toHaveClass(
+      "button-destructive",
+    );
+
+    await user.click(keep);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(router.state.location.pathname).toBe("/form");
+    expect(screen.getByLabelText("Product name")).toHaveValue("Rice 5kg");
+  });
+
+  it("'Leave without saving' goes on to the page that was clicked", async () => {
+    mockApi({ "GET /admin/session": adminSession });
+    const { router } = renderRoutes("/form", { extraRoutes });
+    const user = await typeEdit();
+    await user.click(screen.getByRole("link", { name: "Categories" }));
+    await user.click(await screen.findByRole("button", { name: "Leave without saving" }));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/categories"));
+    expect(screen.queryByLabelText("Product name")).not.toBeInTheDocument();
+  });
+
+  it("navigates without asking while the form is clean", async () => {
+    mockApi({ "GET /admin/session": adminSession });
+    const { router } = renderRoutes("/form", { extraRoutes });
+    const user = userEvent.setup();
+    await screen.findByLabelText("Product name");
+    await user.click(screen.getByRole("link", { name: "Categories" }));
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/categories"));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("does not ask again after 'Log out without saving'", async () => {
+    mockApi({
+      "GET /admin/session": adminSession,
+      "POST /save": jsonResponse(401, { detail: "expired" }),
+    });
+    renderRoutes("/form", { extraRoutes });
+    const user = await typeEdit();
+    await user.click(screen.getByRole("button", { name: "Save form" }));
+    await screen.findByRole("alertdialog", { name: "Sign in again to save" });
+    await user.click(screen.getByRole("button", { name: "Log out without saving" }));
+
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Leave without saving?" })).not.toBeInTheDocument();
+  });
+
+  it("listens for the browser's own leave warning only while the form is dirty", async () => {
+    const added = vi.spyOn(window, "addEventListener");
+    const removed = vi.spyOn(window, "removeEventListener");
+    mockApi({ "GET /admin/session": adminSession });
+    renderRoutes("/form", { extraRoutes });
+    const user = userEvent.setup();
+    const input = await screen.findByLabelText("Product name");
+    const count = (spy: typeof added) => spy.mock.calls.filter(([type]) => type === "beforeunload").length;
+    expect(count(added)).toBe(0);
+
+    await user.type(input, "R");
+    expect(count(added)).toBe(1);
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+
+    await user.clear(input);
+    expect(count(removed)).toBe(1);
+    const clean = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(clean);
+    expect(clean.defaultPrevented).toBe(false);
+    added.mockRestore();
+    removed.mockRestore();
+  });
+});
