@@ -38,7 +38,7 @@ The build starts with a secure backend core where nothing works without a valid 
 
 Decimal phases appear between their surrounding integers in numeric order.
 
-- [ ] **Phase 1: Foundation & Secure API Core** - Monorepo, backend core with Supabase JWT auth, deny-by-default routing, all database tables, seed data and the auth-matrix tests
+- [x] **Phase 1: Foundation & Secure API Core** - Monorepo, backend core with Supabase JWT auth, deny-by-default routing, all database tables, seed data and the auth-matrix tests (completed 2026-12-09)
 - [ ] **Phase 2: Catalogue, Stock & Admin Panel** - Admin panel foundation, member and catalogue management, stock, CSV, business settings, and the member catalogue API
 - [ ] **Phase 3: Member App, Cart, Checkout & Orders** - The v5-style mobile app from login to placing orders, with stock reservation, admin order handling and notifications
 - [ ] **Phase 4: Payments, GST Invoices, Promotions & Dashboard** - Razorpay payment, credit option, GST invoice PDFs, banners and product of the day, dashboard and audit log
@@ -57,7 +57,7 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. A member who still has a temporary password is refused on every API except change-password. After setting a new password of at least 10 characters, the flag clears and the other APIs work. Shorter passwords are rejected.
   4. Under the production setting, `/docs` and `/openapi.json` are not served. Repeated requests hit a 429 rate limit. Error responses contain no stack traces or internals, and logs contain no passwords or tokens. A browser request from any origin other than the admin panel gets no CORS permission.
   5. On the Supabase-hosted PostgreSQL (separate test schema for tests), the migrations create every table from the schema, and the seed loads the demo catalogue (Premium Tea, Basmati Rice and others) and the demo member `ramesh`. `pytest` runs green against the real database.
-**Plans:** 3/3 plans executed
+**Plans:** 3/3 plans complete
 
 Plans:
 - [x] 01-01-PLAN.md — Walking skeleton: package approval record, infrastructure (settings, Supabase Postgres, migration 0001 with lock-down, public-downgrade guard, test-schema harness), tracer: JWKS-verified `/me` on Supabase Postgres
@@ -126,7 +126,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Foundation & Secure API Core | 3/3 | In Progress | - |
+| 1. Foundation & Secure API Core | 3/3 | Complete    | 2026-12-09 |
 | 2. Catalogue, Stock & Admin Panel | 0/TBD | Not started | - |
 | 3. Member App, Cart, Checkout & Orders | 0/TBD | Not started | - |
 | 4. Payments, GST Invoices, Promotions & Dashboard | 0/TBD | Not started | - |
