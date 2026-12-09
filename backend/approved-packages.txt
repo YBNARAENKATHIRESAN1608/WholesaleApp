@@ -14,3 +14,5 @@ slowapi
 limits
 pytest
 ruff
+# Phase 2: pillow 13.0.0 approved by the owner on 2026-12-09 (see .planning/phases/02-catalogue-stock-admin-panel/02-APPROVALS.md).
+pillow
