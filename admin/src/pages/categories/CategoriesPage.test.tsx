@@ -288,6 +288,20 @@ describe("Categories: adding", () => {
     expect(await form.findByRole("alert")).toHaveTextContent("A sub-category cannot have its own sub-categories.");
   });
 
+  it("says a category with products cannot get a sub-category", async () => {
+    serve(TREE, () => jsonResponse(409, { detail: "has products", code: "category_has_products" }));
+    await openLoaded();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Add sub-category to Grains" }));
+    const form = await dialog("Add sub-category");
+    await user.type(form.getByLabelText(/^Name/), "Wheat");
+    await user.click(form.getByRole("button", { name: "Save category" }));
+    expect(await form.findByRole("alert")).toHaveTextContent(
+      "The parent category has products in it, so it cannot have sub-categories. Move its products to another category first.",
+    );
+    expect(form.getByLabelText(/^Name/)).toHaveValue("Wheat");
+  });
+
   it("puts a field error from the server on its field", async () => {
     serve(TREE, () =>
       jsonResponse(422, { detail: [{ loc: ["body", "icon"], msg: "String should have at most 16 characters" }] }),

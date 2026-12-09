@@ -41,6 +41,8 @@ const COPY = {
   sortBig: "Enter a number up to 1,00,000.",
   slugTaken: "Another category has a very similar name. Use a different name.",
   depth: "A sub-category cannot have its own sub-categories.",
+  hasProducts:
+    "The parent category has products in it, so it cannot have sub-categories. Move its products to another category first.",
   gone: "This category no longer exists. Reload categories to see the current list.",
   changedElsewhere: "This category was changed by someone else. Reload to see their changes.",
   hasChildren: "This category has sub-categories, so it must stay at the top level.",
@@ -179,6 +181,7 @@ export function CategoryDialog({ categories, target, onClose }: CategoryDialogPr
       if (error.status === 409 && error.code === "slug_taken") return show({ name: COPY.slugTaken });
       if (error.status === 409 && error.code === "changed_elsewhere") return setStale(true);
       if (error.status === 422 && error.code === "category_depth") return setFailure(COPY.depth);
+      if (error.status === 409 && error.code === "category_has_products") return setFailure(COPY.hasProducts);
       if (error.status === 404) return setFailure(COPY.gone);
     }
     const landed: Partial<Record<FieldName, string>> = {};

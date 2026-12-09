@@ -425,6 +425,14 @@ def _require_top_level_parent(db: Session, parent_id: UUID) -> Category:
         raise ApiError(422, "Parent category not found", "validation_error")
     if parent.parent_id is not None:
         raise _depth_error()
+    # Products only sit in a leaf category: a category holding products cannot gain a
+    # sub-category, or its products (and every CSV export of them) would sit in a non-leaf.
+    if db.scalar(select(exists().where(Product.category_id == parent_id))):
+        raise ApiError(
+            409,
+            "This category has products. Move them to another category first",
+            "category_has_products",
+        )
     return parent
 
 

@@ -119,6 +119,46 @@ def test_a_sub_category_cannot_have_its_own_sub_category(db_client, headers):
     assert response.json()["code"] == "category_depth"
 
 
+def _product_in(db_client, headers, category_id: str, sku: str = "TST-1") -> None:
+    response = db_client.post(
+        "/admin/products",
+        headers=headers,
+        json={
+            "sku": sku, "name": "Test", "category_id": category_id, "unit": "1 kg", "moq": 1,
+            "qty_step": 1, "price": "10.00", "gst_rate": "5", "stock_qty": 0,
+        },
+    )
+    assert response.status_code == 201, response.json()
+
+
+def test_a_category_with_products_cannot_get_a_sub_category(db_client, headers, db_session):
+    """WR-03: its products would sit in a non-leaf category and break every CSV import."""
+    parent = db_client.post("/admin/categories", headers=headers, json={"name": "Parent"}).json()
+    _product_in(db_client, headers, parent["id"])
+    count = db_session.scalar(select(func.count()).select_from(Category))
+    response = db_client.post(
+        "/admin/categories", headers=headers, json={"name": "Child", "parent_id": parent["id"]}
+    )
+    assert response.status_code == 409
+    assert response.json()["code"] == "category_has_products"
+    assert db_session.scalar(select(func.count()).select_from(Category)) == count
+
+
+def test_a_category_cannot_be_moved_under_a_category_with_products(
+    db_client, headers, db_session
+):
+    parent = db_client.post("/admin/categories", headers=headers, json={"name": "Parent"}).json()
+    other = db_client.post("/admin/categories", headers=headers, json={"name": "Other"}).json()
+    _product_in(db_client, headers, parent["id"])
+    response = db_client.patch(
+        f"/admin/categories/{other['id']}", headers=headers, json={"parent_id": parent["id"]}
+    )
+    assert response.status_code == 409
+    assert response.json()["code"] == "category_has_products"
+    db_session.expire_all()
+    assert db_session.get(Category, UUID(other["id"])).parent_id is None
+
+
 def test_an_unknown_parent_is_a_validation_error(db_client, headers):
     response = db_client.post(
         "/admin/categories", headers=headers, json={"name": "Orphan", "parent_id": ZERO_ID}
