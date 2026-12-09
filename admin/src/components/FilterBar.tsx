@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Button } from "./Button";
 
 export interface FilterSelect {
@@ -8,6 +8,8 @@ export interface FilterSelect {
   /** The first option is the "no filter" choice and should have the value "". */
   options: { value: string; label: string }[];
   value: string;
+  /** More <option> or <optgroup> elements after `options`, for example a grouped category list. */
+  extraOptions?: ReactNode;
 }
 
 interface FilterBarProps {
@@ -92,6 +94,7 @@ export function FilterBar({
                 {option.label}
               </option>
             ))}
+            {select.extraOptions}
           </select>
         </div>
       ))}

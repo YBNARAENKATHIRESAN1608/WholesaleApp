@@ -6,6 +6,7 @@ import { LoginPage } from "./auth/LoginPage";
 import { AppShell } from "./components/AppShell";
 import { MemberFormPage } from "./pages/members/MemberFormPage";
 import { MembersListPage } from "./pages/members/MembersListPage";
+import { ProductsListPage } from "./pages/products/ProductsListPage";
 import { SettingsPage } from "./pages/settings/SettingsPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 
@@ -37,6 +38,7 @@ export const routes: RouteObject[] = [
     ),
     children: [
       { index: true, element: <Navigate to="/products" replace /> },
+      { path: "products", element: <ProductsListPage /> },
       { path: "members", element: <MembersListPage /> },
       { path: "members/new", element: <MemberFormPage /> },
       { path: "members/:memberId", element: <MemberFormPage /> },

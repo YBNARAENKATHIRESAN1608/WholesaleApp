@@ -1289,3 +1289,51 @@ textarea.input {
   gap: var(--space-sm);
   margin-bottom: var(--space-md);
 }
+
+/* ---------- Products: photos and placeholder, list cells ---------- */
+
+.auth-image {
+  display: block;
+  flex: none;
+  border-radius: var(--radius);
+  object-fit: cover;
+}
+
+.auth-image-placeholder {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-tint);
+  color: #5b6673;
+}
+
+.auth-image-placeholder .spinner {
+  width: 16px;
+  height: 16px;
+}
+
+.auth-image-emoji {
+  line-height: 1;
+}
+
+.cell-name {
+  display: grid;
+  gap: 2px;
+}
+
+/* The SKU column is hidden below 768px, so the SKU moves under the name. */
+.cell-sku-line {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .cell-sku-line {
+    display: block;
+  }
+}
+
+.cell-stock {
+  display: grid;
+  justify-items: end;
+  gap: var(--space-xs);
+}

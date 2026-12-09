@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDateTime, formatMoney, formatQty, parseMoneyInput } from "./format";
+import { formatDateTime, formatGst, formatMoney, formatQty, parseMoneyInput } from "./format";
 
 // ICU may put a narrow no-break space before am/pm; compare after normalising whitespace.
 const plain = (text: string) => text.replace(/[  ]/g, " ");
@@ -72,4 +72,22 @@ describe("parseMoneyInput", () => {
       expect(parseMoneyInput(input)).toBeNull();
     },
   );
+});
+
+describe("formatGst", () => {
+  it.each([
+    ["18.00", "18%"],
+    ["5.50", "5.5%"],
+    ["12.25", "12.25%"],
+    ["0.00", "0%"],
+    ["28", "28%"],
+    ["0", "0%"],
+  ])("formats %s as %s", (input, expected) => {
+    expect(formatGst(input)).toBe(expected);
+  });
+
+  it("returns an empty string for something that is not a rate", () => {
+    expect(formatGst("")).toBe("");
+    expect(formatGst("abc")).toBe("");
+  });
 });

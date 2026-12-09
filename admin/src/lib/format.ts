@@ -60,3 +60,11 @@ export function parseMoneyInput(text: string): string | null {
   const digits = whole.replace(/^0+(?=\d)/, "");
   return `${digits}.${fraction.padEnd(2, "0")}`;
 }
+
+/** "18.00" becomes "18%" and "5.50" becomes "5.5%". String work only, never a float (D-16). */
+export function formatGst(value: string): string {
+  const text = value.trim();
+  if (!/^\d+(\.\d+)?$/.test(text)) return "";
+  const trimmed = text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text;
+  return `${trimmed}%`;
+}
