@@ -18,6 +18,9 @@ import { GSTIN_PATTERN, GST_STATES, gstinChecksumOk } from "../../lib/gstStates"
 import { getSettings, saveSettings, settingsKey, type SettingsOut } from "./api";
 
 const ADDRESS_MAX = 500;
+const ADDRESS_MIN = 15;
+/** A 6-digit Indian PIN code (backend _PIN_CODE_RE). */
+const PIN_CODE_PATTERN = /\b[1-9][0-9]{5}\b/;
 const ADDRESS_COUNTER_FROM = 400;
 // D-22: invoice numbers are PREFIX/YY-YY/NNNN (at most 16 characters, GST Rule 46).
 const PREFIX_MAX = 5;
@@ -111,6 +114,7 @@ const COPY = {
   gstinState: "The first two digits of the GSTIN must match the state.",
   address: "Enter address.",
   addressMax: "Address can have up to 500 characters.",
+  addressPin: "Include the full address with the 6-digit PIN code.",
   state: "Choose state.",
   prefix: "Enter invoice prefix.",
   prefixShape: "Invoice prefix is 1 to 5 letters or numbers, for example INV.",
@@ -155,6 +159,9 @@ const schema = z
     const address = values.address.trim();
     if (address === "") fail("address", COPY.address);
     else if (address.length > ADDRESS_MAX) fail("address", COPY.addressMax);
+    else if ([...address].length < ADDRESS_MIN || !PIN_CODE_PATTERN.test(address)) {
+      fail("address", COPY.addressPin);
+    }
 
     if (values.state_code === "") fail("state_code", COPY.state);
 

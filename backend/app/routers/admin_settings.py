@@ -74,6 +74,11 @@ GSTIN_LENGTH_MESSAGE = "A GSTIN has exactly 15 characters. You typed {n}."
 GSTIN_FORMAT_MESSAGE = "This GSTIN doesn't follow the GST format, for example 33ABCDE1234F1Z5."
 GSTIN_CHECKSUM_MESSAGE = "This GSTIN's last character doesn't match — please check for a typo."
 PREFIX_MESSAGE = "Invoice prefix is 1 to 5 letters or numbers, for example INV."
+ADDRESS_MESSAGE = "Include the full address with the 6-digit PIN code."
+
+ADDRESS_MIN = 15
+# A 6-digit Indian PIN code. ASCII \b, so word boundaries match JavaScript's.
+_PIN_CODE_RE = re.compile(r"\b[1-9][0-9]{5}\b", re.ASCII)
 
 _EDITABLE = (
     "legal_name",
@@ -112,7 +117,7 @@ class SettingsIn(BaseModel):
     # state_code is declared before gstin so the gstin validator can read it from info.data.
     state_code: str
     gstin: Annotated[str, StringConstraints(strip_whitespace=True)]
-    address: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+    address: Annotated[str, StringConstraints(strip_whitespace=True, max_length=500)]
     invoice_prefix: Annotated[str, StringConstraints(strip_whitespace=True)]
     alert_email: str | None = None
     low_stock_threshold: int = Field(ge=0, le=100000)
@@ -140,6 +145,13 @@ class SettingsIn(BaseModel):
             raise ValueError("The first two digits of the GSTIN must match the state code")
         if not gstin_checksum_ok(value):
             raise ValueError(GSTIN_CHECKSUM_MESSAGE)
+        return value
+
+    @field_validator("address")
+    @classmethod
+    def _address_complete(cls, value: str) -> str:
+        if len(value) < ADDRESS_MIN or not _PIN_CODE_RE.search(value):
+            raise ValueError(ADDRESS_MESSAGE)
         return value
 
     @field_validator("invoice_prefix")

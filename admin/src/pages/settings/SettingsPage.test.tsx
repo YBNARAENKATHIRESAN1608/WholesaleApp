@@ -62,7 +62,7 @@ const FIRST_RUN: SettingsOut = {
 const SAVED: SettingsOut = {
   legal_name: "Kumar Wholesale Pvt Ltd",
   gstin: GSTIN_TN,
-  address: "12 Market Road, Chennai",
+  address: "12 Market Road, Chennai - 600001",
   state: "Tamil Nadu",
   state_code: "33",
   invoice_prefix: "KW",
@@ -102,7 +102,7 @@ afterEach(() => {
 async function fillAll(user: ReturnType<typeof userEvent.setup>) {
   await user.type(screen.getByLabelText(/^Legal name/), "Kumar Wholesale Pvt Ltd");
   await user.type(screen.getByLabelText(/^GSTIN/), GSTIN_TN.toLowerCase());
-  await user.type(screen.getByLabelText(/^Address/), "12 Market Road, Chennai");
+  await user.type(screen.getByLabelText(/^Address/), "12 Market Road, Chennai - 600001");
   await user.selectOptions(screen.getByLabelText(/^State \*/), "Tamil Nadu");
   await user.clear(screen.getByLabelText(/^Invoice prefix/));
   await user.type(screen.getByLabelText(/^Invoice prefix/), "kw");
@@ -360,6 +360,39 @@ describe("Settings", () => {
     expect(email).not.toHaveAttribute("aria-invalid", "true");
   });
 
+  it.each([
+    "Chennai 600001",
+    "12 Market Road, Chennai",
+    "12 Market Road, Chennai 60001",
+    "12 Market Road, Chennai 6000011",
+    "12 Market Road, Chennai 012345",
+    "12 Market Road, Chennai PIN600001X",
+  ])("asks for the full address with a PIN code, not %s", async (value) => {
+    serve(FIRST_RUN);
+    const user = userEvent.setup();
+    renderRoutes("/settings");
+    const address = await screen.findByLabelText(/^Address/);
+    await user.type(address, value);
+    await user.tab();
+    expect(
+      await screen.findByText("Include the full address with the 6-digit PIN code."),
+    ).toBeInTheDocument();
+    expect(address).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it.each(["Chennai - 600001", "600001, 12 Market Road, Chennai", "Shop 4, Market Road, Chennai-600001."])(
+    "accepts the address %s",
+    async (value) => {
+      serve(FIRST_RUN);
+      const user = userEvent.setup();
+      renderRoutes("/settings");
+      const address = await screen.findByLabelText(/^Address/);
+      await user.type(address, value);
+      await user.tab();
+      expect(address).not.toHaveAttribute("aria-invalid", "true");
+    },
+  );
+
   it("saves with the version it opened and says so", async () => {
     serve(FIRST_RUN);
     const user = userEvent.setup();
@@ -371,7 +404,7 @@ describe("Settings", () => {
     expect(puts[0].body).toEqual({
       legal_name: "Kumar Wholesale Pvt Ltd",
       gstin: GSTIN_TN,
-      address: "12 Market Road, Chennai",
+      address: "12 Market Road, Chennai - 600001",
       state_code: "33",
       invoice_prefix: "KW",
       alert_email: null,

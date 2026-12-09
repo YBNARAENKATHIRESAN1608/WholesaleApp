@@ -54,7 +54,7 @@ def _typo(gstin: str, position: int) -> str:
 VALID = {
     "legal_name": "Sri Ganesh Traders",
     "gstin": GSTIN_TN,
-    "address": "12 Market Road, Chennai",
+    "address": "12 Market Road, Chennai - 600001",
     "state_code": "33",
     "invoice_prefix": "INV",
     "alert_email": "owner@example.com",
@@ -312,6 +312,50 @@ def test_alert_email_stays_optional(db_client, admin_headers, email):
     response = _put(db_client, headers, alert_email=email)
     assert response.status_code == 200
     assert response.json()["alert_email"] is None
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "",
+        "   ",
+        "Chennai 600001",  # 14 characters
+        "12 Market Road, Chennai",  # no PIN code
+        "12 Market Road, Chennai 60001",  # 5 digits
+        "12 Market Road, Chennai 6000011",  # 7 digits
+        "12 Market Road, Chennai 012345",  # PIN codes do not start with 0
+        "12 Market Road, Chennai PIN600001X",
+    ],
+)
+def test_address_needs_the_full_address_and_pin(db_client, admin_headers, address):
+    headers, _ = admin_headers
+    response = _put(db_client, headers, address=address)
+    assert response.status_code == 422
+    assert _message(response, "address") == "Include the full address with the 6-digit PIN code."
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "Chennai - 600001",
+        "  12 Market Road, Chennai 600001  ",
+        "600001, 12 Market Road, Chennai",
+        "12 Market Road,\nChennai,\nTamil Nadu 600 001 (PIN 600001)",
+        "Shop 4, 2nd Floor, Market Road, Chennai-600001.",
+    ],
+)
+def test_address_with_a_pin_is_accepted(db_client, admin_headers, address):
+    headers, _ = admin_headers
+    response = _put(db_client, headers, address=address)
+    assert response.status_code == 200, response.json()
+    assert response.json()["address"] == address.strip()
+
+
+def test_address_over_500_characters_is_refused(db_client, admin_headers):
+    headers, _ = admin_headers
+    response = _put(db_client, headers, address="12 Market Road, Chennai 600001 " + "x" * 480)
+    assert response.status_code == 422
+    assert _loc_ends_with(response, "address")
 
 
 def test_unknown_field_is_refused(db_client, admin_headers):
