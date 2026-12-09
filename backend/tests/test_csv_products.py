@@ -154,6 +154,25 @@ def test_exporting_then_importing_the_same_file_changes_nothing(
     assert after["audits"] == before["audits"] + 1
 
 
+def test_stock_above_a_million_round_trips(db_client, headers, seeded, db_session):
+    """WR-02: an adjustment can take stock up to 1,000,000,000, so import must accept it too."""
+    _product(db_session, "TEA-250").stock_qty = 1_000_000_000
+    _product(db_session, "TEA-GRN").stock_qty = 5_000_000
+    db_session.flush()
+    data = _export(db_client, headers)
+    before = _snapshot(db_session)
+    body = _post(db_client, headers, data, dry_run=False).json()
+    assert body["valid"] is True, body["errors"]
+    assert body["applied"]["unchanged"] == 16
+    assert _snapshot(db_session)["products"] == before["products"]
+
+    raised = _with_cell(data, "TEA-GRN", "stock_qty", "6000000")
+    body = _post(db_client, headers, raised, dry_run=False).json()
+    assert body["applied"]["stock_changes"] == 1
+    db_session.expire_all()
+    assert _product(db_session, "TEA-GRN").stock_qty == 6_000_000
+
+
 def _edited(data: bytes) -> bytes:
     rows = _rows(data)
     header = rows[0]
@@ -513,6 +532,7 @@ def test_a_charset_on_the_content_type_is_fine(db_client, headers, seeded, heade
         ({"qty_step": "9" * 5000}, "qty_step", "invalid_number"),
         ({"stock_qty": "9" * 5000}, "stock_qty", "invalid_number"),
         ({"stock_qty": "12345678901"}, "stock_qty", "invalid_number"),
+        ({"stock_qty": "1000000001"}, "stock_qty", "invalid_number"),
         ({"price": "abc"}, "price", "invalid_money"),
         ({"price": "1e3"}, "price", "invalid_money"),
         ({"price": "NaN"}, "price", "invalid_money"),

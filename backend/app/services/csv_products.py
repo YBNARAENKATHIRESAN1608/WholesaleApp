@@ -31,6 +31,7 @@ from app.core.errors import ApiError
 from app.models import Category, Product, StockMovement
 from app.services import audit
 from app.services.catalogue import normalise_sku, now_utc
+from app.services.stock import MAX_STOCK
 
 COLUMNS = (
     "sku",
@@ -306,7 +307,8 @@ def _parse_cell(column: str, cell: str, row: int, problems: _Problems) -> Any:
             raise _Bad("invalid_gst", "gst_rate: enter a GST percentage from 0 to 40, such as 5.")
         return Decimal(cell)
     if column == "stock_qty":
-        return _whole(column, cell, 0, MAX_NUMBER) if cell else None
+        # The same ceiling as a stock adjustment, so any exported stock can be imported back.
+        return _whole(column, cell, 0, MAX_STOCK) if cell else None
     if column == "is_active":
         if not cell:
             raise _empty_cell(column)
