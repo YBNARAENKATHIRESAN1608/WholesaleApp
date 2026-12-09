@@ -47,7 +47,17 @@ def get_current_user(principal: Principal = Depends(authenticate)) -> Principal:
     return principal
 
 
-def require_admin(principal: Principal = Depends(get_current_user)) -> Principal:
+def require_admin_role(principal: Principal = Depends(authenticate)) -> Principal:
+    """The role check alone. A non-admin is refused here, before any must-change gate."""
     if principal.role != "admin":
         raise ApiError(403, "Admin access required", "admin_required")
+    return principal
+
+
+def require_admin(
+    principal: Principal = Depends(require_admin_role),  # first: role before password state
+    _current: Principal = Depends(get_current_user),  # then: an admin's temporary password
+) -> Principal:
+    """Admin-only routes. A member is refused as admin_required whatever their password state, so
+    a temporary-password member is never sent to the panel's password screen (UAT item 7)."""
     return principal

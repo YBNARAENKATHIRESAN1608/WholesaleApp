@@ -159,6 +159,21 @@ describe("admin sign-in", () => {
     expect(fake.signOut).not.toHaveBeenCalled();
   });
 
+  it("refuses a member who still has a temporary password instead of offering the password screen", async () => {
+    // The server checks the role before the must-change gate on every /admin route (UAT item 7),
+    // so a temporary-password member gets admin_required, not password_change_required.
+    fetchMock.mockResolvedValue(json(403, { detail: "Admin access required", code: "admin_required" }));
+    const router = renderApp(["/login"], true);
+    await signInAs("ramesh", "Temp@12345");
+
+    expect(await screen.findByText(/This account cannot use the admin panel\./)).toBeInTheDocument();
+    expect(fake.signOut).toHaveBeenCalledWith({ scope: "local" });
+    expect(router.state.location.pathname).toBe("/login");
+    expect(screen.queryByRole("heading", { name: "Choose a new password" })).not.toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0][0]).toBe("http://api.test/admin/session");
+  });
+
   it("says the server cannot be reached when fetch rejects", async () => {
     fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
     renderApp(["/login"]);
