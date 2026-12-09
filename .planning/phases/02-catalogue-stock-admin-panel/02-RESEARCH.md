@@ -970,17 +970,21 @@ def paginate(db, stmt, p: PageParams, row_to_item) -> Page:
 | A9 | PG `ADD COLUMN … DEFAULT const NOT NULL` does not rewrite the table | 0003 | Irrelevant at 1 row |
 | A10 | en-IN Intl formatting yields `₹1,234.50` / lakh grouping | Pattern 11 | Cosmetic |
 
-## Open Questions
+## Open Questions (RESOLVED)
 
 1. **Widen `gst_rate` to 0–40 in migration 0003?**
    - What we know: the DB CHECK caps at 28 (verified), and current Indian slabs include 40% (secondary sources).
    - What's unclear: whether this wholesaler sells 40% goods (aerated drinks, pan masala).
    - Recommendation: include it in 0003 (one constraint swap, reversible in tests) and ask the owner at the package/migration approval checkpoint.
+   - RESOLVED: see 02-CONTEXT.md D-18 (GST range widened to 0–40 in migration 0003).
 2. **Media delivery: authenticated API route vs public Caddy file server.**
    - What we know: CONTEXT lists "served by Caddy" as the production *plan* under Claude's discretion, and the core value forbids unauthenticated viewing.
    - Recommendation: serve through `GET /media/...` behind auth (dev and prod alike; the walker covers it). Phase 5 may add Caddy `forward_auth` + `file_server` if load ever needs it. Confirm with the owner.
+   - RESOLVED: see 02-CONTEXT.md D-19 (images served only through the authenticated `GET /media/{image_id}/{size}` route).
 3. **Rate-limit policy for media.** Recommend a separate bucket (Pitfall 3); the planner picks the number.
+   - RESOLVED: see 02-CONTEXT.md D-20 (media routes get their own, higher rate limit; Plan 04 uses 1200/minute per client).
 4. **Playwright smoke test?** Recommend skipping it in Phase 2: browser download size and a live Supabase login make it slow and flaky. Cover the flow with Vitest (mocked supabase + fetch) and the human UAT at the end of the phase.
+   - RESOLVED: see 02-CONTEXT.md D-21 (no Playwright this phase; Vitest + Testing Library plus the end-of-phase human check; stock status rule out < moq, low <= threshold, else in stock).
 
 ## Environment Availability
 

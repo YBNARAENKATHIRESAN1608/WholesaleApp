@@ -75,18 +75,23 @@ Plans:
   3. An admin can create, edit and deactivate categories and sub-categories with a sort order. They can create and edit products, upload an image (resized on the server), and set stock, with every change recorded as a stock movement. They can import and export products as CSV, and bad rows are reported with row-level errors.
   4. Signed in as the demo member `ramesh`, the member catalogue API lists categories, then sub-categories, then products, in pages. The product detail shows name, SKU, images, unit and pack size, MOQ, quantity step, price ex-GST, MRP, GST rate and stock status. Searching a misspelling such as "basmti" finds Basmati Rice, and inactive items are hidden from the member but kept for old orders.
   5. An admin can save business details in settings (legal name, GSTIN, address, state code, invoice prefix and alert e-mail).
-**Plans:** 9 plans
+**Plans:** 14 plans
 
 Plans:
-- [ ] 02-01-PLAN.md — Settings tracer + migration 0003; owner approval of packages and live DB change; Pillow install; live upgrade to 0003 (wave 1)
-- [ ] 02-02-PLAN.md — Member/admin accounts API: create with one-time password, reset, deactivate/reactivate, D-03 guards, must-change walker, live ban/sign-out proof (wave 2)
-- [ ] 02-03-PLAN.md — Catalogue admin API (products, opening stock, stock adjustments + ledger, categories) and member catalogue API with "basmti" search (wave 3)
-- [ ] 02-04-PLAN.md — Product photos: raw-body upload, Pillow resize/clean, up to 5 with reorder/remove, authenticated /media route with its own rate limit (wave 4)
-- [ ] 02-05-PLAN.md — CSV export/import: Excel-friendly UTF-8 BOM, dry run, row-level errors, all-or-nothing apply (wave 5)
-- [ ] 02-06-PLAN.md — Admin panel scaffold (approved npm pins), Supabase sign-in, admin gate, forced password change, shell, toasts, dialogs, session expiry (wave 2)
-- [ ] 02-07-PLAN.md — Admin panel Members screens (list, create, one-time password, reset, deactivate) and Settings screen (wave 3)
-- [ ] 02-08-PLAN.md — Admin panel Products list, product form, stock card, adjust-stock dialog and history (wave 4)
-- [ ] 02-09-PLAN.md — Admin panel Import/Export, product photos and Categories screens (wave 5)
+- [ ] 02-01-PLAN.md — Settings tracer + migration 0003; record the owner's 2026-12-09 approval; Pillow install; live upgrade to 0003 (wave 1)
+- [ ] 02-02-PLAN.md — Accounts API: create with one-time password, reset, deactivate/reactivate, D-03 guards, must-change walker, live ban/sign-out proof (wave 2)
+- [ ] 02-03-PLAN.md — Catalogue admin API (products, opening stock, stock ledger, categories) and member catalogue API with "basmti" search (wave 3)
+- [ ] 02-04-PLAN.md — Product photos: raw-body upload, Pillow resize/clean, up to 5, authenticated /media route with its own rate limit (wave 4)
+- [ ] 02-05-PLAN.md — CSV export/import: UTF-8 BOM, dry run, row-level errors, all-or-nothing, lossless apostrophes (wave 5)
+- [ ] 02-06-PLAN.md — Admin panel sign-in tracer: approved pins only, Supabase login, admin gate, member refused (wave 2)
+- [ ] 02-07-PLAN.md — Shared form components, toasts, forced password change (wave 3)
+- [ ] 02-08-PLAN.md — Full office shell, confirm dialog, INR/date formats, test helpers (wave 4)
+- [ ] 02-09-PLAN.md — Session expiry, unsaved-changes guard, secret scan, lint rules, local run setup (wave 5)
+- [ ] 02-10-PLAN.md — Shared list components and the Members list (wave 6)
+- [ ] 02-11-PLAN.md — Member account form (one-time password, reset, deactivate, reactivate) and Settings (wave 7)
+- [ ] 02-12-PLAN.md — Products list and product form (wave 8)
+- [ ] 02-13-PLAN.md — Stock adjustment, stock history and product photos (wave 9)
+- [ ] 02-14-PLAN.md — Import/Export and Categories screens (wave 10)
 **UI hint**: yes
 
 ### Phase 3: Member App, Cart, Checkout & Orders

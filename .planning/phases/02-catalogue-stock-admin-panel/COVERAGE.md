@@ -4,19 +4,19 @@
 
 | capability | decision | reason |
 |---|---|---|
-| supabase.auth.admin.create_user | INTEGRATE | POST /admin/members creates member and admin accounts (Plan 02) |
-| supabase.auth.admin.update_user_password | INTEGRATE | Password reset and orphan adoption (Plan 02) |
+| supabase.auth.admin.create_user | INTEGRATE | POST /admin/members creates member and admin accounts (Plan 02-02) |
+| supabase.auth.admin.update_user_password | INTEGRATE | Password reset and orphan adoption (Plan 02-02) |
 | supabase.auth.admin.update_user_ban | INTEGRATE | Deactivate bans and reactivate unbans the user (Plan 02, D-14) |
-| supabase.auth.admin.delete_user | INTEGRATE | Compensation when a create fails after the auth user exists (Plan 02) |
+| supabase.auth.admin.delete_user | INTEGRATE | Compensation when a create fails after the auth user exists (Plan 02-02) |
 | supabase.auth.admin.list_users | INTEGRATE | find_user_id for orphan adoption (Plan 02; existing adapter) |
 | supabase.auth.admin.get_user | OPT-OUT | not needed: profiles table holds account data; lookup by e-mail uses list_users |
-| supabase.auth.admin.sign_out_user | OPT-OUT | not offered by Supabase; replaced by password grant with the new temporary password plus logout scope=global (Plan 02) |
+| supabase.auth.admin.sign_out_user | OPT-OUT | not offered by Supabase; replaced by password grant with the new temporary password plus logout scope=global (Plan 02-02) |
 | supabase.auth.admin.invite_or_generate_link | OPT-OUT | explicitly out of scope: members have no e-mail; the owner creates accounts |
-| supabase.auth.token.password_grant | INTEGRATE | Admin panel sign-in via supabase-js (Plan 06); server-side session revoke after reset (Plan 02) |
-| supabase.auth.token.refresh | INTEGRATE | supabase-js autoRefreshToken and one refreshSession retry on 401 (Plan 06) |
-| supabase.auth.logout | INTEGRATE | Panel sign-out scope=local (Plan 06); scope=global after an admin reset (Plan 02) |
-| supabase.auth.session_storage | INTEGRATE | supabase-js session kept in sessionStorage under wholesale-admin-auth (Plan 06) |
-| supabase.auth.on_auth_state_change | INTEGRATE | Panel drops to the login page on SIGNED_OUT (Plan 06) |
+| supabase.auth.token.password_grant | INTEGRATE | Admin panel sign-in via supabase-js (Plan 02-06); server-side session revoke after reset (Plan 02-02) |
+| supabase.auth.token.refresh | INTEGRATE | supabase-js autoRefreshToken and one refreshSession retry on 401 (Plan 02-06) |
+| supabase.auth.logout | INTEGRATE | Panel sign-out scope=local (Plan 02-06); scope=global after an admin reset (Plan 02-02) |
+| supabase.auth.session_storage | INTEGRATE | supabase-js session kept in sessionStorage under wholesale-admin-auth (Plan 02-06) |
+| supabase.auth.on_auth_state_change | INTEGRATE | Panel drops to the login page on SIGNED_OUT (Plan 02-06) |
 | supabase.auth.get_user | OPT-OUT | not needed: the backend verifies JWTs locally against JWKS; the panel asks GET /admin/session |
 | supabase.auth.signup | OPT-OUT | explicitly out of scope: no public sign-up (AUTH-01); stays disabled and checked live |
 | supabase.auth.otp_magic_link | OPT-OUT | explicitly out of scope: username and password only |
