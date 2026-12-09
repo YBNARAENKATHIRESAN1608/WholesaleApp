@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 2
 current_phase_name: Catalogue, Stock & Admin Panel
 status: executing
-stopped_at: Completed 02-01-PLAN.md
-last_updated: "2026-12-09T08:05:58.135Z"
+stopped_at: Completed 02-02-PLAN.md
+last_updated: "2026-12-09T08:21:27.168Z"
 last_activity: 2026-12-09
 last_activity_desc: Phase 2 execution started
-state_head: 19033ec7fbd1143f518c4762709261576892610f
+state_head: 8c8010f7dbfef48b0b8f4c89677daba1a0d1cc68
 progress:
   total_phases: 5
   completed_phases: 1
   total_plans: 17
-  completed_plans: 4
+  completed_plans: 5
   percent: 20
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-08)
 ## Current Position
 
 Phase: 2 (Catalogue, Stock & Admin Panel) — EXECUTING
-Plan: 2 of 14
+Plan: 3 of 14
 Status: Ready to execute
 Last activity: 2026-12-09 — Phase 2 execution started
 
@@ -60,6 +60,7 @@ Progress: [██░░░░░░░░] 20%
 | Phase 1 P02 | 1 session | 3 tasks | 16 files |
 | Phase 1 P03 | 1 session | 3 tasks | 14 files |
 | Phase 2 P01 | 8 min | 3 tasks | 14 files |
+| Phase 02 P02 | 25min | 3 tasks | 12 files |
 
 ## Accumulated Context
 
@@ -84,6 +85,9 @@ Recent decisions affecting current work:
 - [Phase 1]: Webhook fails closed: unset secret, missing or wrong signature give 401; 1 MiB body cap checked before and while reading
 - [Phase 2]: 02-01: payment timeout default is 10 minutes (range 10..1440), low-stock default 10, per the owner's 2026-12-09 reply
 - [Phase 2]: 02-01: migration 0003 applied to live public schema by upgrade only (profiles_oid 17706 unchanged); Pillow 13.0.0 is the only new Python package; audit.record adds rows with session.add only so the caller's commit is atomic
+- [Phase 02]: Temporary passwords are returned once with no-store and never logged or audited; audit details hold username and role only
+- [Phase 02]: Guarded account changes lock active admin rows first and the target second (one lock order, no deadlock)
+- [Phase 02]: build_auth_admin accepts an optional shared httpx client so check_supabase runs the production adapter in offline tests
 
 ### Pending Todos
 
@@ -108,6 +112,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-09T08:05:57.756Z
-Stopped at: Completed 02-01-PLAN.md
+Last session: 2026-12-09T08:21:26.790Z
+Stopped at: Completed 02-02-PLAN.md
 Resume file: None

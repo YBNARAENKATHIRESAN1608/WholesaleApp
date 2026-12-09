@@ -8,11 +8,11 @@
 
 ### Authentication & Accounts
 
-- [ ] **AUTH-01**: Admin can create a member account with a username, a temporary password and business details (name, contact, phone, GSTIN, address, state). There is no public sign-up path.
+- [x] **AUTH-01**: Admin can create a member account with a username, a temporary password and business details (name, contact, phone, GSTIN, address, state). There is no public sign-up path.
 - [ ] **AUTH-02**: A member can log in with a username and password. The username maps to the Supabase email `username@members.invalid`.
 - [x] **AUTH-03**: A member with a temporary password is forced to set a new password (at least 10 characters) before any other API works. After that the temporary password no longer works.
-- [ ] **AUTH-04**: Admin can deactivate a member, which blocks login and every API call immediately.
-- [ ] **AUTH-05**: Admin can reset a member's password, which sets a new temporary password and forces a change again.
+- [x] **AUTH-04**: Admin can deactivate a member, which blocks login and every API call immediately.
+- [x] **AUTH-05**: Admin can reset a member's password, which sets a new temporary password and forces a change again.
 - [ ] **AUTH-06**: The member app stays signed in between launches. The session is held in secure device storage (Keychain or Keystore).
 - [ ] **AUTH-07**: Admin users log into the admin panel with the same login system, and only accounts with the admin role are admitted.
 
@@ -151,11 +151,11 @@
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| AUTH-01 | Phase 2 | Pending |
+| AUTH-01 | Phase 2 | Complete |
 | AUTH-02 | Phase 3 | Pending |
 | AUTH-03 | Phase 1 | Complete |
-| AUTH-04 | Phase 2 | Pending |
-| AUTH-05 | Phase 2 | Pending |
+| AUTH-04 | Phase 2 | Complete |
+| AUTH-05 | Phase 2 | Complete |
 | AUTH-06 | Phase 3 | Pending |
 | AUTH-07 | Phase 2 | Pending |
 | SEC-01 | Phase 1 | Complete |
