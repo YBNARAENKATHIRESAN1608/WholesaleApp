@@ -29,23 +29,23 @@
 
 ### Catalogue
 
-- [ ] **CAT-01**: A member can browse categories, then sub-categories, then products.
-- [ ] **CAT-02**: A member can view a product's details:
+- [x] **CAT-01**: A member can browse categories, then sub-categories, then products.
+- [x] **CAT-02**: A member can view a product's details:
   - name and SKU
   - images and description
   - unit and pack size
   - MOQ and quantity step
   - price ex-GST, MRP and GST rate
   - stock status
-- [ ] **CAT-03**: A member can search products by name or SKU with typo tolerance (pg_trgm) and filter by category. Lists are paged.
-- [ ] **CAT-04**: Inactive products and categories are hidden from members but kept for historical orders.
-- [ ] **CAT-05**: Admin can create, edit and deactivate categories and sub-categories, with sort order.
-- [ ] **CAT-06**: Admin can create, edit and deactivate products, and upload images. Images are resized on the server.
+- [x] **CAT-03**: A member can search products by name or SKU with typo tolerance (pg_trgm) and filter by category. Lists are paged.
+- [x] **CAT-04**: Inactive products and categories are hidden from members but kept for historical orders.
+- [x] **CAT-05**: Admin can create, edit and deactivate categories and sub-categories, with sort order.
+- [x] **CAT-06**: Admin can create, edit and deactivate products, and upload images. Images are resized on the server.
 - [ ] **CAT-07**: Admin can bulk import and export products as CSV, with row-level validation errors reported.
 
 ### Stock
 
-- [ ] **STK-01**: Admin can set each product's stock quantity, and every change is recorded as a stock movement.
+- [x] **STK-01**: Admin can set each product's stock quantity, and every change is recorded as a stock movement.
 - [ ] **STK-02**: A member sees "out of stock" and cannot add or order more than the available stock.
 - [ ] **STK-03**: Placing an order reserves (decrements) stock atomically under a row lock, so two members can't both buy the last units. Cancelling an order restores the stock.
 
@@ -166,14 +166,14 @@
 | SEC-06 | Phase 5 | Pending |
 | SEC-07 | Phase 5 | Pending |
 | SEC-08 | Phase 1 | Complete |
-| CAT-01 | Phase 2 | Pending |
-| CAT-02 | Phase 2 | Pending |
-| CAT-03 | Phase 2 | Pending |
-| CAT-04 | Phase 2 | Pending |
-| CAT-05 | Phase 2 | Pending |
-| CAT-06 | Phase 2 | Pending |
+| CAT-01 | Phase 2 | Complete |
+| CAT-02 | Phase 2 | Complete |
+| CAT-03 | Phase 2 | Complete |
+| CAT-04 | Phase 2 | Complete |
+| CAT-05 | Phase 2 | Complete |
+| CAT-06 | Phase 2 | Complete |
 | CAT-07 | Phase 2 | Pending |
-| STK-01 | Phase 2 | Pending |
+| STK-01 | Phase 2 | Complete |
 | STK-02 | Phase 3 | Pending |
 | STK-03 | Phase 3 | Pending |
 | CART-01 | Phase 3 | Pending |
