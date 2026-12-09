@@ -1,4 +1,5 @@
 import { useId, type ReactNode } from "react";
+import { ErrorState } from "./ErrorState";
 import { Skeleton } from "./Skeleton";
 
 export interface Column<T> {
@@ -27,6 +28,13 @@ interface DataTableProps<T> {
   loading?: boolean;
   /** Reloading while rows are already on screen (paging): the rows stay at 60% opacity. */
   fetching?: boolean;
+  /** The load failed: the table is replaced by an ErrorState with a retry button. */
+  error?: boolean;
+  onRetry?: () => void;
+  /** What the list holds, in plural, for the error text: "members". */
+  things?: string;
+  /** Shown instead of the table when there are no rows (not while loading). */
+  emptyState?: ReactNode;
   /** Visually hidden, read by screen readers, and the place focus goes when the page changes. */
   caption: string;
   /** The accessible name of the scrolling region. Defaults to the caption. */
@@ -84,12 +92,19 @@ export function DataTable<T>({
   onSortChange,
   loading = false,
   fetching = false,
+  error = false,
+  onRetry,
+  things = "the list",
+  emptyState,
   caption,
   regionLabel,
   captionId,
 }: DataTableProps<T>) {
   const generatedId = useId();
   const busy = loading || fetching;
+
+  if (error) return <ErrorState things={things} onRetry={() => onRetry?.()} />;
+  if (!loading && rows.length === 0 && emptyState) return <>{emptyState}</>;
 
   return (
     <div className="table-region" role="region" aria-label={regionLabel ?? caption} tabIndex={0}>

@@ -1051,3 +1051,53 @@ a {
   align-items: center;
   gap: var(--space-sm);
 }
+
+/* ---------- Lists: filter bar, empty and error states ---------- */
+
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-md);
+}
+
+.filter-search {
+  flex: 1 1 280px;
+  max-width: 400px;
+}
+
+.filter-select {
+  flex: 0 1 200px;
+}
+
+@media (max-width: 640px) {
+  .filter-search {
+    flex-basis: 100%;
+    max-width: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .filter-select {
+    flex-basis: 100%;
+  }
+}
+
+.state-box {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-sm);
+  padding: var(--space-2xl) var(--space-lg);
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  text-align: center;
+}
+
+.state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-sm);
+  margin-top: var(--space-sm);
+}

@@ -3,7 +3,10 @@ import { useEffect } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useAuth } from "../../auth/AuthProvider";
 import { Badge } from "../../components/Badge";
+import { Button } from "../../components/Button";
 import { CellText, DataTable, type Column } from "../../components/DataTable";
+import { EmptyState } from "../../components/EmptyState";
+import { FilterBar } from "../../components/FilterBar";
 import { PageHeader } from "../../components/PageHeader";
 import { Pagination } from "../../components/Pagination";
 import { formatDateTime } from "../../lib/format";
@@ -13,6 +16,7 @@ import {
   memberKeys,
   type MemberListParams,
   type MemberOut,
+  type MemberRole,
   type MemberSort,
 } from "./api";
 
@@ -27,11 +31,32 @@ const SORTS: readonly MemberSort[] = [
   "-created_at",
 ];
 
+const TYPE_OPTIONS = [
+  { value: "", label: "All" },
+  { value: "member", label: "Members" },
+  { value: "admin", label: "Admins" },
+];
+const STATUS_OPTIONS = [
+  { value: "", label: "All" },
+  { value: "active", label: "Active" },
+  { value: "deactivated", label: "Deactivated" },
+];
+
+/** A value from the address bar, or "" when it is not one of the known choices. */
+function known(value: string | null, options: { value: string }[]): string {
+  return options.some((option) => option.value === value) ? (value as string) : "";
+}
+
 /** List state lives in the address bar (UI-SPEC), so refresh, back and forward all work. */
 function readParams(search: URLSearchParams): MemberListParams {
   const page = Number.parseInt(search.get("page") ?? "", 10);
   const sort = search.get("sort");
+  const type = known(search.get("type"), TYPE_OPTIONS);
+  const status = known(search.get("status"), STATUS_OPTIONS);
   return {
+    q: search.get("q")?.trim() || undefined,
+    role: type === "" ? undefined : (type as MemberRole),
+    is_active: status === "" ? undefined : status === "active",
     sort: SORTS.includes(sort as MemberSort) ? (sort as MemberSort) : DEFAULT_SORT,
     page: Number.isInteger(page) && page >= 1 ? page : 1,
     page_size: PAGE_SIZE,
@@ -58,6 +83,14 @@ export function MembersListPage() {
     }
     setSearchParams(next, { replace });
   }
+
+  const filterValues = {
+    search: searchParams.get("q") ?? "",
+    type: known(searchParams.get("type"), TYPE_OPTIONS),
+    status: known(searchParams.get("status"), STATUS_OPTIONS),
+  };
+  const filtersActive = params.q !== undefined || params.role !== undefined || params.is_active !== undefined;
+  const clearFilters = () => update({ q: null, type: null, status: null, page: null });
 
   const total = query.data?.total ?? 0;
   const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE));
@@ -148,6 +181,20 @@ export function MembersListPage() {
           </Link>
         }
       />
+      <FilterBar
+        search={filterValues.search}
+        placeholder="Search by username, business or phone"
+        selects={[
+          { name: "type", label: "Account type", options: TYPE_OPTIONS, value: filterValues.type },
+          { name: "status", label: "Status", options: STATUS_OPTIONS, value: filterValues.status },
+        ]}
+        onChange={(name, value) =>
+          name === "search"
+            ? update({ q: value, page: null }, true)
+            : update({ [name]: value, page: null })
+        }
+        onClear={clearFilters}
+      />
       <DataTable
         caption="Members"
         regionLabel="Members table"
@@ -156,6 +203,32 @@ export function MembersListPage() {
         getRowKey={(row) => row.id}
         sort={params.sort ?? DEFAULT_SORT}
         onSortChange={(sort) => update({ sort: sort === DEFAULT_SORT ? null : sort, page: null })}
+        things="members"
+        error={query.isError}
+        onRetry={() => void query.refetch()}
+        emptyState={
+          filtersActive ? (
+            <EmptyState
+              heading="No members found"
+              body="Try a different name, or clear the filters."
+              actions={
+                <Button variant="secondary" onClick={clearFilters}>
+                  Clear filters
+                </Button>
+              }
+            />
+          ) : (
+            <EmptyState
+              heading="No retailers yet"
+              body="Add a member so a shop can sign in and order."
+              actions={
+                <Link to="/members/new" className="button button-primary">
+                  Add member
+                </Link>
+              }
+            />
+          )
+        }
         loading={query.isPending}
         fetching={query.isFetching && !query.isPending}
       />
