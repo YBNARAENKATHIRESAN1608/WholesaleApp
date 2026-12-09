@@ -1,19 +1,19 @@
 ---
 gsd_state_version: "1.0"
-current_phase: 1
-current_phase_name: Foundation & Secure API Core
-status: executing
-stopped_at: Roadmap created; ready to plan Phase 1
-last_updated: "2026-12-08T16:19:08.427Z"
-last_activity: 2026-12-08
-last_activity_desc: Phase 1 execution started
-state_head: 96394fee46ab75432f4a00f7b510d47499af5b5b
+current_phase: 2
+current_phase_name: Catalogue, Stock & Admin Panel
+status: planning
+stopped_at: Phase 1 complete, ready to plan Phase 2
+last_updated: "2026-12-09T00:08:32.731Z"
+last_activity: 2026-12-09
+last_activity_desc: Phase 1 complete, transitioned to Phase 2
+state_head: ed557203e3eb0519d57c6745efc6ff333bfb9251
 progress:
   total_phases: 5
-  completed_phases: 0
+  completed_phases: 1
   total_plans: 3
-  completed_plans: 0
-  percent: 0
+  completed_plans: 3
+  percent: 20
 ---
 
 # Project State
@@ -27,17 +27,17 @@ See: .planning/PROJECT.md (updated 2026-12-08)
 
 ## Current Position
 
-Phase: 1 (Foundation & Secure API Core) — EXECUTING
-Plan: 1 of 3
-Status: Executing Phase 1
-Last activity: 2026-12-08 — Phase 1 execution started
+Phase: 2 — Catalogue, Stock & Admin Panel
+Plan: Not started
+Status: Ready to plan
+Last activity: 2026-12-09 — Phase 1 complete, transitioned to Phase 2
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [██░░░░░░░░] 20%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 0
+- Total plans completed: 3
 - Average duration: - min
 - Total execution time: 0.0 hours
 
@@ -45,13 +45,20 @@ Progress: [░░░░░░░░░░] 0%
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
-| - | - | - | - |
+| 1 | 3 | - | - |
 
 **Recent Trend:**
 - Last 5 plans: none yet
 - Trend: -
 
 *Updated after each plan completion*
+**Per-Plan Metrics:**
+
+| Plan | Duration | Tasks | Files |
+|------|----------|-------|-------|
+| Phase 01 P01 | 1 session | 3 tasks | 39 files |
+| Phase 1 P02 | 1 session | 3 tasks | 16 files |
+| Phase 1 P03 | 1 session | 3 tasks | 14 files |
 
 ## Accumulated Context
 
@@ -65,6 +72,15 @@ Recent decisions affecting current work:
 - [Roadmap]: The audit-log write helper is built in Phase 2 so every admin change is logged from then on. The browse screen (ADM-03) closes in Phase 4.
 - [Roadmap]: The `/home` contract is fixed in Phase 3 with empty promo arrays. Phase 4 fills the promotions in (PRM-03).
 - [Roadmap]: Phases are built against mock auth, Razorpay test mode and fake push and e-mail clients. Real-key wiring is a checkpoint, not a blocker.
+- [Phase 01]: ENV defaults to production; production refuses AUTH_MODE=local (fail-closed)
+- [Phase 01]: Custom RemoteJWKSProvider: 600s cache cap, 60s unknown-kid cooldown, single-flight, failure cooldown, refreshing reset in finally
+- [Phase 01]: Revision 0001 frozen and applied live; downgrades refused for every non-test_ schema
+- [Phase 1]: 01-02: 0001 stays frozen; 16 remaining tables arrive in migration 0002 with its own _lock_down; pg_trgm in extensions schema
+- [Phase 1]: 01-02: seed writes PENDING password line (fsynced) before creating the auth account; --reset-password recovers a lost one; seed refuses ENV=production
+- [Phase 1]: POST /me/password lives on its own router outside the must-change gate but behind authenticate; password changed in the auth backend first, flag cleared only afterwards
+- [Phase 1]: Default rate limit is one per-client bucket across all routes (slowapi application_limits), enforced by AppWideSlowAPIMiddleware because stock SlowAPIMiddleware exempts include_router routes on FastAPI 0.165
+- [Phase 1]: Route walkers use fastapi.routing.iter_route_contexts since app.routes holds lazy included routers on FastAPI 0.165
+- [Phase 1]: Webhook fails closed: unset secret, missing or wrong signature give 401; 1 MiB body cap checked before and while reading
 
 ### Pending Todos
 
@@ -89,6 +105,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-08
-Stopped at: Roadmap created; ready to plan Phase 1
+Last session: 2026-12-08T17:43:24.186Z
+Stopped at: Phase 1 complete, ready to plan Phase 2
 Resume file: None

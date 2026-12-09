@@ -1,0 +1,139 @@
+"""Rate limiting (SEC-05).
+
+* A per-client limit on every request (``RATE_LIMIT_DEFAULT``), enforced by slowapi.
+* A stricter per-user limit on ``POST /me/password`` (``RATE_LIMIT_PASSWORD``).
+
+Keys use the socket peer address only. Trusting X-Forwarded-For from the Caddy reverse proxy
+is a Phase 5 deployment setting; until then every client behind a proxy shares one bucket.
+
+Known limits, accepted for now (IN-02, single worker):
+
+* ``RATE_LIMIT_STORAGE_URI=memory://`` keeps the counters inside one process. The API must run
+  as ONE uvicorn worker (the default); N workers would give every client N times the limits.
+  Before scaling out, switch to a shared store (for example Redis, which needs a newly approved
+  package) in Phase 5.
+* The password-route key is ``<client IP>:<user id>``, so a token holder gets a fresh 5/minute
+  budget from every source address. Keying on the user id alone is the Phase 5 follow-up, done
+  together with the trusted-proxy setting above.
+
+Failure policy (WR-03): an invalid rate string is refused by Settings at startup. When the
+limit storage itself fails (for example a future Redis store that is down), requests FAIL
+CLOSED with ``503 {"code": "rate_limit_unavailable"}``, because serving without throttling
+would reopen password guessing and request floods. The single exception is the liveness probe
+``GET /health``, which answers 200 so the process is not restarted for a storage outage it
+cannot fix. Each failure is logged once per request at ERROR with the exception class only.
+"""
+
+from __future__ import annotations
+
+import logging
+
+from fastapi import Depends, Request
+from fastapi.responses import JSONResponse
+from limits import parse
+from limits.storage import storage_from_string
+from limits.strategies import MovingWindowRateLimiter
+from slowapi import Limiter
+from slowapi.errors import RateLimitExceeded
+from slowapi.middleware import SlowAPIMiddleware
+from slowapi.util import get_remote_address
+
+from app.core.auth import authenticate
+from app.core.config import Settings
+from app.core.errors import ApiError
+from app.services.profiles import Principal
+
+logger = logging.getLogger(__name__)
+
+# Paths that still answer when the limit storage is down (fail open for liveness only).
+LIVENESS_PATHS = frozenset({"/health"})
+
+
+def _limits_unavailable() -> JSONResponse:
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "Rate limiting unavailable", "code": "rate_limit_unavailable"},
+    )
+
+
+def build_limiter(settings: Settings) -> Limiter:
+    # An application-wide limit (one bucket per client across all routes), not slowapi's
+    # per-route default_limits: those are keyed by URL, so varying a path parameter would
+    # hand an attacker a fresh budget per URL. key_style="url" keeps slowapi from skipping
+    # requests whose endpoint it cannot name (see AppWideSlowAPIMiddleware).
+    return Limiter(
+        key_func=get_remote_address,
+        application_limits=[settings.RATE_LIMIT_DEFAULT],
+        key_style="url",
+        storage_uri=settings.RATE_LIMIT_STORAGE_URI,
+        headers_enabled=False,
+    )
+
+
+class AppWideSlowAPIMiddleware(SlowAPIMiddleware):
+    """SlowAPIMiddleware that checks every request.
+
+    The stock middleware looks the endpoint up in ``app.routes`` and exempts the request when
+    it finds none. FastAPI 0.165 keeps routes added with ``include_router`` lazy, so the stock
+    lookup finds nothing for them and would silently disable rate limiting.
+    """
+
+    async def dispatch(self, request, call_next):
+        limiter: Limiter = request.app.state.limiter
+        if (
+            not limiter.enabled
+            or not limiter._auto_check
+            or getattr(request.state, "_rate_limiting_complete", False)
+        ):
+            return await call_next(request)
+        # slowapi's own check hands ANY exception to the RateLimitExceeded handler, which
+        # crashes with a 500 on anything else; the two cases are told apart here instead.
+        try:
+            limiter._check_request_limit(request, None, True)
+        except RateLimitExceeded as exc:
+            return rate_limit_exceeded_handler(request, exc)
+        except Exception as exc:  # noqa: BLE001 - storage or configuration failure
+            logger.error(
+                "Rate limit check failed (%s) on %s %s",
+                type(exc).__name__,
+                request.method,
+                request.url.path,
+            )
+            if request.url.path in LIVENESS_PATHS:
+                return await call_next(request)
+            return _limits_unavailable()
+        return await call_next(request)
+
+
+def rate_limit_exceeded_handler(_request: Request, exc: Exception) -> JSONResponse:
+    assert isinstance(exc, RateLimitExceeded)  # noqa: S101 - registered for it only
+    return JSONResponse(
+        status_code=429, content={"detail": "Too many requests", "code": "rate_limited"}
+    )
+
+
+class PasswordRateLimiter:
+    """Moving-window limiter for the password-change route."""
+
+    def __init__(self, settings: Settings) -> None:
+        storage = storage_from_string(settings.RATE_LIMIT_STORAGE_URI)
+        self._strategy = MovingWindowRateLimiter(storage)
+        self._item = parse(settings.RATE_LIMIT_PASSWORD)
+
+    def hit(self, key: str) -> bool:
+        """Record an attempt; False when the key is over its limit."""
+        return self._strategy.hit(self._item, key)
+
+
+def enforce_password_rate_limit(
+    request: Request, principal: Principal = Depends(authenticate)
+) -> None:
+    # IN-02: per IP and user, in this process only; see the module docstring.
+    host = request.client.host if request.client else "unknown"
+    try:
+        allowed = request.app.state.password_limiter.hit(f"{host}:{principal.user_id}")
+    except Exception as exc:  # noqa: BLE001 - fail closed, see the module docstring
+        logger.error("Password rate limit check failed (%s)", type(exc).__name__)
+        raise ApiError(503, "Rate limiting unavailable", "rate_limit_unavailable") from None
+    if not allowed:
+        raise ApiError(429, "Too many requests", "rate_limited")

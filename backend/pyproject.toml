@@ -1,0 +1,24 @@
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+markers = ["db: needs a real Postgres (DATABASE_URL or TEST_DATABASE_URL)"]
+addopts = "-ra"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+src = ["."]
+extend-exclude = [".venv", ".local_keys", ".local_auth"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]
+# One product per line keeps the prototype table readable.
+"app/seed/data.py" = ["E501"]
+# Migration helpers interpolate only module constants and literal table names.
+"alembic/versions/*.py" = ["S608"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends", "fastapi.security.HTTPBearer"]

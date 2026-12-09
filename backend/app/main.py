@@ -1,0 +1,97 @@
+"""Application factory.
+
+Run with: backend/.venv/Scripts/python -m uvicorn app.main:create_app --factory --app-dir backend
+There is no module-level app instance, so importing this module never reads settings.
+"""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from slowapi.errors import RateLimitExceeded
+from sqlalchemy.orm import sessionmaker
+
+from app.core.auth import get_current_user, require_admin
+from app.core.config import Settings, get_settings
+from app.core.db import make_engine
+from app.core.errors import UnhandledErrorMiddleware, register_error_handlers
+from app.core.logging import configure_logging
+from app.core.ratelimit import (
+    AppWideSlowAPIMiddleware,
+    PasswordRateLimiter,
+    build_limiter,
+    rate_limit_exceeded_handler,
+)
+from app.core.tokens import TokenVerifier, build_token_verifier
+from app.routers import admin, health, me, webhooks
+from app.services.auth_admin import AuthAdmin, build_auth_admin
+
+# The only routes that answer without a login. A test pins this set; adding to it is a
+# deliberate, reviewed decision.
+PUBLIC_ROUTES = frozenset({("GET", "/health"), ("POST", "/webhooks/razorpay")})
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    token_verifier: TokenVerifier | None = None,
+    auth_admin: AuthAdmin | None = None,
+) -> FastAPI:
+    settings = settings or get_settings()
+
+    configure_logging(settings.LOG_LEVEL)
+
+    # Fail closed: ENV defaults to production, so docs exist only when ENV is explicitly
+    # development or test.
+    if settings.is_production:
+        app = FastAPI(
+            title="Wholesale API",
+            debug=False,
+            docs_url=None,
+            redoc_url=None,
+            openapi_url=None,
+        )
+    else:
+        app = FastAPI(title="Wholesale API", debug=False)
+
+    app.state.settings = settings
+    app.state.token_verifier = token_verifier or build_token_verifier(settings)
+    app.state.auth_admin = auth_admin or build_auth_admin(settings)
+    if settings.DATABASE_URL:
+        app.state.engine = make_engine(settings.DATABASE_URL, settings.DB_SCHEMA)
+        app.state.sessionmaker = sessionmaker(app.state.engine, expire_on_commit=False)
+
+    register_error_handlers(app)
+
+    app.state.limiter = build_limiter(settings)
+    app.state.password_limiter = PasswordRateLimiter(settings)
+    app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
+
+    # Public: the liveness probe, and the Razorpay webhook (authenticated by HMAC signature).
+    app.include_router(health.router)
+    app.include_router(webhooks.router)
+
+    # Deny by default: every member router mounts under this parent.
+    protected = APIRouter(dependencies=[Depends(get_current_user)])
+    protected.include_router(me.router)
+    protected.include_router(admin.router, dependencies=[Depends(require_admin)])
+    app.include_router(protected)
+
+    # Authenticated, but allowed while a temporary password is still in place.
+    app.include_router(me.password_router)
+
+    app.add_middleware(AppWideSlowAPIMiddleware)
+    # Just inside CORS: an unexpected error becomes the generic 500 body with CORS headers.
+    app.add_middleware(UnhandledErrorMiddleware)
+    # Added last, so it is the outermost layer: 401, 429 and 500 responses still carry CORS
+    # headers for the admin origin, and preflights never reach authentication.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[settings.ADMIN_ORIGIN],
+        allow_credentials=False,
+        allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+        allow_headers=["Authorization", "Content-Type"],
+        max_age=600,
+    )
+
+    return app

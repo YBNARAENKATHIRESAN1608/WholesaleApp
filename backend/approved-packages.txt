@@ -1,0 +1,16 @@
+# Approved by the user on 2026-12-08 (reply: yes) after reviewing each PyPI page and source repo.
+# Any new direct dependency needs a fresh approval before install.
+fastapi
+uvicorn
+sqlalchemy
+alembic
+psycopg
+psycopg-binary
+pydantic-settings
+pyjwt
+cryptography
+httpx
+slowapi
+limits
+pytest
+ruff
