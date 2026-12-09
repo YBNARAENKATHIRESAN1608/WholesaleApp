@@ -6,6 +6,7 @@ import { LoginPage } from "./auth/LoginPage";
 import { AppShell } from "./components/AppShell";
 import { MemberFormPage } from "./pages/members/MemberFormPage";
 import { MembersListPage } from "./pages/members/MembersListPage";
+import { SettingsPage } from "./pages/settings/SettingsPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 
 /** /change-password is only for an admin the server has told to replace a temporary password. */
@@ -39,6 +40,7 @@ export const routes: RouteObject[] = [
       { path: "members", element: <MembersListPage /> },
       { path: "members/new", element: <MemberFormPage /> },
       { path: "members/:memberId", element: <MemberFormPage /> },
+      { path: "settings", element: <SettingsPage /> },
       { path: "*", element: <NotFoundPage /> },
     ],
   },
