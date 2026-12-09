@@ -76,3 +76,5 @@ The payment timeout default is 10 minutes (the allowed range is 10 to 1440 minut
 `fsevents@2.3.3` is a transitive, **optional, macOS-only** dependency of the owner-approved `vite@8.3.8`. The lockfile marks it `optional: true`, `os: ["darwin"]`. It is not installed on this Windows PC, and installs run with `--ignore-scripts`, so its install script never runs here.
 
 The owner approved the 21 pins together with their transitive dependencies ("1.yes for all"). The install-script exception list is a stricter, self-imposed project check, so adding this named exception does not widen what the owner approved. It is added to `ALLOWED_INSTALL_SCRIPTS` in `admin/scripts/check-approved.mjs`, with this justification. Any other install-script package still stops the build.
+
+**Owner confirmation:** the owner approved this exception explicitly on 2026-12-09, after being told what fsevents is. Verbatim reply: `a`, choosing option "a) Yes, add it".
