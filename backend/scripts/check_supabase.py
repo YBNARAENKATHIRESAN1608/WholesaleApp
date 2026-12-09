@@ -15,6 +15,7 @@ import secrets
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from uuid import UUID
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
@@ -29,6 +30,7 @@ from app.core.db import make_engine  # noqa: E402
 from app.core.dbsecurity import lockdown_violations  # noqa: E402
 from app.core.tokens import InvalidTokenError, build_token_verifier  # noqa: E402
 from app.models import Base  # noqa: E402
+from app.services.auth_admin import AuthAdminError, build_auth_admin  # noqa: E402
 
 TIMEOUT = 10
 LOCKED_TABLES = ("profiles", "products", "orders")
@@ -243,6 +245,80 @@ class Checker:
             except (CheckFailed, httpx.HTTPError):
                 pass
 
+    def _password_grant(self, email: str, password: str) -> httpx.Response:
+        return self.client.post(
+            f"{self.base}/auth/v1/token",
+            params={"grant_type": "password"},
+            headers=self._anon(),
+            json={"email": email, "password": password},
+        )
+
+    def ban_and_global_signout(self) -> None:
+        """Assumptions A1 and A2 of Phase 2, proven on the live project with a temporary user:
+
+        a banned user cannot sign in, lifting the ban lets them in again, and after a global
+        sign-out the refresh token from that earlier session is refused.
+        """
+        service = self._service()
+        self._sweep_smoke_users(service)  # leftovers of an earlier, interrupted run
+        email = f"smoke-{secrets.token_hex(4)}@members.invalid"
+        password = secrets.token_urlsafe(18)
+        try:
+            created = self.client.post(
+                f"{self.base}/auth/v1/admin/users",
+                headers=service,
+                json={
+                    "email": email,
+                    "password": password,
+                    "email_confirm": True,
+                    "app_metadata": {SMOKE_MARKER: True},
+                },
+            )
+            if not created.is_success:
+                raise CheckFailed(
+                    f"creating the temporary user returned HTTP {created.status_code}"
+                )
+            try:
+                user_id = UUID(str(created.json()["id"]))
+            except (ValueError, KeyError, TypeError):
+                raise CheckFailed("the temporary user came back with an unexpected body") from None
+
+            admin = build_auth_admin(self.settings, self.client)
+            try:
+                admin.set_banned(user_id, True)
+                banned = self._password_grant(email, password)
+                if banned.is_success:
+                    raise CheckFailed("a banned user could still sign in")
+
+                admin.set_banned(user_id, False)
+                allowed = self._password_grant(email, password)
+                if allowed.status_code != 200:
+                    raise CheckFailed(
+                        f"sign-in after lifting the ban returned HTTP {allowed.status_code}"
+                    )
+                try:
+                    refresh_token = allowed.json()["refresh_token"]
+                except (ValueError, KeyError, TypeError):
+                    raise CheckFailed("sign-in came back without a refresh token") from None
+
+                admin.revoke_all_sessions(user_id, email, password)
+            except AuthAdminError as exc:
+                raise CheckFailed(f"auth admin call failed: {exc}") from None
+
+            refreshed = self.client.post(
+                f"{self.base}/auth/v1/token",
+                params={"grant_type": "refresh_token"},
+                headers=self._anon(),
+                json={"refresh_token": refresh_token},
+            )
+            if refreshed.is_success:
+                raise CheckFailed("a refresh token survived the global sign-out")
+        finally:
+            try:
+                self._sweep_smoke_users(service)
+            except (CheckFailed, httpx.HTTPError):
+                pass
+
     def smoke_users_cleaned(self) -> None:
         """No temporary user may survive real_token (a second sweep, then a recount)."""
         service = self._service()
@@ -325,6 +401,7 @@ def main() -> int:
     checker.run("anonymous_signin_disabled", checker.anonymous_signin_disabled)
     checker.run("admin_api", checker.admin_api)
     checker.run("real_token", checker.real_token)
+    checker.run("ban_and_global_signout", checker.ban_and_global_signout)
     checker.run("smoke_users_cleaned", checker.smoke_users_cleaned)
     checker.run("postgrest_locked", checker.postgrest_locked)
     checker.run("db_lockdown", checker.db_lockdown)

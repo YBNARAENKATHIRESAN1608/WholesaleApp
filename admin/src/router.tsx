@@ -1,0 +1,56 @@
+import type { ReactNode } from "react";
+import { Navigate, type RouteObject } from "react-router";
+import { ChangePasswordPage } from "./auth/ChangePasswordPage";
+import { CheckingSignIn, RequireAdmin, useAuth } from "./auth/AuthProvider";
+import { LoginPage } from "./auth/LoginPage";
+import { AppShell } from "./components/AppShell";
+import { CategoriesPage } from "./pages/categories/CategoriesPage";
+import { ImportExportPage } from "./pages/import-export/ImportExportPage";
+import { MemberFormPage } from "./pages/members/MemberFormPage";
+import { MembersListPage } from "./pages/members/MembersListPage";
+import { ProductFormPage } from "./pages/products/ProductFormPage";
+import { ProductsListPage } from "./pages/products/ProductsListPage";
+import { SettingsPage } from "./pages/settings/SettingsPage";
+import { NotFoundPage } from "./pages/NotFoundPage";
+
+/** /change-password is only for an admin the server has told to replace a temporary password. */
+function RequirePasswordChange({ children }: { children: ReactNode }) {
+  const { status } = useAuth();
+  if (status === "checking") return <CheckingSignIn />;
+  if (status === "signed-out") return <Navigate to="/login" replace />;
+  if (status === "admin") return <Navigate to="/products" replace />;
+  return <>{children}</>;
+}
+
+export const routes: RouteObject[] = [
+  { path: "/login", element: <LoginPage /> },
+  {
+    path: "/change-password",
+    element: (
+      <RequirePasswordChange>
+        <ChangePasswordPage />
+      </RequirePasswordChange>
+    ),
+  },
+  {
+    path: "/",
+    element: (
+      <RequireAdmin>
+        <AppShell />
+      </RequireAdmin>
+    ),
+    children: [
+      { index: true, element: <Navigate to="/products" replace /> },
+      { path: "products", element: <ProductsListPage /> },
+      { path: "products/new", element: <ProductFormPage /> },
+      { path: "products/:productId", element: <ProductFormPage /> },
+      { path: "categories", element: <CategoriesPage /> },
+      { path: "members", element: <MembersListPage /> },
+      { path: "members/new", element: <MemberFormPage /> },
+      { path: "members/:memberId", element: <MemberFormPage /> },
+      { path: "import-export", element: <ImportExportPage /> },
+      { path: "settings", element: <SettingsPage /> },
+      { path: "*", element: <NotFoundPage /> },
+    ],
+  },
+];

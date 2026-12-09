@@ -64,6 +64,20 @@ class AuthAdmin(Protocol):
         """Sign out every session of the token's user except the token's own session."""
         ...
 
+    def delete_user(self, user_id: UUID) -> None:
+        """Remove the account (used to undo a half-finished create). A missing user is an error
+        locally and a no-op on Supabase, where a 404 means "already gone"."""
+        ...
+
+    def revoke_all_sessions(self, user_id: UUID, email: str, password: str) -> None:
+        """Sign every session of ``user_id`` out. Supabase has no admin "sign out user by id", so
+        this signs in with the account's current (new temporary) password and signs out globally."""
+        ...
+
+    def set_banned(self, user_id: UUID, banned: bool) -> None:
+        """Block (or allow again) sign-in and token refresh for the account at the auth backend."""
+        ...
+
 
 # ---- local (offline) -----------------------------------------------------------------------
 
@@ -145,6 +159,8 @@ class LocalAuthAdmin:
         if user_id is None:
             return None
         user = data["users"][user_id]
+        if user.get("banned"):
+            return None  # Supabase refuses a banned user's sign-in; so does the local store
         candidate = _hash_password(password, bytes.fromhex(user["salt"]))
         if hmac.compare_digest(candidate, bytes.fromhex(user["hash"])):
             return UUID(user_id)
@@ -153,11 +169,33 @@ class LocalAuthAdmin:
     def revoke_other_sessions(self, access_token: str) -> None:
         """Nothing to revoke: local-mode tokens are stateless and there are no refresh tokens."""
 
+    def delete_user(self, user_id: UUID) -> None:
+        with self._lock:
+            data = self._read()
+            if data["users"].pop(str(user_id), None) is None:
+                raise AuthAdminError("User not found")
+            self._write(data)
+
+    def set_banned(self, user_id: UUID, banned: bool) -> None:
+        with self._lock:
+            data = self._read()
+            user = data["users"].get(str(user_id))
+            if user is None:
+                raise AuthAdminError("User not found")
+            user["banned"] = banned
+            self._write(data)
+
+    def revoke_all_sessions(self, user_id: UUID, email: str, password: str) -> None:
+        """Local tokens are stateless, so there is nothing to revoke once the sign-in checks out."""
+        if self.verify_password(email, password) != user_id:
+            raise AuthAdminError("Sign-in for session revoke failed")
+
 
 # ---- Supabase ------------------------------------------------------------------------------
 
 _PAGE_SIZE = 200
 _MAX_PAGES = 1000
+BAN_FOREVER = "876000h"  # about 100 years; Supabase has no "permanent" ban
 
 
 def _key_headers(key: str) -> dict[str, str]:
@@ -310,6 +348,61 @@ class SupabaseAuthAdmin:
         """
         self._logout(access_token, "others")
 
+    def delete_user(self, user_id: UUID) -> None:
+        """``DELETE /auth/v1/admin/users/{id}``; a 404 means the user is already gone."""
+        template = "/auth/v1/admin/users/{id}"
+        response = self._request("DELETE", f"/auth/v1/admin/users/{user_id}", template)
+        if response.status_code == 404:
+            return
+        if not response.is_success:
+            raise self._fail("DELETE", template, response.status_code)
+
+    def set_banned(self, user_id: UUID, banned: bool) -> None:
+        """``PUT /auth/v1/admin/users/{id}`` with a ban duration (about 100 years) or ``none``."""
+        template = "/auth/v1/admin/users/{id}"
+        response = self._request(
+            "PUT",
+            f"/auth/v1/admin/users/{user_id}",
+            template,
+            json={"ban_duration": BAN_FOREVER if banned else "none"},
+        )
+        if not response.is_success:
+            raise self._fail("PUT", template, response.status_code)
+
+    def revoke_all_sessions(self, user_id: UUID, email: str, password: str) -> None:
+        """Sign in as the account (anon key), then ``POST /auth/v1/logout?scope=global``.
+
+        Supabase offers no admin "sign out user by id", and sign-out always acts on the session of
+        the token it is called with; scope ``global`` revokes the refresh tokens of every session
+        of that user. Access tokens already issued stay valid until they expire.
+        """
+        template = "/auth/v1/token?grant_type=password"
+        response = self._request(
+            "POST",
+            "/auth/v1/token",
+            template,
+            headers=self._anon_headers(template),
+            params={"grant_type": "password"},
+            json={"email": email, "password": password},
+        )
+        if response.status_code == 400:
+            raise AuthAdminError(f"POST {template} refused the credentials")
+        if response.status_code == 429:
+            raise AuthAdminRateLimited(f"POST {template} was rate limited")
+        if not response.is_success:
+            raise self._fail("POST", template, response.status_code)
+        try:
+            body = response.json()
+            signed_in = UUID(body["user"]["id"])
+            access_token = body["access_token"]
+        except (KeyError, ValueError, TypeError):
+            raise AuthAdminError(f"POST {template} returned an unexpected body") from None
+        if signed_in != user_id:
+            raise AuthAdminError("Signed-in account does not match")
+        if not isinstance(access_token, str) or not access_token:
+            raise AuthAdminError(f"POST {template} returned an unexpected body")
+        self._logout(access_token, "global")
+
     def _logout(self, access_token: str, scope: str) -> None:
         template = f"/auth/v1/logout?scope={scope}"
         response = self._request(
@@ -356,7 +449,9 @@ def _safe_message(response: httpx.Response) -> str:
     return " ".join(str(body.get(k, "")) for k in ("msg", "message", "error_code")).lower()
 
 
-def build_auth_admin(settings: Settings) -> AuthAdmin:
+def build_auth_admin(settings: Settings, client: httpx.Client | None = None) -> AuthAdmin:
+    """The adapter for ``settings.AUTH_MODE``. ``client`` lets a script or test share its own
+    HTTP client (for example one on a mock transport) with the Supabase adapter."""
     if settings.AUTH_MODE == "local":
         return LocalAuthAdmin(settings.LOCAL_AUTH_STORE_PATH)
     key = settings.SUPABASE_SERVICE_ROLE_KEY
@@ -372,5 +467,8 @@ def build_auth_admin(settings: Settings) -> AuthAdmin:
             "the current password with a real sign-in (see backend/.env.example)"
         )
     return SupabaseAuthAdmin(
-        settings.SUPABASE_URL or "", key.get_secret_value(), anon_key=anon.get_secret_value()
+        settings.SUPABASE_URL or "",
+        key.get_secret_value(),
+        client,
+        anon_key=anon.get_secret_value(),
     )

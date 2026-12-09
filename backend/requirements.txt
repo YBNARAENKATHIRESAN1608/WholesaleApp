@@ -9,3 +9,4 @@ cryptography==50.0.2
 httpx==0.29.0
 slowapi==0.1.10
 limits==5.8.0
+pillow==13.0.0

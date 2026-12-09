@@ -1,19 +1,19 @@
 ---
 gsd_state_version: "1.0"
-current_phase: 2
-current_phase_name: Catalogue, Stock & Admin Panel
+current_phase: 3
+current_phase_name: Member App, Cart, Checkout & Orders
 status: planning
-stopped_at: Phase 1 complete, ready to plan Phase 2
-last_updated: "2026-12-09T00:08:32.731Z"
-last_activity: 2026-12-09
-last_activity_desc: Phase 1 complete, transitioned to Phase 2
-state_head: ed557203e3eb0519d57c6745efc6ff333bfb9251
+stopped_at: Phase 2 complete, ready to plan Phase 3
+last_updated: "2026-12-09T19:20:36.490Z"
+last_activity: 2026-12-10
+last_activity_desc: Phase 2 complete, transitioned to Phase 3
+state_head: cca5ea40771af4ca2da682ffe331a2dd8e6de49e
 progress:
   total_phases: 5
-  completed_phases: 1
-  total_plans: 3
-  completed_plans: 3
-  percent: 20
+  completed_phases: 2
+  total_plans: 17
+  completed_plans: 17
+  percent: 40
 ---
 
 # Project State
@@ -23,21 +23,21 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-08)
 
 **Core value:** Approved retailers can place correct bulk orders from their phones. Nobody without a valid login can see or call anything.
-**Current focus:** Phase 1 — Foundation & Secure API Core
+**Current focus:** Phase 2 — Catalogue, Stock & Admin Panel
 
 ## Current Position
 
-Phase: 2 — Catalogue, Stock & Admin Panel
+Phase: 3 — Member App, Cart, Checkout & Orders
 Plan: Not started
 Status: Ready to plan
-Last activity: 2026-12-09 — Phase 1 complete, transitioned to Phase 2
+Last activity: 2026-12-10 — Phase 2 complete, transitioned to Phase 3
 
-Progress: [██░░░░░░░░] 20%
+Progress: [████░░░░░░] 40%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 3
+- Total plans completed: 17
 - Average duration: - min
 - Total execution time: 0.0 hours
 
@@ -46,6 +46,7 @@ Progress: [██░░░░░░░░] 20%
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
 | 1 | 3 | - | - |
+| 2 | 14 | - | - |
 
 **Recent Trend:**
 - Last 5 plans: none yet
@@ -59,6 +60,20 @@ Progress: [██░░░░░░░░] 20%
 | Phase 01 P01 | 1 session | 3 tasks | 39 files |
 | Phase 1 P02 | 1 session | 3 tasks | 16 files |
 | Phase 1 P03 | 1 session | 3 tasks | 14 files |
+| Phase 2 P01 | 8 min | 3 tasks | 14 files |
+| Phase 02 P02 | 25min | 3 tasks | 12 files |
+| Phase 2 P03 | 55min | 3 tasks | 8 files |
+| Phase 2 P04 | 1 session | 3 tasks | 10 files |
+| Phase 02 P05 | 75min | 2 tasks | 6 files |
+| Phase 02 P06 | 25min | 2 tasks | 15 files |
+| Phase 2 P07 | 20min | 2 tasks | 16 files |
+| Phase 02 P08 | 25min | 2 tasks | 17 files |
+| Phase 02 P09 | 35min | 3 tasks | 12 files |
+| Phase 02 P10 | 40min | 2 tasks | 15 files |
+| Phase 2 P11 | 55min | 3 tasks | 16 files |
+| Phase 02 P12 | 60min | 2 tasks | 16 files |
+| Phase 02 P13 | 15min | 3 tasks | 14 files |
+| Phase 02 P14 | 16 min | 2 tasks | 11 files |
 
 ## Accumulated Context
 
@@ -81,6 +96,31 @@ Recent decisions affecting current work:
 - [Phase 1]: Default rate limit is one per-client bucket across all routes (slowapi application_limits), enforced by AppWideSlowAPIMiddleware because stock SlowAPIMiddleware exempts include_router routes on FastAPI 0.165
 - [Phase 1]: Route walkers use fastapi.routing.iter_route_contexts since app.routes holds lazy included routers on FastAPI 0.165
 - [Phase 1]: Webhook fails closed: unset secret, missing or wrong signature give 401; 1 MiB body cap checked before and while reading
+- [Phase 2]: 02-01: payment timeout default is 10 minutes (range 10..1440), low-stock default 10, per the owner's 2026-12-09 reply
+- [Phase 2]: 02-01: migration 0003 applied to live public schema by upgrade only (profiles_oid 17706 unchanged); Pillow 13.0.0 is the only new Python package; audit.record adds rows with session.add only so the caller's commit is atomic
+- [Phase 02]: Temporary passwords are returned once with no-store and never logged or audited; audit details hold username and role only
+- [Phase 02]: Guarded account changes lock active admin rows first and the target second (one lock order, no deadlock)
+- [Phase 02]: build_auth_admin accepts an optional shared httpx client so check_supabase runs the production adapter in offline tests
+- [Phase 2]: 02-03: member and admin product search applies word_similarity >= 0.5 explicitly (pg_trgm <% at 0.6 rejects 'basmti'); wildcard terms use ILIKE only; no session GUC
+- [Phase 2]: 02-03: stock_qty changes only via create_product opening stock (admin_set) and adjust_stock (row lock, ledger, audit); PATCH /admin/products rejects stock_qty
+- [Phase 2]: Plan 02-04: route-level max_body_size on photo upload is 8 MiB + 1 MiB so read_capped_body still returns image_too_large for ordinary oversize files
+- [Phase 2]: Plan 02-04: /media uses its own per-client rate bucket (RATE_LIMIT_MEDIA, 1200/minute) checked before auth and failing closed; it never consumes the app-wide bucket
+- [Phase 02]: Product CSV: apply always re-checks the uploaded bytes and imports all-or-nothing in one transaction; blank stock_qty keeps stock
+- [Phase 02]: Product CSV export writes one leading apostrophe on formula-looking or apostrophe-leading text cells; import strips exactly one
+- [Phase 02]: 02-06: admin session in sessionStorage via supabase-js; panel admits only after GET /admin/session 200; fsevents install-script exception approved by owner (macOS-only optional vite dep)
+- [Phase 2]: 02-07: ToastProvider wraps the router inside AuthProvider; useToast throws outside a provider
+- [Phase 2]: 02-07: password length limit checked in UTF-8 bytes (API limit 72) with wording '72 characters'; all password fields cleared after any failure
+- [Phase 02]: 02-08: ConfirmDialog is controlled (open/pending); useConfirm is ask-and-answer only. Dates built from formatToParts with fixed month names. Drawer sidebar is inert when closed.
+- [Phase 02]: 02-09: session-expired listeners get a retry function; with a dirty form the dialog re-signs in and repeats the save once, otherwise /login with notice
+- [Phase 02]: 02-09: check-secrets counts sb_secret_ only with 8+ key chars after it (supabase-js contains the bare prefix)
+- [Phase 02]: Members list state (search, type, status, sort, page) lives in the address bar; unknown values fall back to defaults and the page size is always sent as 25
+- [Phase 02]: DataTable shows ErrorState on error and the emptyState element when there are no rows; Pagination moves focus to the table caption on a page change
+- [Phase 02]: Extra test routes replace the real screen with the same path in renderRoutes
+- [Phase 02]: 02-12: Low/Out of stock helper line sits under the filter bar, not inside the Stock field, to keep the filter row aligned
+- [Phase 02]: 02-12: Category select re-applies its saved value once options load (a select cannot hold a value without an option)
+- [Phase 02]: 02-13: Stock adjustments refetch the product detail (server bumps updated_at); photo changes patch the cache in place so the changed-elsewhere check stays exact
+- [Phase 02]: 02-13: ImageUpload does type, 8 MB and free-slot checks and returns {accepted, refused, skipped}; uploads run one at a time
+- [Phase 02]: 02-14: Hiding a category asks for confirmation only when an existing visible category is switched off; a tab-separated CSV gets the same browser-side message as a semicolon one
 
 ### Pending Todos
 
@@ -105,6 +145,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-08T17:43:24.186Z
-Stopped at: Phase 1 complete, ready to plan Phase 2
-Resume file: None
+Last session: 2026-12-09T16:18:01.758Z
+Stopped at: Phase 2 complete, ready to plan Phase 3
+Resume file: .planning/phases/02-catalogue-stock-admin-panel/02-VERIFICATION.md

@@ -8,13 +8,14 @@
 
 ### Authentication & Accounts
 
-- [ ] **AUTH-01**: Admin can create a member account with a username, a temporary password and business details (name, contact, phone, GSTIN, address, state). There is no public sign-up path.
+- [x] **AUTH-01**: Admin can create a member account with a username, a temporary password and business details (name, contact, phone, GSTIN, address, state). There is no public sign-up path.
 - [ ] **AUTH-02**: A member can log in with a username and password. The username maps to the Supabase email `username@members.invalid`.
 - [x] **AUTH-03**: A member with a temporary password is forced to set a new password (at least 10 characters) before any other API works. After that the temporary password no longer works.
-- [ ] **AUTH-04**: Admin can deactivate a member, which blocks login and every API call immediately.
-- [ ] **AUTH-05**: Admin can reset a member's password, which sets a new temporary password and forces a change again.
+- [x] **AUTH-04**: Admin can deactivate a member, which blocks login and every API call immediately.
+- [x] **AUTH-05**: Admin can reset a member's password, which sets a new temporary password and forces a change again.
 - [ ] **AUTH-06**: The member app stays signed in between launches. The session is held in secure device storage (Keychain or Keystore).
-- [ ] **AUTH-07**: Admin users log into the admin panel with the same login system, and only accounts with the admin role are admitted.
+- [x] **AUTH-07**: Admin users log into the admin panel with the same login system, and only accounts with the admin role are admitted.
+- [ ] **AUTH-08**: A new retailer can request an account from the member app: business name, contact, phone, e-mail (required), optional GSTIN, address, state, and a username and password they choose. The request grants no access. The person cannot sign in or see any catalogue data until an admin approves. Admins see pending requests on a Requests screen in the admin panel and can accept them, or reject them with an optional reason that the requester sees in the app; a rejected requester may apply again. On acceptance the retailer receives an e-mail and can sign in with the password they chose. The public request endpoint is rate-limited and spam-protected. Admins can still add members directly, and admin or staff accounts can only be created by an admin, never by request.
 
 ### Security
 
@@ -29,23 +30,23 @@
 
 ### Catalogue
 
-- [ ] **CAT-01**: A member can browse categories, then sub-categories, then products.
-- [ ] **CAT-02**: A member can view a product's details:
+- [x] **CAT-01**: A member can browse categories, then sub-categories, then products.
+- [x] **CAT-02**: A member can view a product's details:
   - name and SKU
   - images and description
   - unit and pack size
   - MOQ and quantity step
   - price ex-GST, MRP and GST rate
   - stock status
-- [ ] **CAT-03**: A member can search products by name or SKU with typo tolerance (pg_trgm) and filter by category. Lists are paged.
-- [ ] **CAT-04**: Inactive products and categories are hidden from members but kept for historical orders.
-- [ ] **CAT-05**: Admin can create, edit and deactivate categories and sub-categories, with sort order.
-- [ ] **CAT-06**: Admin can create, edit and deactivate products, and upload images. Images are resized on the server.
-- [ ] **CAT-07**: Admin can bulk import and export products as CSV, with row-level validation errors reported.
+- [x] **CAT-03**: A member can search products by name or SKU with typo tolerance (pg_trgm) and filter by category. Lists are paged.
+- [x] **CAT-04**: Inactive products and categories are hidden from members but kept for historical orders.
+- [x] **CAT-05**: Admin can create, edit and deactivate categories and sub-categories, with sort order.
+- [x] **CAT-06**: Admin can create, edit and deactivate products, and upload images. Images are resized on the server.
+- [x] **CAT-07**: Admin can bulk import and export products as CSV, with row-level validation errors reported.
 
 ### Stock
 
-- [ ] **STK-01**: Admin can set each product's stock quantity, and every change is recorded as a stock movement.
+- [x] **STK-01**: Admin can set each product's stock quantity, and every change is recorded as a stock movement.
 - [ ] **STK-02**: A member sees "out of stock" and cannot add or order more than the available stock.
 - [ ] **STK-03**: Placing an order reserves (decrements) stock atomically under a row lock, so two members can't both buy the last units. Cancelling an order restores the stock.
 
@@ -71,10 +72,11 @@
 - [ ] **PAY-02**: An order is marked `paid` only after the backend verifies the Razorpay signature or a signed webhook. Duplicate webhooks are ignored.
 - [ ] **PAY-03**: Payment status (pending, paid, failed, refunded) is visible to the member and the admin.
 - [ ] **PAY-04**: Admin can turn on "pay later on credit" for a member. It is off by default. Credit orders are recorded as unpaid for offline settlement.
+- [ ] **PAY-05**: An online-payment order that is still unpaid after the payment timeout (default 10 minutes, admin-editable in business settings) is cancelled automatically and its reserved stock is restored. Credit orders are exempt. A payment that arrives after the order expired is never silently accepted: it is recorded, flagged to the admin for refund or manual handling, and does not re-reserve stock.
 
 ### GST Invoices
 
-- [ ] **INV-01**: Admin can set business details in settings: legal name, GSTIN, address, state code and invoice prefix.
+- [x] **INV-01**: Admin can set business details in settings: legal name, GSTIN, address, state code and invoice prefix.
 - [ ] **INV-02**: A GST tax invoice PDF is generated for each paid order (or each confirmed credit order). It includes HSN codes, per-line GST, the amount in words, and CGST+SGST when the buyer's state matches the seller's, otherwise IGST.
 - [ ] **INV-03**: Invoice numbers are sequential with no gaps within each Indian financial year, for example `INV/2026-27/0001`.
 - [ ] **INV-04**: A member can download their own invoices from the app. Admin can download any invoice.
@@ -93,7 +95,7 @@
 ### Admin Panel
 
 - [ ] **ADM-01**: The dashboard shows orders today, pending orders, new orders and recent orders.
-- [ ] **ADM-02**: The admin panel is a custom React web app built from scratch. Shared table, form, filter, image-upload, dialog and toast components are used across all screens.
+- [x] **ADM-02**: The admin panel is a custom React web app built from scratch. Shared table, form, filter, image-upload, dialog and toast components are used across all screens.
 - [ ] **ADM-03**: Every admin change is written to an audit log (actor, action, entity, details, time), which admins can browse and filter.
 
 ### Member App UX
@@ -150,13 +152,13 @@
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| AUTH-01 | Phase 2 | Pending |
+| AUTH-01 | Phase 2 | Complete |
 | AUTH-02 | Phase 3 | Pending |
 | AUTH-03 | Phase 1 | Complete |
-| AUTH-04 | Phase 2 | Pending |
-| AUTH-05 | Phase 2 | Pending |
+| AUTH-04 | Phase 2 | Complete |
+| AUTH-05 | Phase 2 | Complete |
 | AUTH-06 | Phase 3 | Pending |
-| AUTH-07 | Phase 2 | Pending |
+| AUTH-07 | Phase 2 | Complete |
 | SEC-01 | Phase 1 | Complete |
 | SEC-02 | Phase 1 | Complete |
 | SEC-03 | Phase 3 | Pending |
@@ -165,20 +167,21 @@
 | SEC-06 | Phase 5 | Pending |
 | SEC-07 | Phase 5 | Pending |
 | SEC-08 | Phase 1 | Complete |
-| CAT-01 | Phase 2 | Pending |
-| CAT-02 | Phase 2 | Pending |
-| CAT-03 | Phase 2 | Pending |
-| CAT-04 | Phase 2 | Pending |
-| CAT-05 | Phase 2 | Pending |
-| CAT-06 | Phase 2 | Pending |
-| CAT-07 | Phase 2 | Pending |
-| STK-01 | Phase 2 | Pending |
+| CAT-01 | Phase 2 | Complete |
+| CAT-02 | Phase 2 | Complete |
+| CAT-03 | Phase 2 | Complete |
+| CAT-04 | Phase 2 | Complete |
+| CAT-05 | Phase 2 | Complete |
+| CAT-06 | Phase 2 | Complete |
+| CAT-07 | Phase 2 | Complete |
+| STK-01 | Phase 2 | Complete |
 | STK-02 | Phase 3 | Pending |
 | STK-03 | Phase 3 | Pending |
 | CART-01 | Phase 3 | Pending |
 | CART-02 | Phase 3 | Pending |
 | CART-03 | Phase 3 | Pending |
 | CART-04 | Phase 3 | Pending |
+| AUTH-08 | Phase 3 | Pending |
 | ORD-01 | Phase 3 | Pending |
 | ORD-02 | Phase 3 | Pending |
 | ORD-03 | Phase 3 | Pending |
@@ -189,7 +192,8 @@
 | PAY-02 | Phase 4 | Pending |
 | PAY-03 | Phase 4 | Pending |
 | PAY-04 | Phase 4 | Pending |
-| INV-01 | Phase 2 | Pending |
+| PAY-05 | Phase 4 | Pending |
+| INV-01 | Phase 2 | Complete |
 | INV-02 | Phase 4 | Pending |
 | INV-03 | Phase 4 | Pending |
 | INV-04 | Phase 4 | Pending |
@@ -199,7 +203,7 @@
 | NTF-01 | Phase 3 | Pending |
 | NTF-02 | Phase 3 | Pending |
 | ADM-01 | Phase 4 | Pending |
-| ADM-02 | Phase 2 | Pending |
+| ADM-02 | Phase 2 | Complete |
 | ADM-03 | Phase 4 | Pending |
 | APP-01 | Phase 3 | Pending |
 | APP-02 | Phase 3 | Pending |
@@ -210,8 +214,8 @@
 | OPS-04 | Phase 5 | Pending |
 
 **Coverage:**
-- v1 requirements: 58 total
-- Mapped to phases: 58 (Phase 1: 5, Phase 2: 14, Phase 3: 21, Phase 4: 12, Phase 5: 6)
+- v1 requirements: 60 total
+- Mapped to phases: 60 (Phase 1: 5, Phase 2: 14, Phase 3: 22, Phase 4: 13, Phase 5: 6)
 - Unmapped: 0
 
 ---

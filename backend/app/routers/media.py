@@ -1,0 +1,60 @@
+"""Authenticated photo delivery: GET /media/{image_id}/{thumb|full} (D-19).
+
+The URL carries only an image id, never a path. Any signed-in user may call it; a member also
+needs the photo's product to be visible to members, so a hidden product's photos answer 404.
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.responses import FileResponse
+from sqlalchemy.orm import Session
+
+from app.core.auth import get_current_user
+from app.core.db import get_db
+from app.core.errors import ApiError
+from app.models import Product, ProductImage
+from app.services import images
+from app.services.catalogue import member_visible_products
+from app.services.profiles import Principal
+
+router = APIRouter(tags=["media"])
+
+MEDIA_HEADERS = {
+    # One day only, so a removed or reordered photo is not cached for long.
+    "Cache-Control": "private, max-age=86400",
+    "X-Content-Type-Options": "nosniff",
+}
+
+
+def _not_found() -> ApiError:
+    return ApiError(404, "Not found", "not_found")
+
+
+@router.get("/media/{image_id}/{size}")
+def get_media(
+    image_id: UUID,
+    size: Literal["thumb", "full"],
+    request: Request,
+    principal: Principal = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> FileResponse:
+    row = db.get(ProductImage, image_id)
+    if row is None:
+        raise _not_found()
+    if principal.role != "admin":
+        visible = db.execute(
+            member_visible_products().where(Product.id == row.product_id).limit(1)
+        ).first()
+        if visible is None:
+            raise _not_found()
+    path = images.resolve_media_path(
+        request.app.state.settings.MEDIA_ROOT,
+        row.thumb_path if size == "thumb" else row.full_path,
+    )
+    if path is None:
+        raise _not_found()
+    return FileResponse(path, media_type="image/webp", headers=MEDIA_HEADERS)

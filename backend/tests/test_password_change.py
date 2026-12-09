@@ -51,6 +51,28 @@ def test_must_change_member_is_refused_everywhere_but_the_password_route(
     }
 
 
+def test_must_change_member_is_refused_on_admin_routes_but_can_still_change_the_password(
+    make_app, make_token, must_change_member
+):
+    """UAT item 7: the admin panel must refuse ramesh, not offer him its password screen."""
+    repo, user_id = must_change_member
+    app = make_app()
+    use_fake_repo(app, repo)
+    client = TestClient(app)
+    headers = _bearer(make_token(user_id))
+    for path in ("/admin/session", "/admin/settings", "/admin/members"):
+        response = client.get(path, headers=headers)
+        assert response.status_code == 403, path
+        assert response.json() == {"detail": "Admin access required", "code": "admin_required"}
+    assert repo.profiles[user_id].must_change_password is True
+
+    response = client.post("/me/password", json=_change(), headers=headers)
+    assert response.status_code == 204
+    assert repo.profiles[user_id].must_change_password is False
+    # Still a member after the change: /admin stays closed.
+    assert client.get("/admin/session", headers=headers).json()["code"] == "admin_required"
+
+
 @pytest.mark.parametrize("password", ["a" * 9, "a" * 71 + "é", "a" * 73, ""])
 def test_short_or_overlong_passwords_are_422(make_app, make_token, must_change_member, password):
     repo, user_id = must_change_member

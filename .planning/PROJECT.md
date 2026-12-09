@@ -100,6 +100,9 @@ Approved retailers can place correct bulk orders from their phones. Nobody witho
 | Contabo VPS hosting | Mentor's company provides it | — Pending |
 | Email + dashboard counter for new-order alerts | Free and simple | — Pending |
 | Prices exclude GST; stock reserved at order placement | Defaults until the mentor confirms | ⚠️ Revisit |
+| Invoice number format PREFIX/YY-YY/NNNN (e.g. INV/26-27/0001), prefix 1–5 chars, ≤16 chars total (GST Rule 46) | Owner choice 2026-12-09 | ✓ Decided |
+| Retailers may also request an account in the app; admin approves or rejects (with a reason, re-apply allowed); the retailer chooses their own password; an acceptance e-mail is sent; GSTIN is optional; admins can still add members directly; staff/admin accounts are created by an admin only | Owner decision 2026-12-09 (1a, 2b, 3a, 4a) | ✓ Decided (Phase 3) |
+| Unpaid online orders expire after a payment timeout (default 10 min) and release stock | Owner decision 2026-12-09, so abandoned checkouts never hold stock | ✓ Decided |
 
 ## Evolution
 

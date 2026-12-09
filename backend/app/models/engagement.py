@@ -115,6 +115,14 @@ class BusinessSettings(TimestampMixin, Base):
             "stock_reserve_at IN ('placement', 'confirmation')",
             name="ck_business_settings_stock_reserve_at",
         ),
+        CheckConstraint(
+            "low_stock_threshold BETWEEN 0 AND 100000",
+            name="ck_business_settings_low_stock_threshold_range",
+        ),
+        CheckConstraint(
+            "payment_timeout_minutes BETWEEN 10 AND 1440",
+            name="ck_business_settings_payment_timeout_minutes_range",
+        ),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -139,4 +147,10 @@ class BusinessSettings(TimestampMixin, Base):
     )
     delivery_charge: Mapped[Decimal] = mapped_column(
         Numeric(12, 2), nullable=False, server_default=text("0")
+    )
+    low_stock_threshold: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("10")
+    )
+    payment_timeout_minutes: Mapped[int] = mapped_column(
+        Integer, nullable=False, server_default=text("10")
     )

@@ -22,17 +22,20 @@ class ApiError(HTTPException):
         message: str,
         code: str,
         headers: dict[str, str] | None = None,
+        extra: dict | None = None,
     ) -> None:
         super().__init__(status_code=status_code, detail=message, headers=headers)
         self.message = message
         self.code = code
+        self.extra = extra
 
 
 async def _api_error_handler(_request: Request, exc: Exception) -> JSONResponse:
     assert isinstance(exc, ApiError)  # noqa: S101 - registered for ApiError only
     return JSONResponse(
         status_code=exc.status_code,
-        content={"detail": exc.message, "code": exc.code},
+        # ``detail`` and ``code`` go last, so extra body fields can never override them.
+        content={**(exc.extra or {}), "detail": exc.message, "code": exc.code},
         headers=exc.headers,
     )
 

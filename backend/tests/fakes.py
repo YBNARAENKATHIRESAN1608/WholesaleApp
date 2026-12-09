@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 from uuid import UUID
 
 from app.services.profiles import Principal, get_profile_repository
@@ -75,3 +77,46 @@ def add_profile(
 
 def use_fake_repo(app, repo: InMemoryProfileRepository) -> None:
     app.dependency_overrides[get_profile_repository] = lambda: repo
+
+
+class SpyAuthAdmin:
+    """Wraps a real (local) ``AuthAdmin``: records calls and fails chosen methods on demand.
+
+    ``calls`` holds ``"<method>:<user id or e-mail>"`` and never a password or a token.
+    ``fail`` maps a method name to an exception instance that is raised INSTEAD of forwarding
+    the call, for example ``{"update_password": AuthAdminError("boom")}``. Every Protocol method
+    is forwarded generically, so a method added to the Protocol is covered without edits here.
+    """
+
+    def __init__(self, inner: Any, fail: dict[str, Exception] | None = None) -> None:
+        self._inner = inner
+        self.calls: list[str] = []
+        self.fail: dict[str, Exception] = dict(fail or {})
+
+    def __getattr__(self, name: str) -> Callable[..., Any]:
+        target = getattr(self._inner, name)
+        if not callable(target):
+            return target
+
+        def spy(*args: Any, **kwargs: Any) -> Any:
+            # The first argument is a user id or an e-mail, except for revoke_other_sessions,
+            # whose first argument is an access token and is therefore never recorded.
+            label = "-" if name == "revoke_other_sessions" or not args else str(args[0])
+            self.calls.append(f"{name}:{label}")
+            if name in self.fail:
+                raise self.fail[name]
+            return target(*args, **kwargs)
+
+        return spy
+
+    def called(self, method: str) -> list[str]:
+        return [call for call in self.calls if call.startswith(f"{method}:")]
+
+
+__all__ = [
+    "FakeProfile",
+    "InMemoryProfileRepository",
+    "SpyAuthAdmin",
+    "add_profile",
+    "use_fake_repo",
+]

@@ -105,7 +105,18 @@ class Settings(BaseSettings):
 
     RATE_LIMIT_DEFAULT: str = "120/minute"
     RATE_LIMIT_PASSWORD: str = "5/minute"  # noqa: S105 (a rate, not a password)
+    RATE_LIMIT_MEDIA: str = "1200/minute"
     RATE_LIMIT_STORAGE_URI: str = "memory://"
+
+    # Product photos live here (relative: under backend/). Production: /data/media.
+    MEDIA_ROOT: Path = Path("media")
+    MEDIA_MAX_IMAGE_BYTES: int = 8 * 1024 * 1024
+
+    # Product CSV import limits (CAT-07).
+    CSV_MAX_BYTES: int = 2 * 1024 * 1024
+    CSV_MAX_ROWS: int = 5000
+    CSV_MAX_ERRORS: int = 200
+
     RAZORPAY_WEBHOOK_SECRET: SecretStr | None = None
     LOG_LEVEL: str = "INFO"
 
@@ -162,6 +173,17 @@ class Settings(BaseSettings):
             raise ValueError("RATE_LIMIT_PASSWORD must be one rate such as 5/minute")
         return value
 
+    @field_validator("RATE_LIMIT_MEDIA")
+    @classmethod
+    def _check_media_rate(cls, value: str) -> str:
+        try:
+            single = len(parse_many(value)) == 1
+        except ValueError:
+            single = False
+        if not single:
+            raise ValueError("RATE_LIMIT_MEDIA must be one rate such as 1200/minute")
+        return value
+
     @field_validator("JWKS_CACHE_TTL_SECONDS")
     @classmethod
     def _check_ttl(cls, value: int) -> int:
@@ -193,6 +215,10 @@ class Settings(BaseSettings):
         for name in ("LOCAL_JWKS_PATH", "LOCAL_PRIVATE_KEY_PATH", "LOCAL_AUTH_STORE_PATH"):
             path = Path(getattr(self, name))
             setattr(self, name, path if path.is_absolute() else (BACKEND_DIR / path).resolve())
+        media_root = Path(self.MEDIA_ROOT)
+        self.MEDIA_ROOT = (
+            media_root if media_root.is_absolute() else (BACKEND_DIR / media_root).resolve()
+        )
 
         # The seed passwords file must live outside the repository.
         seed_file = Path(os.path.expanduser(str(self.SEED_PASSWORDS_FILE))).resolve()

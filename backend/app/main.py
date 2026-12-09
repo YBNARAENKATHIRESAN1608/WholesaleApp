@@ -18,12 +18,25 @@ from app.core.errors import UnhandledErrorMiddleware, register_error_handlers
 from app.core.logging import configure_logging
 from app.core.ratelimit import (
     AppWideSlowAPIMiddleware,
+    MediaRateLimiter,
     PasswordRateLimiter,
     build_limiter,
     rate_limit_exceeded_handler,
 )
 from app.core.tokens import TokenVerifier, build_token_verifier
-from app.routers import admin, health, me, webhooks
+from app.routers import (
+    admin,
+    admin_catalogue,
+    admin_csv,
+    admin_images,
+    admin_members,
+    admin_settings,
+    catalogue,
+    health,
+    me,
+    media,
+    webhooks,
+)
 from app.services.auth_admin import AuthAdmin, build_auth_admin
 
 # The only routes that answer without a login. A test pins this set; adding to it is a
@@ -65,16 +78,31 @@ def create_app(
 
     app.state.limiter = build_limiter(settings)
     app.state.password_limiter = PasswordRateLimiter(settings)
+    app.state.media_limiter = MediaRateLimiter(settings)
     app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
 
     # Public: the liveness probe, and the Razorpay webhook (authenticated by HMAC signature).
     app.include_router(health.router)
     app.include_router(webhooks.router)
 
+    # Deny by default, admin side: every /admin router mounts under this parent. require_admin runs
+    # the role check before the must-change gate (it still depends on get_current_user), so a
+    # member gets 403 admin_required on any /admin route whatever their password state.
+    admin_only = APIRouter(dependencies=[Depends(require_admin)])
+    admin_only.include_router(admin.router)
+    admin_only.include_router(admin_settings.router)
+    admin_only.include_router(admin_members.router)
+    # Before admin_catalogue: /admin/products/export.csv must win over /admin/products/{id}.
+    admin_only.include_router(admin_csv.router)
+    admin_only.include_router(admin_catalogue.router)
+    admin_only.include_router(admin_images.router)
+    app.include_router(admin_only)
+
     # Deny by default: every member router mounts under this parent.
     protected = APIRouter(dependencies=[Depends(get_current_user)])
     protected.include_router(me.router)
-    protected.include_router(admin.router, dependencies=[Depends(require_admin)])
+    protected.include_router(catalogue.router)  # member routes: get_current_user only
+    protected.include_router(media.router)  # any signed-in user; members see visible products only
     app.include_router(protected)
 
     # Authenticated, but allowed while a temporary password is still in place.

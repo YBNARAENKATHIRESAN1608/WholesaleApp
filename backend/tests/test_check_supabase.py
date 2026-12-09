@@ -30,6 +30,15 @@ class FakeAuth:
         self.create_body = None  # None: a normal JSON body with the new id
         self.delete_status = 200
         self.deleted: list[str] = []
+        # Realistic sign-in, ban and sign-out behaviour for ban_and_global_signout. Off by
+        # default: the older tests rely on every password grant being refused.
+        self.realistic = False
+        self.enforce_ban = True
+        self.global_signout_works = True
+        self.passwords: dict[str, str] = {}
+        self.banned: dict[str, bool] = {}
+        self.access: dict[str, str] = {}
+        self.refresh: dict[str, str] = {}
 
     def add(self, email: str, marker: bool) -> str:
         user_id = str(uuid.uuid4())
@@ -43,6 +52,7 @@ class FakeAuth:
             body = json.loads(request.content)
             user_id = self.add(body["email"], marker=bool(body.get("app_metadata")))
             self.users[user_id]["app_metadata"] = body.get("app_metadata", {})
+            self.passwords[user_id] = body.get("password", "")
             if self.create_body is not None:
                 return httpx.Response(200, content=self.create_body)
             return httpx.Response(200, json=self.users[user_id])
@@ -57,9 +67,54 @@ class FakeAuth:
             self.deleted.append(user_id)
             self.users.pop(user_id, None)
             return httpx.Response(200)
+        if path.startswith("/auth/v1/admin/users/") and request.method == "PUT":
+            user_id = path.rsplit("/", 1)[1]
+            if user_id not in self.users:
+                return httpx.Response(404)
+            body = json.loads(request.content)
+            if "ban_duration" in body:
+                self.banned[user_id] = body["ban_duration"] != "none"
+            return httpx.Response(200, json=self.users[user_id])
         if path == "/auth/v1/token":
-            return httpx.Response(400, json={"error_code": "invalid_credentials"})
+            return self._token(request)
+        if path == "/auth/v1/logout" and request.method == "POST":
+            return self._logout(request)
         return httpx.Response(404)
+
+    def _session(self, user_id: str) -> httpx.Response:
+        n = len(self.access) + 1
+        access, refresh = f"access-{n}", f"refresh-{n}"
+        self.access[access] = user_id
+        self.refresh[refresh] = user_id
+        return httpx.Response(
+            200, json={"access_token": access, "refresh_token": refresh, "user": {"id": user_id}}
+        )
+
+    def _token(self, request: httpx.Request) -> httpx.Response:
+        refused = httpx.Response(400, json={"error_code": "invalid_credentials"})
+        if not self.realistic:
+            return refused
+        body = json.loads(request.content)
+        if request.url.params["grant_type"] == "refresh_token":
+            user_id = self.refresh.get(body.get("refresh_token", ""))
+            return self._session(user_id) if user_id else refused
+        for user_id, user in self.users.items():
+            if user["email"] == body.get("email") and self.passwords.get(user_id) == body.get(
+                "password"
+            ):
+                if self.banned.get(user_id) and self.enforce_ban:
+                    return refused
+                return self._session(user_id)
+        return refused
+
+    def _logout(self, request: httpx.Request) -> httpx.Response:
+        bearer = request.headers.get("authorization", "").removeprefix("Bearer ")
+        user_id = self.access.get(bearer)
+        if user_id is None:
+            return httpx.Response(401)
+        if request.url.params["scope"] == "global" and self.global_signout_works:
+            self.refresh = {t: u for t, u in self.refresh.items() if u != user_id}
+        return httpx.Response(204)
 
 
 @pytest.fixture
@@ -127,3 +182,57 @@ def test_a_failed_delete_is_reported(checker, script, fake):
 def test_main_runs_the_cleanup_check_after_real_token(script):
     source = SCRIPT.read_text(encoding="utf-8")
     assert source.index('"real_token"') < source.index('"smoke_users_cleaned"')
+
+
+# ---- ban_and_global_signout (Phase 2, plan 02-02) -------------------------------------------
+
+
+def test_ban_and_global_signout_passes_and_deletes_the_temporary_user(checker, fake):
+    fake.realistic = True
+    checker.ban_and_global_signout()
+    assert fake.users == {}
+    assert len(fake.deleted) == 1
+
+
+def test_ban_not_enforced_is_reported_and_the_user_is_still_deleted(checker, script, fake):
+    fake.realistic = True
+    fake.enforce_ban = False
+    with pytest.raises(script.CheckFailed, match="banned user could still sign in"):
+        checker.ban_and_global_signout()
+    assert fake.users == {}
+
+
+def test_a_refresh_token_that_survives_global_signout_is_reported(checker, script, fake):
+    fake.realistic = True
+    fake.global_signout_works = False
+    with pytest.raises(script.CheckFailed, match="refresh token survived"):
+        checker.ban_and_global_signout()
+    assert fake.users == {}
+
+
+def test_a_failed_ban_call_is_reported_without_secrets(checker, script, fake):
+    fake.realistic = True
+    original = fake.handler
+
+    def failing(request: httpx.Request) -> httpx.Response:
+        if request.method == "PUT":
+            return httpx.Response(500, text="secret-body-detail")
+        return original(request)
+
+    checker.client = httpx.Client(transport=httpx.MockTransport(failing))
+    with pytest.raises(script.CheckFailed) as info:
+        checker.ban_and_global_signout()
+    message = str(info.value)
+    assert "HTTP 500" in message
+    assert "secret-body-detail" not in message
+    assert "sb_secret_dummy" not in message
+    assert fake.users == {}
+
+
+def test_main_runs_the_ban_check_between_real_token_and_the_cleanup(script):
+    source = SCRIPT.read_text(encoding="utf-8")
+    assert (
+        source.index('"real_token"')
+        < source.index('"ban_and_global_signout"')
+        < source.index('"smoke_users_cleaned"')
+    )

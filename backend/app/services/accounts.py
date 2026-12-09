@@ -1,0 +1,427 @@
+"""Member and admin account administration (AUTH-01, AUTH-04, AUTH-05; D-01, D-02, D-03).
+
+Supabase Auth holds the credentials and Postgres holds the profile. The auth user id is the
+profile id, so the auth user is created first and every later step keeps the two consistent.
+A temporary password is returned to the caller and goes nowhere else: it is never logged and
+never passed to ``audit.record``.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import or_, select, text
+from sqlalchemy.orm import Session
+
+from app.core.errors import ApiError
+from app.core.pagination import Page, PageParams, like_escape, paginate, parse_sort
+from app.models import Profile
+from app.services import audit
+from app.services.auth_admin import (
+    AuthAdmin,
+    AuthAdminError,
+    AuthAdminUserExists,
+    AuthAdminWeakPassword,
+    member_email,
+)
+from app.services.gst_states import GSTIN_RE, state_name
+from app.services.passwords import generate_temporary_password
+from app.services.profiles import Principal
+
+logger = logging.getLogger(__name__)
+
+USERNAME_RE = re.compile(r"^[a-z0-9_.-]{3,32}$")
+MAX_SEARCH_LENGTH = 64
+
+SORTS = {
+    "username": Profile.username,
+    "business_name": Profile.business_name,
+    "created_at": Profile.created_at,
+}
+
+
+# ---- input normalisers (raise ValueError with a message safe to show) -----------------------
+
+
+def normalise_username(value: str) -> str:
+    username = value.strip().lower()
+    if not USERNAME_RE.match(username):
+        raise ValueError("Username is 3 to 32 characters: a-z, 0-9, dot, dash or underscore.")
+    return username
+
+
+def normalise_phone(value: str) -> str:
+    digits = value.strip().replace(" ", "").replace("-", "")
+    if digits.startswith("+91"):
+        digits = digits[3:]
+    elif digits.startswith("91") and len(digits) == 12:
+        digits = digits[2:]
+    elif digits.startswith("0") and len(digits) == 11:
+        digits = digits[1:]
+    if len(digits) != 10 or not digits.isdigit() or not digits.isascii():
+        raise ValueError("Enter a 10-digit mobile number.")
+    return digits
+
+
+def normalise_gstin(value: str, state_code: str | None = None) -> str:
+    gstin = value.strip().upper()
+    if not GSTIN_RE.match(gstin):
+        raise ValueError("GSTIN must be 15 characters in the standard format")
+    if state_code is not None and gstin[:2] != state_code:
+        raise ValueError("The first two digits of the GSTIN must match the state code")
+    return gstin
+
+
+def _invalid(exc: ValueError) -> ApiError:
+    return ApiError(422, str(exc), "validation_error")
+
+
+# ---- reads ----------------------------------------------------------------------------------
+
+
+def get_account(db: Session, member_id: UUID) -> Profile:
+    profile = db.get(Profile, member_id)
+    if profile is None:
+        raise ApiError(404, "Account not found", "not_found")
+    return profile
+
+
+def list_accounts(
+    db: Session,
+    q: str | None,
+    role: str | None,
+    is_active: bool | None,
+    sort: str | None,
+    params: PageParams,
+    to_item: Any,
+) -> Page:
+    stmt = select(Profile)
+    term = (q or "").strip()[:MAX_SEARCH_LENGTH]
+    if term:
+        pattern = f"%{like_escape(term)}%"
+        stmt = stmt.where(
+            or_(
+                Profile.username.ilike(pattern, escape="\\"),
+                Profile.business_name.ilike(pattern, escape="\\"),
+                Profile.contact_name.ilike(pattern, escape="\\"),
+                Profile.phone.ilike(pattern, escape="\\"),
+            )
+        )
+    if role is not None:
+        stmt = stmt.where(Profile.role == role)
+    if is_active is not None:
+        stmt = stmt.where(Profile.is_active.is_(is_active))
+    stmt = stmt.order_by(*parse_sort(sort, SORTS, "-created_at", tiebreaker=Profile.id))
+    return paginate(db, stmt, params, to_item)
+
+
+# ---- create ---------------------------------------------------------------------------------
+
+
+def create_account(
+    db: Session, auth_admin: AuthAdmin, actor: Principal, data: Any
+) -> tuple[Profile, str]:
+    """Create the auth user, then the profile and its audit row; return the temporary password."""
+    try:
+        username = normalise_username(data.username)
+        phone = normalise_phone(data.phone) if data.phone else None
+        gstin = normalise_gstin(data.gstin, data.state_code) if data.gstin else None
+    except ValueError as exc:
+        raise _invalid(exc) from None
+
+    db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"user:{username}"}
+    )
+    if db.scalar(select(Profile.id).where(Profile.username == username)) is not None:
+        raise ApiError(409, "Username already exists", "username_taken")
+
+    temp = generate_temporary_password()
+    email = member_email(username)
+    try:
+        user_id = auth_admin.create_user(email, temp)
+    except AuthAdminUserExists:
+        # An auth user without a profile is the leftover of an earlier half-failed create: adopt
+        # it. The advisory lock above stops a second admin from replacing a password that this
+        # request has just handed out.
+        user_id = _adopt_orphan(db, auth_admin, email, temp)
+    except AuthAdminWeakPassword:
+        raise ApiError(502, "Account service refused the password", "auth_policy") from None
+    except AuthAdminError:
+        raise ApiError(502, "Account service unavailable", "auth_unavailable") from None
+
+    try:
+        profile = Profile(
+            id=user_id,
+            username=username,
+            role=data.role,
+            must_change_password=True,
+            is_active=True,
+            business_name=data.business_name,
+            contact_name=data.contact_name,
+            phone=phone,
+            gstin=gstin,
+            address=data.address,
+            state_code=data.state_code,
+            state=state_name(data.state_code) if data.state_code else None,
+        )
+        db.add(profile)
+        audit.record(
+            db, actor.user_id, "member.create", "profile", str(user_id),
+            {"username": username, "role": data.role},
+        )
+        db.commit()
+    except Exception:
+        # Undo the auth user so the username is not stuck; a failure here leaves a harmless
+        # orphan that the next create of this username adopts.
+        db.rollback()
+        try:
+            auth_admin.delete_user(user_id)
+        except AuthAdminError:
+            logger.warning("Orphan auth user %s left after a failed create", user_id)
+        raise
+    logger.info("Account %s created by %s", user_id, actor.user_id)
+    return profile, temp
+
+
+def _adopt_orphan(db: Session, auth_admin: AuthAdmin, email: str, temp: str) -> UUID:
+    try:
+        user_id = auth_admin.find_user_id(email)
+        if user_id is None or db.get(Profile, user_id) is not None:
+            raise ApiError(409, "Username already exists", "username_taken")
+        auth_admin.update_password(user_id, temp)
+    except AuthAdminWeakPassword:
+        raise ApiError(502, "Account service refused the password", "auth_policy") from None
+    except AuthAdminError:
+        raise ApiError(502, "Account service unavailable", "auth_unavailable") from None
+    return user_id
+
+
+# ---- reset password (AUTH-05) -----------------------------------------------------------------
+
+
+def reset_password(
+    db: Session, auth_admin: AuthAdmin, actor: Principal, member_id: UUID
+) -> tuple[str, datetime, datetime]:
+    """Give the account a new temporary password and sign every old session out.
+
+    Flag first: ``must_change_password`` is committed before the password changes, so every
+    token the member already holds is stuck behind the change-password gate even if a later step
+    fails. A failed password update leaves the flag set (fail closed) and the old password intact.
+
+    Returns the temporary password and the account's ``updated_at`` before and after the flag
+    change, so an open edit page can move its version on without a false "changed by someone
+    else" (T-02-43).
+    """
+    profile = _lock_target(db, member_id)
+    previous_updated_at = profile.updated_at
+    profile.must_change_password = True
+    audit.record(
+        db, actor.user_id, "member.reset_password", "profile", str(profile.id),
+        {"username": profile.username},
+    )
+    db.commit()
+    db.refresh(profile)  # the new updated_at is set by the database
+    updated_at = profile.updated_at
+
+    temp = generate_temporary_password()
+    try:
+        auth_admin.update_password(profile.id, temp)
+    except AuthAdminWeakPassword:
+        raise ApiError(502, "Account service refused the password", "auth_policy") from None
+    except AuthAdminError:
+        raise ApiError(502, "Password reset failed", "password_reset_failed") from None
+
+    try:
+        auth_admin.revoke_all_sessions(profile.id, member_email(profile.username), temp)
+    except AuthAdminError:
+        logger.warning("Sessions of account %s could not be revoked after a reset", profile.id)
+    logger.info("Password of account %s reset by %s", profile.id, actor.user_id)
+    return temp, previous_updated_at, updated_at
+
+
+# ---- deactivate, activate, edit (AUTH-04; D-03, D-14) ----------------------------------------
+
+EDITABLE = (
+    "role",
+    "business_name",
+    "contact_name",
+    "phone",
+    "gstin",
+    "address",
+    "state_code",
+    "state",
+)
+REQUIRED_FOR_MEMBER = ("business_name", "contact_name", "phone", "address", "state_code")
+
+
+def _as_utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
+
+
+def _lock_active_admins(db: Session) -> list[UUID]:
+    """Lock every active admin row (in id order, so two requests cannot deadlock) and list them."""
+    stmt = (
+        select(Profile)
+        .where(Profile.role == "admin", Profile.is_active.is_(True))
+        .order_by(Profile.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return [admin.id for admin in db.scalars(stmt)]
+
+
+def _lock_target(db: Session, member_id: UUID) -> Profile:
+    stmt = (
+        select(Profile)
+        .where(Profile.id == member_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    profile = db.scalars(stmt).one_or_none()
+    if profile is None:
+        raise ApiError(404, "Account not found", "not_found")
+    return profile
+
+
+def _guard_admin_change(
+    db: Session,
+    actor: Principal,
+    target: Profile,
+    *,
+    deactivating: bool,
+    new_role: str | None,
+    active_admins: list[UUID],
+) -> None:
+    """D-03: nobody locks themselves out, and the last active admin always stays an admin."""
+    demoting = new_role is not None and new_role != "admin"
+    if not (deactivating or demoting):
+        return
+    if target.id == actor.user_id:
+        raise ApiError(
+            409, "You cannot change or deactivate your own account", "cannot_modify_self"
+        )
+    if target.id in active_admins and len(active_admins) <= 1:
+        raise ApiError(409, "The last active admin cannot be removed", "last_admin")
+
+
+def _lock_for_guard(db: Session, member_id: UUID) -> tuple[Profile, list[UUID]]:
+    """Admins first, then the target: one lock order everywhere, so no deadlock."""
+    active_admins = _lock_active_admins(db)
+    return _lock_target(db, member_id), active_admins
+
+
+def deactivate_account(
+    db: Session, auth_admin: AuthAdmin, actor: Principal, member_id: UUID
+) -> tuple[Profile, str | None, datetime]:
+    """Switch the account off at once (``authenticate`` checks ``is_active`` on every request).
+
+    The Supabase ban comes after the commit and blocks new sign-ins and refreshes; if it fails
+    the response still succeeds with the warning ``login_block_pending`` (D-14). The account's
+    ``updated_at`` from before the change is returned too, so an open edit page can tell whether
+    anyone else changed the account in between (T-02-43).
+    """
+    target, active_admins = _lock_for_guard(db, member_id)
+    previous_updated_at = target.updated_at
+    if not target.is_active:
+        return target, None, previous_updated_at
+    _guard_admin_change(
+        db, actor, target, deactivating=True, new_role=None, active_admins=active_admins
+    )
+    target.is_active = False
+    audit.record(
+        db, actor.user_id, "member.deactivate", "profile", str(target.id),
+        {"username": target.username},
+    )
+    db.commit()
+    db.refresh(target)  # the new updated_at is set by the database
+
+    warning = None
+    try:
+        auth_admin.set_banned(target.id, True)
+    except AuthAdminError:
+        logger.warning("Account %s is inactive but its login could not be blocked", target.id)
+        warning = "login_block_pending"
+    logger.info("Account %s deactivated by %s", target.id, actor.user_id)
+    return target, warning, previous_updated_at
+
+
+def activate_account(
+    db: Session, auth_admin: AuthAdmin, actor: Principal, member_id: UUID
+) -> tuple[Profile, datetime]:
+    """Lift the Supabase ban first; if that fails nothing changes (the account stays off).
+
+    Also returns the account's ``updated_at`` from before the change (see ``deactivate_account``).
+    """
+    target = _lock_target(db, member_id)
+    previous_updated_at = target.updated_at
+    if target.is_active:
+        return target, previous_updated_at
+    try:
+        auth_admin.set_banned(target.id, False)
+    except AuthAdminError:
+        raise ApiError(502, "Account service unavailable", "auth_unavailable") from None
+    target.is_active = True
+    audit.record(
+        db, actor.user_id, "member.activate", "profile", str(target.id),
+        {"username": target.username},
+    )
+    db.commit()
+    db.refresh(target)  # the new updated_at is set by the database
+    logger.info("Account %s reactivated by %s", target.id, actor.user_id)
+    return target, previous_updated_at
+
+
+def update_account(db: Session, actor: Principal, member_id: UUID, data: Any) -> Profile:
+    """Edit details or role. The username is immutable: it is the sign-in e-mail."""
+    fields = set(data.model_fields_set) - {"expected_updated_at"}
+    new_role = data.role if "role" in fields else None
+    if new_role is None:
+        fields.discard("role")
+
+    if new_role is not None:
+        target, active_admins = _lock_for_guard(db, member_id)
+    else:
+        target, active_admins = _lock_target(db, member_id), []
+    if data.expected_updated_at is not None and _as_utc(data.expected_updated_at) != _as_utc(
+        target.updated_at
+    ):
+        raise ApiError(409, "This account was changed by someone else", "changed_elsewhere")
+    if new_role is not None:
+        _guard_admin_change(
+            db, actor, target, deactivating=False, new_role=new_role,
+            active_admins=active_admins,
+        )
+
+    before = {name: getattr(target, name) for name in EDITABLE}
+    values = {name: getattr(data, name) for name in fields}
+    role = values.get("role", target.role)
+    try:
+        if values.get("phone"):
+            values["phone"] = normalise_phone(values["phone"])
+        state_code = values.get("state_code", target.state_code)
+        if "state_code" in values:
+            values["state"] = state_name(state_code) if state_code else None
+        gstin = values.get("gstin", target.gstin)
+        if gstin:
+            values["gstin"] = normalise_gstin(gstin, state_code)
+        required = REQUIRED_FOR_MEMBER if role == "member" else ("contact_name",)
+        cleared = [name for name in required if name in values and values[name] is None]
+        if cleared:
+            raise ValueError("Required for this role: " + ", ".join(cleared))
+    except ValueError as exc:
+        raise _invalid(exc) from None
+
+    for name, value in values.items():
+        setattr(target, name, value)
+    after = {name: getattr(target, name) for name in EDITABLE}
+    if after != before:
+        audit.record(
+            db, actor.user_id, "member.update", "profile", str(target.id),
+            audit.changed_fields(before, after),
+        )
+    db.commit()
+    return target

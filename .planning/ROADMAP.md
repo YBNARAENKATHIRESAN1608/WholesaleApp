@@ -28,7 +28,7 @@ The build starts with a secure backend core where nothing works without a valid 
   - The `/home` endpoint contract is fixed in Phase 3 (categories, plus empty banner and featured arrays). Phase 4 fills in the promotions.
   - `eas.json` gets a development profile in Phase 3 (the Razorpay native module needs a dev build). The release profiles come in Phase 5.
   - The ownership-test fixtures from Phase 3 are reused in Phase 4 for payments and invoices.
-- **Defaults pending mentor confirmation**, kept as settings so they can flip without rework: prices exclude GST, stock is reserved at order placement, credit is off by default, and there is no delivery charge.
+- **Defaults pending mentor confirmation**, kept as settings so they can flip without rework: prices exclude GST, stock is reserved at order placement and released if an online order stays unpaid past a payment timeout (default 10 minutes), credit is off by default, and there is no delivery charge.
 
 ## Phases
 
@@ -39,7 +39,7 @@ The build starts with a secure backend core where nothing works without a valid 
 Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Foundation & Secure API Core** - Monorepo, backend core with Supabase JWT auth, deny-by-default routing, all database tables, seed data and the auth-matrix tests (completed 2026-12-09)
-- [ ] **Phase 2: Catalogue, Stock & Admin Panel** - Admin panel foundation, member and catalogue management, stock, CSV, business settings, and the member catalogue API
+- [x] **Phase 2: Catalogue, Stock & Admin Panel** - Admin panel foundation, member and catalogue management, stock, CSV, business settings, and the member catalogue API (completed 2026-12-10)
 - [ ] **Phase 3: Member App, Cart, Checkout & Orders** - The v5-style mobile app from login to placing orders, with stock reservation, admin order handling and notifications
 - [ ] **Phase 4: Payments, GST Invoices, Promotions & Dashboard** - Razorpay payment, credit option, GST invoice PDFs, banners and product of the day, dashboard and audit log
 - [ ] **Phase 5: Security Hardening & Deployment** - Security testing and fixes, release-build hardening, Contabo deployment with backups and monitoring, EAS build profiles and README
@@ -75,20 +75,37 @@ Plans:
   3. An admin can create, edit and deactivate categories and sub-categories with a sort order. They can create and edit products, upload an image (resized on the server), and set stock, with every change recorded as a stock movement. They can import and export products as CSV, and bad rows are reported with row-level errors.
   4. Signed in as the demo member `ramesh`, the member catalogue API lists categories, then sub-categories, then products, in pages. The product detail shows name, SKU, images, unit and pack size, MOQ, quantity step, price ex-GST, MRP, GST rate and stock status. Searching a misspelling such as "basmti" finds Basmati Rice, and inactive items are hidden from the member but kept for old orders.
   5. An admin can save business details in settings (legal name, GSTIN, address, state code, invoice prefix and alert e-mail).
-**Plans**: TBD
+**Plans:** 14/14 plans complete
+
+Plans:
+- [x] 02-01-PLAN.md — Settings tracer + migration 0003; record the owner's 2026-12-09 approval; Pillow install; live upgrade to 0003 (wave 1)
+- [x] 02-02-PLAN.md — Accounts API: create with one-time password, reset, deactivate/reactivate, D-03 guards, must-change walker, live ban/sign-out proof (wave 2)
+- [x] 02-03-PLAN.md — Catalogue admin API (products, opening stock, stock ledger, categories) and member catalogue API with "basmti" search (wave 3)
+- [x] 02-04-PLAN.md — Product photos: raw-body upload, Pillow resize/clean, up to 5, authenticated /media route with its own rate limit (wave 4)
+- [x] 02-05-PLAN.md — CSV export/import: UTF-8 BOM, dry run, row-level errors, all-or-nothing, lossless apostrophes (wave 5)
+- [x] 02-06-PLAN.md — Admin panel sign-in tracer: approved pins only, Supabase login, admin gate, member refused (wave 2)
+- [x] 02-07-PLAN.md — Shared form components, toasts, forced password change (wave 3)
+- [x] 02-08-PLAN.md — Full office shell, confirm dialog, INR/date formats, test helpers (wave 4)
+- [x] 02-09-PLAN.md — Session expiry, unsaved-changes guard, secret scan, lint rules, local run setup (wave 5)
+- [x] 02-10-PLAN.md — Shared list components and the Members list (wave 6)
+- [x] 02-11-PLAN.md — Member account form (one-time password, reset, deactivate, reactivate) and Settings (wave 7)
+- [x] 02-12-PLAN.md — Products list and product form (wave 8)
+- [x] 02-13-PLAN.md — Stock adjustment, stock history and product photos (wave 9)
+- [x] 02-14-PLAN.md — Import/Export and Categories screens (wave 10)
 **UI hint**: yes
 
 ### Phase 3: Member App, Cart, Checkout & Orders
 **Goal**: Retailers use the v5-style mobile app to log in, browse, search, build a server-side cart and place orders with stock reserved. The owner sees and processes those orders and gets alerted.
 **Mode:** mvp
 **Depends on**: Phase 2
-**Requirements**: AUTH-02, AUTH-06, SEC-03, SEC-04, STK-02, STK-03, CART-01, CART-02, CART-03, CART-04, ORD-01, ORD-02, ORD-03, ORD-04, ORD-05, ORD-06, NTF-01, NTF-02, APP-01, APP-02, APP-03
+**Requirements**: AUTH-02, AUTH-06, SEC-03, SEC-04, STK-02, STK-03, CART-01, CART-02, CART-03, CART-04, ORD-01, ORD-02, ORD-03, ORD-04, ORD-05, ORD-06, NTF-01, NTF-02, APP-01, APP-02, APP-03, AUTH-08
 **Success Criteria** (what must be TRUE):
   1. A member can log in on the phone with a username and password, is forced to set a new password on first login, and stays signed in after closing and reopening the app. The session lives in secure device storage.
   2. The app has all the PRD screens: login, change password, home, categories and sub-categories, product list and search, product detail, cart, checkout, payment, confirmation, orders, order detail and account. The look matches prototype v5: orange-red gradient header with a white search bar, round category icons, ADD buttons on product cards, a floating green cart bar, a peach product-detail screen and a cream background. Steppers respect MOQ and step and show the line total live, and an out-of-stock product cannot be added. The payment screen shows the order total and payment status, and Phase 4 wires in Razorpay.
   3. The cart lives on the server and survives logout and reinstall. It shows the server-calculated subtotal, GST and total: 24 Premium Tea + 24 Basmati Rice shows ₹4,680 + ₹234 GST = ₹4,914. A price or total changed in a captured request is ignored, and a quantity below the MOQ or off the step is refused.
   4. A member confirms the delivery address (pre-filled, editable per order), adds notes and places the order. The server re-checks active status, price, MOQ, step and stock, and saves a snapshot. When two members order the last units at once, exactly one succeeds. A member can see their order history and details with status, cancel an order while it is still `placed` (which restores the stock), and reorder a past order into the cart. Another member's order ID returns 404.
   5. An admin can list orders, filter them by status, member and date, open details and export CSV. They can move an order only through valid transitions (placed, confirmed, packed, dispatched, delivered, or cancelled). The member gets a push notification on each status change, the admin gets an e-mail for each new order, and the admin panel shows a new-orders counter.
+  6. A new retailer can request an account in the app (with their own username and password). They cannot sign in or see anything until an admin accepts the request on the admin panel's Requests screen. A rejected request shows the admin's reason and can be resent. Acceptance e-mails the retailer. Admins can still add members directly, and staff/admin accounts are created only by an admin.
 **Plans**: TBD
 **UI hint**: yes
 
@@ -96,13 +113,14 @@ Plans:
 **Goal**: Members can pay for orders through Razorpay and receive correct GST invoices. The owner can run promotions and see a dashboard and a full audit trail.
 **Mode:** mvp
 **Depends on**: Phase 3
-**Requirements**: PAY-01, PAY-02, PAY-03, PAY-04, INV-02, INV-03, INV-04, PRM-01, PRM-02, PRM-03, ADM-01, ADM-03
+**Requirements**: PAY-01, PAY-02, PAY-03, PAY-04, PAY-05, INV-02, INV-03, INV-04, PRM-01, PRM-02, PRM-03, ADM-01, ADM-03
 **Success Criteria** (what must be TRUE):
   1. A member can pay for an order through Razorpay checkout in test mode (UPI, card, net banking). The backend creates the Razorpay order. The order becomes `paid` only after the server verifies the signature or a signed webhook. A forged signature is refused, a duplicate webhook is ignored, and a failed payment shows as failed.
   2. The payment status (pending, paid, failed, refunded) is visible to the member and the admin. An admin can switch "pay later on credit" on for a member. It is off by default, and a credit order is recorded as unpaid for offline settlement.
   3. A GST tax invoice PDF is created for each paid order (or each confirmed credit order), with HSN codes, per-line GST and the amount in words. It splits into CGST+SGST when buyer and seller states match, otherwise IGST. Numbers run in sequence with no gaps within each financial year (for example `INV/2026-27/0001`). A member can download their own invoices from the app, never another member's, and an admin can download any.
   4. An admin can manage home banners (image, title, link to a product or category, dates, order, on/off) and set a product of the day and featured products with optional discount labels. The app home screen loads banners, product of the day, featured products and categories from one `/home` call and shows only the active, in-date items.
   5. The admin dashboard shows orders today, pending orders, new orders and recent orders. The audit log screen lists every admin change (actor, action, entity, details, time) and can be filtered. A test confirms that every mutating admin route writes an audit entry.
+  6. An online order left unpaid past the payment timeout (default 10 minutes) is cancelled automatically and its stock returned, so abandoned checkouts never hold stock. Credit orders are exempt. A payment arriving after expiry is flagged to the admin and never silently marks the cancelled order paid.
 **Plans**: TBD
 **UI hint**: yes
 
@@ -127,7 +145,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Foundation & Secure API Core | 3/3 | Complete    | 2026-12-09 |
-| 2. Catalogue, Stock & Admin Panel | 0/TBD | Not started | - |
+| 2. Catalogue, Stock & Admin Panel | 14/14 | Complete    | 2026-12-10 |
 | 3. Member App, Cart, Checkout & Orders | 0/TBD | Not started | - |
 | 4. Payments, GST Invoices, Promotions & Dashboard | 0/TBD | Not started | - |
 | 5. Security Hardening & Deployment | 0/TBD | Not started | - |
