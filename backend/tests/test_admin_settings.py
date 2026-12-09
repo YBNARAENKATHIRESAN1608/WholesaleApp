@@ -185,7 +185,7 @@ def test_check_digit_refuses_bad_characters_and_lengths():
     assert gstin_check_char("33ABCDE1234F1") is None
 
 
-FORMAT_MESSAGE = "This GSTIN doesn't follow the GST format, for example 33ABCDE1234F1Z5."
+FORMAT_MESSAGE = "This GSTIN doesn't follow the GST format, for example 33ABCDE1234F1Z7."
 CHECKSUM_MESSAGE = "This GSTIN's last character doesn't match — please check for a typo."
 
 

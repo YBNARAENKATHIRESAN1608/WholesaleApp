@@ -159,7 +159,7 @@ describe("Add member", () => {
     await user.click(screen.getByRole("button", { name: "Create account" }));
     expect(
       await screen.findByText(
-        "That GSTIN doesn't look right. It has 15 letters and numbers, for example 33ABCDE1234F1Z5.",
+        "That GSTIN doesn't look right. It has 15 letters and numbers, for example 33ABCDE1234F1Z7.",
       ),
     ).toBeInTheDocument();
     expect(screen.getByText("Enter a 10-digit mobile number.")).toBeInTheDocument();

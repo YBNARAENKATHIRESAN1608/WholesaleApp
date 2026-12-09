@@ -269,7 +269,7 @@ describe("Settings", () => {
   it.each([
     ["33ABC", "A GSTIN has exactly 15 characters. You typed 5."],
     [GSTIN_TN + "9", "A GSTIN has exactly 15 characters. You typed 16."],
-    ["33ABCDE1234F1X5", "This GSTIN doesn't follow the GST format, for example 33ABCDE1234F1Z5."],
+    ["33ABCDE1234F1X5", "This GSTIN doesn't follow the GST format, for example 33ABCDE1234F1Z7."],
     [typo(GSTIN_TN, 14), "This GSTIN's last character doesn't match — please check for a typo."],
     [typo(GSTIN_TN, 6), "This GSTIN's last character doesn't match — please check for a typo."],
     [withCheck("29ABCDE1234F1Z"), "The first two digits of the GSTIN must match the state."],

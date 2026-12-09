@@ -111,7 +111,7 @@ const COPY = {
   gstin: "Enter GSTIN.",
   // The same wording as backend/app/routers/admin_settings.py.
   gstinLength: (n: number) => `A GSTIN has exactly 15 characters. You typed ${n}.`,
-  gstinFormat: "This GSTIN doesn't follow the GST format, for example 33ABCDE1234F1Z5.",
+  gstinFormat: "This GSTIN doesn't follow the GST format, for example 33ABCDE1234F1Z7.",
   gstinChecksum: "This GSTIN's last character doesn't match — please check for a typo.",
   gstinState: "The first two digits of the GSTIN must match the state.",
   address: "Enter address.",

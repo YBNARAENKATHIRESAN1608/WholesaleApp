@@ -71,7 +71,7 @@ _TRAILING_LETTERS_RE = re.compile(r"^[a-z]+$")
 
 # The same wording is in admin/src/pages/settings/SettingsPage.tsx.
 GSTIN_LENGTH_MESSAGE = "A GSTIN has exactly 15 characters. You typed {n}."
-GSTIN_FORMAT_MESSAGE = "This GSTIN doesn't follow the GST format, for example 33ABCDE1234F1Z5."
+GSTIN_FORMAT_MESSAGE = "This GSTIN doesn't follow the GST format, for example 33ABCDE1234F1Z7."
 GSTIN_CHECKSUM_MESSAGE = "This GSTIN's last character doesn't match — please check for a typo."
 PREFIX_MESSAGE = "Invoice prefix is 1 to 5 letters or numbers, for example INV."
 ADDRESS_MESSAGE = "Include the full address with the 6-digit PIN code."
