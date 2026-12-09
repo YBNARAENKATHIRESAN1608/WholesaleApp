@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 2
 current_phase_name: Catalogue, Stock & Admin Panel
 status: executing
-stopped_at: Completed 02-06-PLAN.md
-last_updated: "2026-12-09T12:55:14.495Z"
+stopped_at: Completed 02-07-PLAN.md
+last_updated: "2026-12-09T13:02:23.864Z"
 last_activity: 2026-12-09
 last_activity_desc: Phase 2 execution started
-state_head: 3c5bdf9570157c11a5b759c305d74063538886b6
+state_head: 3b5bccdcbb45daf0eb51ef55c7a586cbaf076cc9
 progress:
   total_phases: 5
   completed_phases: 1
   total_plans: 17
-  completed_plans: 9
+  completed_plans: 10
   percent: 20
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-08)
 ## Current Position
 
 Phase: 2 (Catalogue, Stock & Admin Panel) — EXECUTING
-Plan: 7 of 14
+Plan: 8 of 14
 Status: Ready to execute
 Last activity: 2026-12-09 — Phase 2 execution started
 
@@ -65,6 +65,7 @@ Progress: [██░░░░░░░░] 20%
 | Phase 2 P04 | 1 session | 3 tasks | 10 files |
 | Phase 02 P05 | 75min | 2 tasks | 6 files |
 | Phase 02 P06 | 25min | 2 tasks | 15 files |
+| Phase 2 P07 | 20min | 2 tasks | 16 files |
 
 ## Accumulated Context
 
@@ -99,6 +100,8 @@ Recent decisions affecting current work:
 - [Phase 02]: Product CSV: apply always re-checks the uploaded bytes and imports all-or-nothing in one transaction; blank stock_qty keeps stock
 - [Phase 02]: Product CSV export writes one leading apostrophe on formula-looking or apostrophe-leading text cells; import strips exactly one
 - [Phase 02]: 02-06: admin session in sessionStorage via supabase-js; panel admits only after GET /admin/session 200; fsevents install-script exception approved by owner (macOS-only optional vite dep)
+- [Phase 2]: 02-07: ToastProvider wraps the router inside AuthProvider; useToast throws outside a provider
+- [Phase 2]: 02-07: password length limit checked in UTF-8 bytes (API limit 72) with wording '72 characters'; all password fields cleared after any failure
 
 ### Pending Todos
 
@@ -123,6 +126,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-09T12:55:14.025Z
-Stopped at: Completed 02-06-PLAN.md
+Last session: 2026-12-09T13:02:23.394Z
+Stopped at: Completed 02-07-PLAN.md
 Resume file: None
