@@ -1,0 +1,70 @@
+import { apiJson } from "../../lib/api";
+
+export type MemberRole = "member" | "admin";
+
+/** One account, as the server sends it (Plan 02-02). */
+export interface MemberOut {
+  id: string;
+  username: string;
+  role: MemberRole;
+  business_name: string | null;
+  contact_name: string | null;
+  phone: string | null;
+  gstin: string | null;
+  address: string | null;
+  state: string | null;
+  state_code: string | null;
+  is_active: boolean;
+  must_change_password: boolean;
+  credit_allowed: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+/** The shape of every paged list answer. */
+export interface Page<T> {
+  items: T[];
+  page: number;
+  page_size: number;
+  total: number;
+}
+
+export type MemberSort =
+  | "username"
+  | "-username"
+  | "business_name"
+  | "-business_name"
+  | "created_at"
+  | "-created_at";
+
+export interface MemberListParams {
+  q?: string;
+  role?: MemberRole;
+  is_active?: boolean;
+  sort?: MemberSort;
+  page?: number;
+  page_size?: number;
+}
+
+/** Filter values come from the address bar; the server validates them again (T-02-53). */
+export function listMembers(params: MemberListParams): Promise<Page<MemberOut>> {
+  const search = new URLSearchParams();
+  if (params.q) search.set("q", params.q);
+  if (params.role) search.set("role", params.role);
+  if (params.is_active !== undefined) search.set("is_active", String(params.is_active));
+  if (params.sort) search.set("sort", params.sort);
+  if (params.page) search.set("page", String(params.page));
+  if (params.page_size) search.set("page_size", String(params.page_size));
+  const query = search.toString();
+  return apiJson<Page<MemberOut>>(`/admin/members${query ? `?${query}` : ""}`);
+}
+
+export function getMember(id: string): Promise<MemberOut> {
+  return apiJson<MemberOut>(`/admin/members/${encodeURIComponent(id)}`);
+}
+
+/** Query keys: the list key carries its params so each filter, sort and page is cached on its own. */
+export const memberKeys = {
+  list: (params: MemberListParams) => ["members", params] as const,
+  one: (id: string) => ["member", id] as const,
+};

@@ -90,7 +90,10 @@ interface RenderRoutesOptions {
 export function renderRoutes(initialPath: string, options: RenderRoutesOptions = {}) {
   const tree: RouteObject[] = routes.map((route): RouteObject => {
     if (route.path !== "/" || !options.extraRoutes || route.index) return route;
-    return { ...route, index: undefined, children: [...(route.children ?? []), ...options.extraRoutes] };
+    // An extra route stands in for the real screen with the same path.
+    const replaced = new Set(options.extraRoutes.map((extra) => extra.path));
+    const kept = (route.children ?? []).filter((child) => !child.path || !replaced.has(child.path));
+    return { ...route, index: undefined, children: [...kept, ...options.extraRoutes] };
   });
   const router = createMemoryRouter(tree, { initialEntries: [initialPath] });
   const view = render(
