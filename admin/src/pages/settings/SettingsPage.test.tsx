@@ -183,8 +183,55 @@ describe("Settings", () => {
     await user.type(screen.getByLabelText(/^GSTIN/), "33abc");
     expect(screen.getByLabelText(/^GSTIN/)).toHaveValue("33ABC");
     await user.clear(screen.getByLabelText(/^Invoice prefix/));
-    await user.type(screen.getByLabelText(/^Invoice prefix/), "kw/1");
-    expect(screen.getByLabelText(/^Invoice prefix/)).toHaveValue("KW/1");
+    await user.type(screen.getByLabelText(/^Invoice prefix/), "kw1");
+    expect(screen.getByLabelText(/^Invoice prefix/)).toHaveValue("KW1");
+  });
+
+  it("keeps the invoice prefix to 1 to 5 letters or numbers and shows the full number format", async () => {
+    serve(FIRST_RUN);
+    const user = userEvent.setup();
+    renderRoutes("/settings");
+    await screen.findByLabelText(/^Legal name/);
+    expect(
+      screen.getByText("Starts every invoice number, for example INV/26-27/0001."),
+    ).toBeInTheDocument();
+    const prefix = screen.getByLabelText(/^Invoice prefix/);
+    expect(prefix).toHaveAttribute("maxLength", "5");
+    for (const bad of ["IN/V", "IN-V", "IN V"]) {
+      await user.clear(prefix);
+      await user.type(prefix, bad);
+      await user.tab();
+      expect(
+        await screen.findByText("Invoice prefix is 1 to 5 letters or numbers, for example INV."),
+      ).toBeInTheDocument();
+    }
+    await user.clear(prefix);
+    await user.type(prefix, "ab123");
+    await user.tab();
+    expect(prefix).toHaveValue("AB123");
+    expect(
+      screen.queryByText("Invoice prefix is 1 to 5 letters or numbers, for example INV."),
+    ).not.toBeInTheDocument();
+  });
+
+  it("shows the error, without crashing, when the saved prefix is longer than 5", async () => {
+    serve({ ...SAVED, invoice_prefix: "INVOICE/24" });
+    const user = userEvent.setup();
+    renderRoutes("/settings");
+    const prefix = await screen.findByLabelText(/^Invoice prefix/);
+    expect(prefix).toHaveValue("INVOICE/24");
+    expect(
+      await screen.findByText("Invoice prefix is 1 to 5 letters or numbers, for example INV."),
+    ).toBeInTheDocument();
+    expect(prefix).toHaveAttribute("aria-invalid", "true");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    expect(puts).toHaveLength(0);
+
+    await user.clear(prefix);
+    await user.type(prefix, "inv");
+    await user.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0].body).toMatchObject({ invoice_prefix: "INV" });
   });
 
   it("checks the payment timeout, the low stock level and the e-mail", async () => {

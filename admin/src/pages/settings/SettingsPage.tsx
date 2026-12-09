@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { Button } from "../../components/Button";
@@ -19,7 +19,9 @@ import { getSettings, saveSettings, settingsKey, type SettingsOut } from "./api"
 
 const ADDRESS_MAX = 500;
 const ADDRESS_COUNTER_FROM = 400;
-const PREFIX_PATTERN = /^[A-Z0-9/-]{1,10}$/;
+// D-22: invoice numbers are PREFIX/YY-YY/NNNN (at most 16 characters, GST Rule 46).
+const PREFIX_MAX = 5;
+const PREFIX_PATTERN = /^[A-Z0-9]{1,5}$/;
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 const COPY = {
@@ -35,7 +37,7 @@ const COPY = {
   addressMax: "Address can have up to 500 characters.",
   state: "Choose state.",
   prefix: "Enter invoice prefix.",
-  prefixShape: "Use 1 to 10 letters, numbers, / or -.",
+  prefixShape: "Invoice prefix is 1 to 5 letters or numbers, for example INV.",
   email: "Enter an e-mail address like name@example.com.",
   lowStock: "Enter a whole number of 0 or more.",
   lowStockMax: "Enter a whole number from 0 to 1,00,000.",
@@ -141,6 +143,7 @@ function SettingsForm({ settings, onReload }: SettingsFormProps) {
     handleSubmit,
     reset,
     setError,
+    trigger,
     watch,
     formState: { errors, isSubmitting, isDirty },
   } = useForm<FormValues>({
@@ -150,6 +153,13 @@ function SettingsForm({ settings, onReload }: SettingsFormProps) {
     reValidateMode: "onChange",
   });
   useUnsavedChangesGuard(isDirty);
+
+  // Saved settings can predate a rule (for example a 6-character invoice prefix from before D-22):
+  // check them on open so the admin sees what to fix before saving.
+  const hasSavedRow = settings.updated_at !== null;
+  useEffect(() => {
+    if (hasSavedRow) void trigger();
+  }, [hasSavedRow, trigger]);
 
   const address = watch("address");
   const stateCode = watch("state_code");
@@ -283,14 +293,14 @@ function SettingsForm({ settings, onReload }: SettingsFormProps) {
           <FormField
             label="Invoice prefix"
             required
-            hint="Starts every invoice number, for example INV."
+            hint="Starts every invoice number, for example INV/26-27/0001."
             error={errors.invoice_prefix?.message}
           >
             {(control) => (
               <input
                 {...control}
                 className="input"
-                maxLength={10}
+                maxLength={PREFIX_MAX}
                 autoCapitalize="characters"
                 spellCheck={false}
                 {...uppercased(register("invoice_prefix"))}

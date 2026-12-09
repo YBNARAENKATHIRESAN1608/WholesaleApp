@@ -32,13 +32,15 @@ DEFAULT_INVOICE_PREFIX = "INV"
 DEFAULT_LOW_STOCK_THRESHOLD = 10
 DEFAULT_PAYMENT_TIMEOUT_MINUTES = 10
 
-_PREFIX_RE = re.compile(r"^[A-Z0-9/-]{1,10}$")
+# D-22: invoice numbers are PREFIX/YY-YY/NNNN (at most 16 characters, GST Rule 46).
+_PREFIX_RE = re.compile(r"^[A-Z0-9]{1,5}$")
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 # The same wording is in admin/src/pages/settings/SettingsPage.tsx.
 GSTIN_LENGTH_MESSAGE = "A GSTIN has exactly 15 characters. You typed {n}."
 GSTIN_FORMAT_MESSAGE = "This GSTIN doesn't follow the GST format, for example 33ABCDE1234F1Z5."
 GSTIN_CHECKSUM_MESSAGE = "This GSTIN's last character doesn't match — please check for a typo."
+PREFIX_MESSAGE = "Invoice prefix is 1 to 5 letters or numbers, for example INV."
 
 _EDITABLE = (
     "legal_name",
@@ -112,7 +114,7 @@ class SettingsIn(BaseModel):
     def _prefix_valid(cls, value: str) -> str:
         value = value.upper()
         if not _PREFIX_RE.match(value):
-            raise ValueError("Invoice prefix is 1 to 10 of A-Z, 0-9, / or -")
+            raise ValueError(PREFIX_MESSAGE)
         return value
 
     @field_validator("alert_email")

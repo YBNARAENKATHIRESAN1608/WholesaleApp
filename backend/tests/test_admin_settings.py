@@ -113,12 +113,12 @@ def test_put_saves_and_get_returns_it(db_client, admin_headers):
 def test_put_normalises_gstin_and_prefix_and_blank_email(db_client, admin_headers):
     headers, _ = admin_headers
     response = _put(
-        db_client, headers, gstin=f" {GSTIN_TN.lower()} ", invoice_prefix="inv/24", alert_email="  "
+        db_client, headers, gstin=f" {GSTIN_TN.lower()} ", invoice_prefix=" kw24 ", alert_email="  "
     )
     assert response.status_code == 200
     body = response.json()
     assert body["gstin"] == GSTIN_TN
-    assert body["invoice_prefix"] == "INV/24"
+    assert body["invoice_prefix"] == "KW24"
     assert body["alert_email"] is None
 
 
@@ -207,6 +207,24 @@ def test_gstin_messages(db_client, admin_headers, gstin, message):
     response = _put(db_client, headers, gstin=gstin)
     assert response.status_code == 422
     assert _message(response, "gstin") == message
+
+
+@pytest.mark.parametrize("prefix", ["", "INV/1", "IN-V", "ABCDEF", "INVOICE", "inv@1", "IN V"])
+def test_invoice_prefix_is_1_to_5_letters_or_numbers(db_client, admin_headers, prefix):
+    headers, _ = admin_headers
+    response = _put(db_client, headers, invoice_prefix=prefix)
+    assert response.status_code == 422
+    assert _message(response, "invoice_prefix") == (
+        "Invoice prefix is 1 to 5 letters or numbers, for example INV."
+    )
+
+
+@pytest.mark.parametrize(("prefix", "saved"), [("i", "I"), ("inv", "INV"), ("ab123", "AB123")])
+def test_invoice_prefix_is_upper_cased(db_client, admin_headers, prefix, saved):
+    headers, _ = admin_headers
+    response = _put(db_client, headers, invoice_prefix=prefix)
+    assert response.status_code == 200
+    assert response.json()["invoice_prefix"] == saved
 
 
 def test_unknown_field_is_refused(db_client, admin_headers):
