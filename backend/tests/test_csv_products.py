@@ -249,3 +249,337 @@ def test_the_csv_routes_exist_and_export_is_not_taken_by_the_product_detail_rout
     assert ("GET", EXPORT) in seen
     assert ("POST", IMPORT) in seen
     assert db_client.get(EXPORT, headers=headers).status_code == 200  # not 422 from {product_id}
+
+
+# ---- bad files: whole-file refusals ----------------------------------------------------------
+
+
+@pytest.fixture
+def header() -> list[str]:
+    return [
+        "sku", "name", "category_slug", "description", "unit", "pack_size", "hsn_code", "moq",
+        "qty_step", "price", "mrp", "gst_rate", "stock_qty", "is_active",
+    ]
+
+
+def _row(header, **overrides) -> list[str]:
+    """A valid new-product row, with the given cells replaced."""
+    cells = {
+        "sku": "NEW-001", "name": "New Tea", "category_slug": "tea", "description": "",
+        "unit": "500 g", "pack_size": "", "hsn_code": "", "moq": "1", "qty_step": "1",
+        "price": "50.00", "mrp": "", "gst_rate": "5", "stock_qty": "24", "is_active": "true",
+    }
+    cells.update(overrides)
+    return [cells[name] for name in header]
+
+
+def _refused(db_client, headers, db_session, data: bytes) -> dict:
+    """The same refusal from the dry run and from apply, and apply changed nothing."""
+    before = _snapshot(db_session)
+    dry = _post(db_client, headers, data, dry_run=True)
+    assert dry.status_code == 200
+    body = dry.json()
+    assert body["valid"] is False
+    applied = _post(db_client, headers, data, dry_run=False)
+    assert applied.status_code == 422
+    refusal = applied.json()
+    assert refusal["code"] == "csv_invalid"
+    assert refusal["valid"] is False
+    assert refusal["errors"] == body["errors"]
+    assert refusal["truncated"] == body["truncated"]
+    assert _snapshot(db_session) == before
+    return body
+
+
+def _only_error(body: dict) -> dict:
+    assert len(body["errors"]) == 1, body["errors"]
+    return body["errors"][0]
+
+
+def test_a_file_that_is_not_utf8_is_refused(db_client, headers, seeded, db_session, header):
+    data = _to_csv([header, _row(header, name="Caf\u00e9 Tea")]).decode("utf-8").encode("cp1252")
+    error = _only_error(_refused(db_client, headers, db_session, data))
+    assert (error["row"], error["code"]) == (1, "not_utf8")
+    assert "UTF-8" in error["message"]
+
+
+def test_a_semicolon_separated_file_is_refused(db_client, headers, seeded, db_session, header):
+    data = (";".join(header) + "\r\n" + ";".join(_row(header)) + "\r\n").encode("utf-8")
+    error = _only_error(_refused(db_client, headers, db_session, data))
+    assert (error["row"], error["code"]) == (1, "semicolon_separated")
+
+
+def test_wrong_column_names_list_what_is_missing_and_unknown(
+    db_client, headers, seeded, db_session, header
+):
+    renamed = ["colour" if name == "price" else name for name in header]
+    data = _to_csv([renamed, _row(header)])
+    error = _only_error(_refused(db_client, headers, db_session, data))
+    assert (error["row"], error["code"]) == (1, "header_mismatch")
+    assert error["missing"] == ["price"]
+    assert error["unknown"] == ["colour"]
+
+
+def test_column_order_is_free(db_client, headers, seeded, header):
+    flipped = list(reversed(header))
+    row = list(reversed(_row(header)))
+    body = _post(db_client, headers, _to_csv([flipped, row]), dry_run=True).json()
+    assert body["valid"] is True
+    assert body["summary"] == {"create": 1, "update": 0, "unchanged": 0}
+
+
+def test_too_many_rows_is_refused(db_client, headers, seeded, db_session, header):
+    rows = [_row(header, sku=f"BULK-{n}") for n in range(5001)]
+    error = _only_error(_refused(db_client, headers, db_session, _to_csv([header, *rows])))
+    assert error["code"] == "too_many_rows"
+    assert "5,000" in error["message"]
+
+
+def test_exactly_the_row_limit_is_accepted(db_client, headers, seeded, header):
+    rows = [_row(header, sku=f"BULK-{n}") for n in range(5000)]
+    body = _post(db_client, headers, _to_csv([header, *rows]), dry_run=True).json()
+    assert body["valid"] is True
+    assert body["summary"]["create"] == 5000
+
+
+@pytest.mark.parametrize("data", [b"", b"\xef\xbb\xbf", b"\r\n\r\n"])
+def test_an_empty_file_is_refused(db_client, headers, seeded, db_session, data):
+    error = _only_error(_refused(db_client, headers, db_session, data))
+    assert error["code"] == "empty_file"
+
+
+def test_a_file_with_only_a_header_is_refused(db_client, headers, seeded, db_session, header):
+    error = _only_error(_refused(db_client, headers, db_session, _to_csv([header])))
+    assert error["code"] == "empty_file"
+
+
+def test_an_unreadable_file_is_refused(db_client, headers, seeded, db_session, header):
+    data = _to_csv([header, _row(header)]).replace(b"New Tea", b"New\x00Tea")
+    error = _only_error(_refused(db_client, headers, db_session, data))
+    assert error["code"] == "unreadable"
+
+
+def test_a_file_over_two_mebibytes_is_413(db_client, headers, seeded):
+    limit = 2 * 1024 * 1024
+    response = _post(db_client, headers, b"a" * (limit + 1), dry_run=True)
+    assert response.status_code == 413
+    assert response.json()["code"] == "csv_too_large"
+    assert _post(db_client, headers, b"a" * limit, dry_run=True).status_code == 200
+
+
+def test_another_content_type_is_415(db_client, headers, seeded):
+    response = _post(db_client, headers, b"{}", dry_run=True, content_type="application/json")
+    assert response.status_code == 415
+    assert response.json()["code"] == "unsupported_csv"
+
+
+def test_a_charset_on_the_content_type_is_fine(db_client, headers, seeded, header):
+    data = _to_csv([header, _row(header)])
+    response = _post(db_client, headers, data, dry_run=True, content_type="text/csv; charset=utf-8")
+    assert response.status_code == 200
+    assert response.json()["valid"] is True
+
+
+# ---- bad files: row rules ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("overrides", "column", "code"),
+    [
+        ({"sku": ""}, "sku", "required"),
+        ({"sku": "AB C"}, "sku", "invalid_sku"),
+        ({"name": ""}, "name", "required"),
+        ({"name": "x" * 201}, "name", "too_long"),
+        ({"description": "x" * 2001}, "description", "too_long"),
+        ({"unit": ""}, "unit", "required"),
+        ({"unit": "x" * 41}, "unit", "too_long"),
+        ({"pack_size": "x" * 81}, "pack_size", "too_long"),
+        ({"category_slug": ""}, "category_slug", "required"),
+        ({"category_slug": "nope"}, "category_slug", "unknown_category"),
+        ({"moq": "0"}, "moq", "invalid_number"),
+        ({"moq": "1.5"}, "moq", "invalid_number"),
+        ({"moq": "-3"}, "moq", "invalid_number"),
+        ({"qty_step": "0"}, "qty_step", "invalid_number"),
+        ({"qty_step": "1000001"}, "qty_step", "invalid_number"),
+        ({"stock_qty": "-1"}, "stock_qty", "invalid_number"),
+        ({"stock_qty": "2.5"}, "stock_qty", "invalid_number"),
+        ({"price": "abc"}, "price", "invalid_money"),
+        ({"price": "1e3"}, "price", "invalid_money"),
+        ({"price": "NaN"}, "price", "invalid_money"),
+        ({"price": "Infinity"}, "price", "invalid_money"),
+        ({"price": "-5"}, "price", "invalid_money"),
+        ({"price": "12.345"}, "price", "invalid_money"),
+        ({"price": ""}, "price", "required"),
+        ({"mrp": "abc"}, "mrp", "invalid_money"),
+        ({"gst_rate": "41"}, "gst_rate", "invalid_gst"),
+        ({"gst_rate": "abc"}, "gst_rate", "invalid_gst"),
+        ({"gst_rate": "-1"}, "gst_rate", "invalid_gst"),
+        ({"hsn_code": "12AB"}, "hsn_code", "invalid_hsn"),
+        ({"hsn_code": "12"}, "hsn_code", "invalid_hsn"),
+        ({"hsn_code": "123456789"}, "hsn_code", "invalid_hsn"),
+        ({"is_active": "maybe"}, "is_active", "invalid_bool"),
+        ({"is_active": ""}, "is_active", "required"),
+        ({"stock_qty": ""}, "stock_qty", "stock_required"),
+    ],
+)
+def test_a_bad_cell_is_reported_with_row_column_and_code_and_nothing_is_imported(
+    db_client, headers, seeded, db_session, header, overrides, column, code
+):
+    data = _to_csv([header, _row(header, **overrides)])
+    error = _only_error(_refused(db_client, headers, db_session, data))
+    assert (error["row"], error["column"], error["code"]) == (2, column, code)
+    assert error["message"]
+    assert _product(db_session, "NEW-001") is None
+
+
+def test_a_category_with_sub_categories_is_refused(db_client, headers, seeded, db_session, header):
+    parent = db_session.scalar(select(Category.slug).where(Category.parent_id.is_(None)).limit(1))
+    data = _to_csv([header, _row(header, category_slug=parent)])
+    error = _only_error(_refused(db_client, headers, db_session, data))
+    assert (error["column"], error["code"]) == ("category_slug", "category_not_leaf")
+
+
+def test_a_repeated_sku_is_reported_on_the_second_row_naming_the_first(
+    db_client, headers, seeded, db_session, header
+):
+    data = _to_csv([header, _row(header), _row(header, name="Other"), _row(header, sku="x-9")])
+    body = _refused(db_client, headers, db_session, data)
+    error = _only_error(body)
+    assert (error["row"], error["column"], error["code"]) == (3, "sku", "duplicate_sku")
+    assert "row 2" in error["message"]
+
+
+def test_the_sku_is_matched_in_upper_case(db_client, headers, seeded, header):
+    data = _to_csv([header, _row(header, sku="tea-250", name="Premium Tea", stock_qty="")])
+    body = _post(db_client, headers, data, dry_run=True).json()
+    assert body["summary"]["create"] == 0
+    assert body["summary"]["update"] + body["summary"]["unchanged"] == 1
+
+
+def test_a_row_with_the_wrong_number_of_cells_is_refused(
+    db_client, headers, seeded, db_session, header
+):
+    short = _row(header)[:-1]
+    error = _only_error(_refused(db_client, headers, db_session, _to_csv([header, short])))
+    assert (error["row"], error["code"]) == (2, "column_count")
+
+
+def test_every_bad_row_is_reported_and_row_numbers_are_spreadsheet_rows(
+    db_client, headers, seeded, db_session, header
+):
+    rows = [
+        _row(header, sku="OK-1"),
+        [""] * len(header),  # a blank row is skipped but still counts as a row
+        _row(header, sku="OK-2", price="abc"),
+        _row(header, sku="OK-3", moq="0", gst_rate="99"),
+    ]
+    body = _refused(db_client, headers, db_session, _to_csv([header, *rows]))
+    assert [(e["row"], e["column"], e["code"]) for e in body["errors"]] == [
+        (4, "price", "invalid_money"),
+        (5, "moq", "invalid_number"),
+        (5, "gst_rate", "invalid_gst"),
+    ]
+
+
+def test_more_than_200_problems_are_cut_off_and_marked_truncated(
+    db_client, headers, seeded, db_session, header
+):
+    rows = [_row(header, sku=f"BAD-{n}", moq="0") for n in range(250)]
+    body = _refused(db_client, headers, db_session, _to_csv([header, *rows]))
+    assert len(body["errors"]) == 200
+    assert body["truncated"] is True
+    assert body["errors"][0]["row"] == 2
+
+
+def test_formatted_money_is_accepted(db_client, headers, seeded, db_session, header):
+    data = _to_csv([header, _row(header, price="\u20b91,234.50", mrp=" 1,500 ")])
+    assert _post(db_client, headers, data, dry_run=False).status_code == 200
+    db_session.expire_all()
+    product = _product(db_session, "NEW-001")
+    assert str(product.price) == "1234.50"
+    assert str(product.mrp) == "1500.00"
+
+
+def test_a_three_digit_hsn_is_padded_with_a_warning_not_an_error(
+    db_client, headers, seeded, db_session, header
+):
+    data = _to_csv([header, _row(header, hsn_code="902")])
+    dry = _post(db_client, headers, data, dry_run=True).json()
+    assert dry["valid"] is True
+    assert dry["warnings"] == [
+        {"row": 2, "column": "hsn_code", "message": "hsn_code: 902 was changed to 0902."}
+    ]
+    assert _post(db_client, headers, data, dry_run=False).status_code == 200
+    db_session.expire_all()
+    assert _product(db_session, "NEW-001").hsn_code == "0902"
+
+
+def test_a_blank_stock_keeps_the_stock_of_an_existing_product(
+    db_client, headers, seeded, db_session, header
+):
+    before_stock = _product(db_session, "TEA-250").stock_qty
+    before = _snapshot(db_session)
+    rows = _rows(_export(db_client, headers))
+    for row in rows[1:]:
+        row[header.index("stock_qty")] = ""
+    body = _post(db_client, headers, _to_csv(rows), dry_run=False).json()
+    assert body["applied"]["unchanged"] == 16
+    assert body["applied"]["stock_changes"] == 0
+    after = _snapshot(db_session)
+    assert after["products"] == before["products"]
+    assert after["movements"] == before["movements"]
+    assert _product(db_session, "TEA-250").stock_qty == before_stock
+
+
+# ---- spreadsheet formulas and apostrophes -----------------------------------------------------
+
+
+def test_a_formula_looking_name_is_written_with_an_apostrophe_and_read_back_without(
+    db_client, headers, seeded, db_session, header
+):
+    data = _to_csv([header, _row(header, name="'=SUM(A1)")])
+    assert _post(db_client, headers, data, dry_run=False).status_code == 200
+    db_session.expire_all()
+    assert _product(db_session, "NEW-001").name == "=SUM(A1)"
+    exported = {r[0]: r for r in _rows(_export(db_client, headers))}
+    assert exported["NEW-001"][1] == "'=SUM(A1)"
+
+
+@pytest.mark.parametrize("name", ["=x", "+x", "-x", "@x", "\tx", "\uff1dx", "\uff0bx", "\uff0dx"])
+def test_every_dangerous_prefix_is_neutralised_and_round_trips(
+    db_client, headers, seeded, db_session, name
+):
+    _product(db_session, "TEA-250").name = name
+    db_session.flush()
+    data = _export(db_client, headers)
+    exported = {r[0]: r for r in _rows(data)}
+    assert exported["TEA-250"][1] == "'" + name
+    before = _snapshot(db_session)
+    body = _post(db_client, headers, data, dry_run=True).json()
+    assert body["summary"] == {"create": 0, "update": 0, "unchanged": 16}
+    assert _post(db_client, headers, data, dry_run=False).status_code == 200
+    assert _snapshot(db_session)["products"] == before["products"]
+
+
+def test_names_that_start_with_an_apostrophe_round_trip_exactly(
+    db_client, headers, seeded, db_session
+):
+    _product(db_session, "TEA-250").name = "'=x"
+    _product(db_session, "TEA-GRN").name = "'abc"
+    db_session.flush()
+    data = _export(db_client, headers)
+    exported = {r[0]: r for r in _rows(data)}
+    assert exported["TEA-250"][1] == "''=x"
+    assert exported["TEA-GRN"][1] == "''abc"
+
+    body = _post(db_client, headers, data, dry_run=True).json()
+    assert body["summary"] == {"create": 0, "update": 0, "unchanged": 16}
+    assert _post(db_client, headers, data, dry_run=False).status_code == 200
+    db_session.expire_all()
+    assert _product(db_session, "TEA-250").name == "'=x"
+    assert _product(db_session, "TEA-GRN").name == "'abc"
+
+
+def test_ordinary_text_is_not_changed_by_export(db_client, headers, seeded):
+    exported = {r[0]: r for r in _rows(_export(db_client, headers))}
+    assert exported["TEA-250"][1] == "Premium Tea"
