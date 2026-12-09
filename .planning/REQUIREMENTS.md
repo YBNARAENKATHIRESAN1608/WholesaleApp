@@ -41,7 +41,7 @@
 - [x] **CAT-04**: Inactive products and categories are hidden from members but kept for historical orders.
 - [x] **CAT-05**: Admin can create, edit and deactivate categories and sub-categories, with sort order.
 - [x] **CAT-06**: Admin can create, edit and deactivate products, and upload images. Images are resized on the server.
-- [ ] **CAT-07**: Admin can bulk import and export products as CSV, with row-level validation errors reported.
+- [x] **CAT-07**: Admin can bulk import and export products as CSV, with row-level validation errors reported.
 
 ### Stock
 
@@ -172,7 +172,7 @@
 | CAT-04 | Phase 2 | Complete |
 | CAT-05 | Phase 2 | Complete |
 | CAT-06 | Phase 2 | Complete |
-| CAT-07 | Phase 2 | Pending |
+| CAT-07 | Phase 2 | Complete |
 | STK-01 | Phase 2 | Complete |
 | STK-02 | Phase 3 | Pending |
 | STK-03 | Phase 3 | Pending |

@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 2
 current_phase_name: Catalogue, Stock & Admin Panel
 status: executing
-stopped_at: Completed 02-04-PLAN.md
-last_updated: "2026-12-09T09:05:50.237Z"
+stopped_at: Completed 02-05-PLAN.md
+last_updated: "2026-12-09T09:33:25.325Z"
 last_activity: 2026-12-09
 last_activity_desc: Phase 2 execution started
-state_head: adb2ac45b4f51848b6e2a40d24386eac1f1204d5
+state_head: 78724b4e72ce7051691caf4fdcb5efa337e733fe
 progress:
   total_phases: 5
   completed_phases: 1
   total_plans: 17
-  completed_plans: 7
+  completed_plans: 8
   percent: 20
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-08)
 ## Current Position
 
 Phase: 2 (Catalogue, Stock & Admin Panel) — EXECUTING
-Plan: 5 of 14
+Plan: 6 of 14
 Status: Ready to execute
 Last activity: 2026-12-09 — Phase 2 execution started
 
@@ -63,6 +63,7 @@ Progress: [██░░░░░░░░] 20%
 | Phase 02 P02 | 25min | 3 tasks | 12 files |
 | Phase 2 P03 | 55min | 3 tasks | 8 files |
 | Phase 2 P04 | 1 session | 3 tasks | 10 files |
+| Phase 02 P05 | 75min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -94,6 +95,8 @@ Recent decisions affecting current work:
 - [Phase 2]: 02-03: stock_qty changes only via create_product opening stock (admin_set) and adjust_stock (row lock, ledger, audit); PATCH /admin/products rejects stock_qty
 - [Phase 2]: Plan 02-04: route-level max_body_size on photo upload is 8 MiB + 1 MiB so read_capped_body still returns image_too_large for ordinary oversize files
 - [Phase 2]: Plan 02-04: /media uses its own per-client rate bucket (RATE_LIMIT_MEDIA, 1200/minute) checked before auth and failing closed; it never consumes the app-wide bucket
+- [Phase 02]: Product CSV: apply always re-checks the uploaded bytes and imports all-or-nothing in one transaction; blank stock_qty keeps stock
+- [Phase 02]: Product CSV export writes one leading apostrophe on formula-looking or apostrophe-leading text cells; import strips exactly one
 
 ### Pending Todos
 
@@ -118,6 +121,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-09T09:05:49.844Z
-Stopped at: Completed 02-04-PLAN.md
+Last session: 2026-12-09T09:33:24.904Z
+Stopped at: Completed 02-05-PLAN.md
 Resume file: None
