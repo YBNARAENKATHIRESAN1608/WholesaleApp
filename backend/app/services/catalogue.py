@@ -304,14 +304,14 @@ def apply_product_search(stmt: Select, q: str | None) -> tuple[Select, list[Colu
         return stmt, [Product.name, Product.id]
     escaped = like_escape(term)
     sku_prefix = Product.sku.ilike(escaped + "%", escape="\\")
+    if len(term) >= 3:
+        name_match = Product.name.ilike("%" + escaped + "%", escape="\\")
+    else:  # one or two characters give too few trigrams and match too much: prefix only
+        name_match = Product.name.ilike(escaped + "%", escape="\\")
+    clauses = [sku_prefix, name_match]
     if len(term) >= 3 and not WILDCARD_CHARS.intersection(term):
-        match = or_(
-            func.word_similarity(term, Product.name) >= WORD_SIMILARITY_MIN,
-            sku_prefix,
-            Product.name.ilike("%" + escaped + "%", escape="\\"),
-        )
-    else:
-        match = or_(sku_prefix, Product.name.ilike(escaped + "%", escape="\\"))
+        clauses.append(func.word_similarity(term, Product.name) >= WORD_SIMILARITY_MIN)
+    match = or_(*clauses)
     order = [
         (func.upper(Product.sku) == term.upper()).desc(),
         func.word_similarity(term, Product.name).desc(),
@@ -506,3 +506,85 @@ def update_category(
     db.commit()
     db.refresh(category)
     return category
+
+
+# ---- member catalogue (CAT-01..CAT-04) --------------------------------------------------------
+
+
+def member_visible_products() -> Select:
+    """Every product a member may see, as ``(Product, category name)`` rows.
+
+    The one builder behind the list, the search and the detail (and, later, the media route), so a
+    hidden product, a product in a hidden sub-category and a product under a hidden parent are
+    all excluded the same way (CAT-04). The rows themselves stay in the database for old orders.
+    """
+    parent = aliased(Category)
+    return (
+        select(Product, Category.name)
+        .join(Category, Category.id == Product.category_id)
+        .outerjoin(parent, parent.id == Category.parent_id)
+        .where(
+            Product.is_active.is_(True),
+            Category.is_active.is_(True),
+            or_(parent.id.is_(None), parent.is_active.is_(True)),
+        )
+    )
+
+
+def member_category_tree(db: Session) -> list[tuple[Category, list[Category]]]:
+    """Active top-level categories with their active sub-categories, in display order."""
+    active = list(
+        db.scalars(
+            select(Category)
+            .where(Category.is_active.is_(True))
+            .order_by(Category.sort_order, Category.name, Category.id)
+        )
+    )
+    children: dict[UUID, list[Category]] = {}
+    for category in active:
+        if category.parent_id is not None:
+            children.setdefault(category.parent_id, []).append(category)
+    # A sub-category whose parent is hidden is not in ``active`` parents, so it drops out here.
+    return [(top, children.get(top.id, [])) for top in active if top.parent_id is None]
+
+
+def list_member_products(
+    db: Session,
+    category_id: UUID | None,
+    q: str | None,
+    params: PageParams,
+    to_item: Callable[[Product, str, str | None, StockStatus], Any],
+) -> Page:
+    """One page of visible products. ``to_item`` gets (product, category name, thumb, status)."""
+    stmt = member_visible_products()
+    if category_id is not None:
+        stmt = stmt.where(
+            or_(Product.category_id == category_id, Category.parent_id == category_id)
+        )
+    stmt, order = apply_product_search(stmt, q)
+    threshold = low_stock_threshold(db)
+    rows, total = _fetch_page(db, stmt.order_by(*order), params)
+    thumbs = first_images(db, [row[0].id for row in rows])
+    items = []
+    for product, category_name in rows:
+        image_id = thumbs.get(product.id)
+        status = stock_status(product.stock_qty, product.moq, threshold)
+        items.append(
+            to_item(product, category_name, image_urls(image_id)[0] if image_id else None, status)
+        )
+    return Page(items=items, page=params.page, page_size=params.page_size, total=total)
+
+
+def get_member_product(db: Session, product_id: UUID) -> ProductView:
+    row = db.execute(member_visible_products().where(Product.id == product_id)).first()
+    if row is None:
+        raise ApiError(404, "Not found", "not_found")
+    product, category_name = row
+    images = list(
+        db.scalars(
+            select(ProductImage)
+            .where(ProductImage.product_id == product.id)
+            .order_by(ProductImage.sort_order, ProductImage.created_at, ProductImage.id)
+        )
+    )
+    return ProductView(product, category_name, None, images, low_stock_threshold(db))

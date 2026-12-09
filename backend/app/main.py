@@ -28,6 +28,7 @@ from app.routers import (
     admin_catalogue,
     admin_members,
     admin_settings,
+    catalogue,
     health,
     me,
     webhooks,
@@ -86,6 +87,7 @@ def create_app(
     protected.include_router(admin_settings.router, dependencies=[Depends(require_admin)])
     protected.include_router(admin_members.router, dependencies=[Depends(require_admin)])
     protected.include_router(admin_catalogue.router, dependencies=[Depends(require_admin)])
+    protected.include_router(catalogue.router)  # member routes: get_current_user only
     app.include_router(protected)
 
     # Authenticated, but allowed while a temporary password is still in place.
