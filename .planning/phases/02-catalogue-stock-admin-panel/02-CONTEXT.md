@@ -194,3 +194,11 @@ The owner accepted every recommended option on 2026-12-09.
 
 *Phase: 02-catalogue-stock-admin-panel*
 *Context gathered: 2026-12-09*
+
+### Owner test feedback, 2026-12-09 (Settings)
+- **D-22:** The invoice number format is `PREFIX/YY-YY/NNNN`, for example `INV/26-27/0001`. The owner chose option "a". The prefix is 1–5 characters, A–Z and 0–9 only, so the whole number is at most 16 characters (GST Rule 46). Numbering restarts at 0001 each financial year (April–March). Phase 4 builds the invoice numbering to this format.
+- **D-23:** Settings validation is tightened after the owner's in-person test:
+  - **GSTIN:** a length-specific message ("has exactly 15 characters; you typed N"), plus validation of the official GSTIN check digit.
+  - **Alert e-mail:** a typo check for common providers ("Did you mean gmail.com?") and a stricter top-level-domain check.
+  - **Address:** at least 15 characters, and it must contain a 6-digit Indian PIN code.
+  - **Legal name:** at least 3 characters, including letters.

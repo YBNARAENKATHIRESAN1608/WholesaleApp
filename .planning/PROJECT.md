@@ -100,6 +100,7 @@ Approved retailers can place correct bulk orders from their phones. Nobody witho
 | Contabo VPS hosting | Mentor's company provides it | — Pending |
 | Email + dashboard counter for new-order alerts | Free and simple | — Pending |
 | Prices exclude GST; stock reserved at order placement | Defaults until the mentor confirms | ⚠️ Revisit |
+| Invoice number format PREFIX/YY-YY/NNNN (e.g. INV/26-27/0001), prefix 1–5 chars, ≤16 chars total (GST Rule 46) | Owner choice 2026-12-09 | ✓ Decided |
 | Unpaid online orders expire after a payment timeout (default 10 min) and release stock | Owner decision 2026-12-09, so abandoned checkouts never hold stock | ✓ Decided |
 
 ## Evolution
