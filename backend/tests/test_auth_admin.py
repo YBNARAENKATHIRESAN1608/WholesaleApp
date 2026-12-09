@@ -342,3 +342,130 @@ def test_update_password_other_failures_stay_plain_errors():
         with pytest.raises(AuthAdminError) as info:
             admin.update_password(uuid4(), "pw")
         assert type(info.value) is AuthAdminError
+
+
+# ---- plan 02-02: delete_user and revoke_all_sessions ---------------------------------------
+
+
+def test_supabase_delete_user_request_shape_and_404_is_success():
+    seen = []
+    user_id = uuid4()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200)
+
+    make_admin(handler).delete_user(user_id)
+    (request,) = seen
+    assert request.method == "DELETE"
+    assert request.url.path == f"/auth/v1/admin/users/{user_id}"
+    assert request.headers["apikey"] == LEGACY_KEY
+    assert request.headers["authorization"] == f"Bearer {LEGACY_KEY}"
+
+    make_admin(lambda r: httpx.Response(404)).delete_user(user_id)  # already gone
+
+
+def test_supabase_delete_user_failure_carries_no_key_body_or_id():
+    user_id = uuid4()
+    admin = make_admin(lambda r: httpx.Response(500, text="secret-body-detail"))
+    with pytest.raises(AuthAdminError) as info:
+        admin.delete_user(user_id)
+    message = str(info.value)
+    assert "500" in message
+    assert LEGACY_KEY not in message
+    assert "secret-body-detail" not in message
+    assert str(user_id) not in message
+
+
+def test_supabase_revoke_all_sessions_signs_in_then_signs_out_globally():
+    seen = []
+    user_id = uuid4()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path == "/auth/v1/token":
+            return httpx.Response(
+                200, json={"access_token": "fresh.session.token", "user": {"id": str(user_id)}}
+            )
+        return httpx.Response(204)
+
+    make_admin(handler).revoke_all_sessions(user_id, "a@members.invalid", "Temp-Pass-1234")
+    sign_in, logout = seen
+    assert sign_in.method == "POST"
+    assert sign_in.url.path == "/auth/v1/token"
+    assert sign_in.url.params["grant_type"] == "password"
+    assert json.loads(sign_in.content) == {
+        "email": "a@members.invalid",
+        "password": "Temp-Pass-1234",
+    }
+    assert sign_in.headers["apikey"] == ANON_KEY
+    assert LEGACY_KEY not in str(sign_in.headers)
+    assert logout.method == "POST"
+    assert logout.url.path == "/auth/v1/logout"
+    assert logout.url.params["scope"] == "global"
+    assert logout.headers["authorization"] == "Bearer fresh.session.token"
+    assert logout.headers["apikey"] == ANON_KEY
+
+
+def test_supabase_revoke_all_sessions_refuses_a_different_account():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200, json={"access_token": "other.token", "user": {"id": str(uuid4())}}
+        )
+
+    with pytest.raises(AuthAdminError, match="does not match"):
+        make_admin(handler).revoke_all_sessions(uuid4(), "a@members.invalid", "pw")
+    assert [r.url.path for r in seen] == ["/auth/v1/token"]  # never signed out the wrong user
+
+
+def test_supabase_revoke_all_sessions_error_paths_hold_no_secrets():
+    user_id = uuid4()
+    for response in (
+        httpx.Response(400, json={"error_code": "invalid_credentials"}),
+        httpx.Response(500, text="secret-body-detail"),
+        httpx.Response(200, json={"user": {}}),
+    ):
+        admin = make_admin(lambda r, resp=response: resp)
+        with pytest.raises(AuthAdminError) as info:
+            admin.revoke_all_sessions(user_id, "a@members.invalid", "Temp-Pass-1234")
+        message = str(info.value)
+        for secret in (LEGACY_KEY, ANON_KEY, "Temp-Pass-1234", "a@members.invalid"):
+            assert secret not in message
+        assert "secret-body-detail" not in message
+    with pytest.raises(AuthAdminRateLimited):
+        make_admin(lambda r: httpx.Response(429)).revoke_all_sessions(user_id, "a@m.invalid", "x")
+
+
+def test_supabase_revoke_all_sessions_logout_failure_is_an_error():
+    user_id = uuid4()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/auth/v1/token":
+            return httpx.Response(200, json={"access_token": "t", "user": {"id": str(user_id)}})
+        return httpx.Response(500)
+
+    with pytest.raises(AuthAdminError):
+        make_admin(handler).revoke_all_sessions(user_id, "a@members.invalid", "pw")
+
+
+def test_local_delete_user_removes_the_account(tmp_path):
+    admin = LocalAuthAdmin(tmp_path / "users.json")
+    user_id = admin.create_user("a@members.invalid", "pw-one")
+    admin.delete_user(user_id)
+    assert admin.find_user_id("a@members.invalid") is None
+    assert admin.verify_password("a@members.invalid", "pw-one") is None
+    with pytest.raises(AuthAdminError):
+        admin.delete_user(user_id)
+
+
+def test_local_revoke_all_sessions_needs_the_matching_password(tmp_path):
+    admin = LocalAuthAdmin(tmp_path / "users.json")
+    user_id = admin.create_user("a@members.invalid", "pw-one")
+    admin.revoke_all_sessions(user_id, "a@members.invalid", "pw-one")  # no-op, no error
+    with pytest.raises(AuthAdminError):
+        admin.revoke_all_sessions(user_id, "a@members.invalid", "wrong")
+    with pytest.raises(AuthAdminError):
+        admin.revoke_all_sessions(uuid4(), "a@members.invalid", "pw-one")

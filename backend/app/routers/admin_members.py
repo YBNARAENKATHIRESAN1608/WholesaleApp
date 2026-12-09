@@ -191,3 +191,18 @@ def read_member(
     db: Session = Depends(get_db),
 ) -> MemberOut:
     return MemberOut.model_validate(accounts.get_account(db, member_id))
+
+
+@router.post("/{member_id}/reset-password", response_model=TemporaryPasswordOut)
+def reset_member_password(
+    member_id: UUID,
+    request: Request,
+    response: Response,
+    principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> TemporaryPasswordOut:
+    temporary_password = accounts.reset_password(
+        db, request.app.state.auth_admin, principal, member_id
+    )
+    _no_store(response)
+    return TemporaryPasswordOut(temporary_password=temporary_password)

@@ -8,11 +8,15 @@ import re
 from uuid import UUID
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from app.core.db import get_db
 from app.models import Profile
 from app.models.engagement import AuditLog
-from app.services.auth_admin import member_email
+from app.services import audit
+from app.services.auth_admin import AuthAdminError, member_email
+from tests.fakes import SpyAuthAdmin
 from tests.test_deny_by_default import _api_routes, _methods
 
 pytestmark = pytest.mark.db
@@ -246,3 +250,162 @@ def test_the_walker_sees_the_member_routes(db_app):
         ("GET", "/admin/members"),
         ("GET", "/admin/members/{member_id}"),
     } <= seen
+
+
+# ---- reset password (AUTH-05) and create compensation -------------------------------------------
+
+OLD_PASSWORD = "Old-Passw0rd-xyz"  # noqa: S105
+
+
+@pytest.fixture
+def spy(local_auth_admin):
+    return SpyAuthAdmin(local_auth_admin)
+
+
+@pytest.fixture
+def spy_client(make_app, spy, db_session):
+    app = make_app(auth_admin=spy)
+    app.dependency_overrides[get_db] = lambda: db_session
+    return TestClient(app)
+
+
+@pytest.fixture
+def member_login(make_profile, local_auth_admin, make_token):
+    """A member who has already replaced the temporary password: profile, login and a token."""
+    user_id = local_auth_admin.create_user(member_email("old.member"), OLD_PASSWORD)
+    profile = make_profile(
+        id=user_id, username="old.member", role="member", must_change_password=False
+    )
+    return profile, make_token(profile.id)
+
+
+def test_reset_gives_a_new_temporary_password_and_locks_the_old_token(
+    db_client, admin_headers, member_login, local_auth_admin, db_session, admin
+):
+    member, token = member_login
+    member_headers = {"Authorization": f"Bearer {token}"}
+    assert db_client.get("/me", headers=member_headers).status_code == 200
+
+    response = db_client.post(f"/admin/members/{member.id}/reset-password", headers=admin_headers)
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    temp = response.json()["temporary_password"]
+    assert TEMP_RE.match(temp)
+    assert set(response.json()) == {"temporary_password"}
+
+    email = member_email("old.member")
+    assert local_auth_admin.verify_password(email, temp) == member.id
+    assert local_auth_admin.verify_password(email, OLD_PASSWORD) is None
+    assert db_session.get(Profile, member.id).must_change_password is True
+
+    stuck = db_client.get("/me", headers=member_headers)
+    assert stuck.status_code == 403
+    assert stuck.json()["code"] == "password_change_required"
+
+    rows = db_session.scalars(
+        select(AuditLog).where(AuditLog.action == "member.reset_password")
+    ).all()
+    assert len(rows) == 1
+    assert rows[0].actor_id == admin.id
+    assert temp not in json.dumps(rows[0].details)
+
+
+def test_reset_of_an_unknown_account_is_404(db_client, admin_headers):
+    response = db_client.post(
+        "/admin/members/00000000-0000-4000-8000-000000000002/reset-password",
+        headers=admin_headers,
+    )
+    assert response.status_code == 404
+
+
+def test_reset_signs_every_session_out_after_the_new_password_is_set(
+    spy_client, spy, admin_headers, member_login
+):
+    member, _ = member_login
+    assert spy_client.post(
+        f"/admin/members/{member.id}/reset-password", headers=admin_headers
+    ).status_code == 200
+    order = [call.split(":")[0] for call in spy.calls]
+    assert order.index("update_password") < order.index("revoke_all_sessions")
+    assert f"revoke_all_sessions:{member.id}" in spy.calls
+    assert all("Passw0rd" not in call for call in spy.calls)
+
+
+def test_reset_failing_at_the_password_update_keeps_the_flag_and_the_old_password(
+    spy_client, spy, admin_headers, member_login, local_auth_admin, db_session
+):
+    member, _ = member_login
+    spy.fail["update_password"] = AuthAdminError("x")
+    response = spy_client.post(
+        f"/admin/members/{member.id}/reset-password", headers=admin_headers
+    )
+    assert response.status_code == 502
+    assert response.json()["code"] == "password_reset_failed"
+    assert db_session.get(Profile, member.id).must_change_password is True
+    assert (
+        local_auth_admin.verify_password(member_email("old.member"), OLD_PASSWORD) == member.id
+    )
+
+
+def test_reset_still_succeeds_when_the_session_revoke_fails(
+    spy_client, spy, admin_headers, member_login, local_auth_admin
+):
+    member, _ = member_login
+    spy.fail["revoke_all_sessions"] = AuthAdminError("x")
+    response = spy_client.post(
+        f"/admin/members/{member.id}/reset-password", headers=admin_headers
+    )
+    assert response.status_code == 200
+    temp = response.json()["temporary_password"]
+    assert local_auth_admin.verify_password(member_email("old.member"), temp) == member.id
+
+
+def test_a_create_that_fails_after_the_auth_user_exists_deletes_it_again(
+    spy_client, spy, admin_headers, db_session, local_auth_admin, monkeypatch
+):
+    db_session.commit()  # keep the admin profile when the failed create rolls back
+    real_record = audit.record
+
+    def failing_record(session, actor_id, action, *args, **kwargs):
+        if action == "member.create":
+            raise RuntimeError("audit down")
+        return real_record(session, actor_id, action, *args, **kwargs)
+
+    monkeypatch.setattr(audit, "record", failing_record)
+    failed = _create(spy_client, admin_headers)  # the error middleware turns it into a 500
+    assert failed.status_code == 500
+    assert failed.json()["code"] == "internal_error"
+    assert len(spy.called("create_user")) == 1
+    created = spy.called("create_user")[0]
+    assert created == f"create_user:{member_email('lakshmi.stores')}"
+    assert len(spy.called("delete_user")) == 1
+    assert local_auth_admin.find_user_id(member_email("lakshmi.stores")) is None
+    assert db_session.scalar(select(Profile).where(Profile.username == "lakshmi.stores")) is None
+
+    monkeypatch.setattr(audit, "record", real_record)
+    assert _create(spy_client, admin_headers).status_code == 201
+
+
+def test_an_auth_user_without_a_profile_is_adopted(
+    db_client, admin_headers, local_auth_admin
+):
+    orphan_id = local_auth_admin.create_user(member_email("lakshmi.stores"), OLD_PASSWORD)
+    response = _create(db_client, admin_headers)
+    assert response.status_code == 201
+    assert response.json()["member"]["id"] == str(orphan_id)
+    temp = response.json()["temporary_password"]
+    email = member_email("lakshmi.stores")
+    assert local_auth_admin.verify_password(email, temp) == orphan_id
+    assert local_auth_admin.verify_password(email, OLD_PASSWORD) is None
+
+
+def test_an_auth_user_whose_id_already_has_a_profile_is_not_adopted(
+    db_client, admin_headers, local_auth_admin, make_profile
+):
+    taken_id = local_auth_admin.create_user(member_email("lakshmi.stores"), OLD_PASSWORD)
+    make_profile(id=taken_id, username="someone.else")
+    response = _create(db_client, admin_headers)
+    assert response.status_code == 409
+    assert response.json()["code"] == "username_taken"
+    email = member_email("lakshmi.stores")
+    assert local_auth_admin.verify_password(email, OLD_PASSWORD) == taken_id  # untouched

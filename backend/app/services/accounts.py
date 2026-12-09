@@ -143,31 +143,91 @@ def create_account(
     try:
         user_id = auth_admin.create_user(email, temp)
     except AuthAdminUserExists:
-        raise ApiError(409, "Username already exists", "username_taken") from None
+        # An auth user without a profile is the leftover of an earlier half-failed create: adopt
+        # it. The advisory lock above stops a second admin from replacing a password that this
+        # request has just handed out.
+        user_id = _adopt_orphan(db, auth_admin, email, temp)
     except AuthAdminWeakPassword:
         raise ApiError(502, "Account service refused the password", "auth_policy") from None
     except AuthAdminError:
         raise ApiError(502, "Account service unavailable", "auth_unavailable") from None
 
-    profile = Profile(
-        id=user_id,
-        username=username,
-        role=data.role,
-        must_change_password=True,
-        is_active=True,
-        business_name=data.business_name,
-        contact_name=data.contact_name,
-        phone=phone,
-        gstin=gstin,
-        address=data.address,
-        state_code=data.state_code,
-        state=state_name(data.state_code) if data.state_code else None,
-    )
-    db.add(profile)
-    audit.record(
-        db, actor.user_id, "member.create", "profile", str(user_id),
-        {"username": username, "role": data.role},
-    )
-    db.commit()
+    try:
+        profile = Profile(
+            id=user_id,
+            username=username,
+            role=data.role,
+            must_change_password=True,
+            is_active=True,
+            business_name=data.business_name,
+            contact_name=data.contact_name,
+            phone=phone,
+            gstin=gstin,
+            address=data.address,
+            state_code=data.state_code,
+            state=state_name(data.state_code) if data.state_code else None,
+        )
+        db.add(profile)
+        audit.record(
+            db, actor.user_id, "member.create", "profile", str(user_id),
+            {"username": username, "role": data.role},
+        )
+        db.commit()
+    except Exception:
+        # Undo the auth user so the username is not stuck; a failure here leaves a harmless
+        # orphan that the next create of this username adopts.
+        db.rollback()
+        try:
+            auth_admin.delete_user(user_id)
+        except AuthAdminError:
+            logger.warning("Orphan auth user %s left after a failed create", user_id)
+        raise
     logger.info("Account %s created by %s", user_id, actor.user_id)
     return profile, temp
+
+
+def _adopt_orphan(db: Session, auth_admin: AuthAdmin, email: str, temp: str) -> UUID:
+    try:
+        user_id = auth_admin.find_user_id(email)
+        if user_id is None or db.get(Profile, user_id) is not None:
+            raise ApiError(409, "Username already exists", "username_taken")
+        auth_admin.update_password(user_id, temp)
+    except AuthAdminWeakPassword:
+        raise ApiError(502, "Account service refused the password", "auth_policy") from None
+    except AuthAdminError:
+        raise ApiError(502, "Account service unavailable", "auth_unavailable") from None
+    return user_id
+
+
+# ---- reset password (AUTH-05) -----------------------------------------------------------------
+
+
+def reset_password(db: Session, auth_admin: AuthAdmin, actor: Principal, member_id: UUID) -> str:
+    """Give the account a new temporary password and sign every old session out.
+
+    Flag first: ``must_change_password`` is committed before the password changes, so every
+    token the member already holds is stuck behind the change-password gate even if a later step
+    fails. A failed password update leaves the flag set (fail closed) and the old password intact.
+    """
+    profile = get_account(db, member_id)
+    profile.must_change_password = True
+    audit.record(
+        db, actor.user_id, "member.reset_password", "profile", str(profile.id),
+        {"username": profile.username},
+    )
+    db.commit()
+
+    temp = generate_temporary_password()
+    try:
+        auth_admin.update_password(profile.id, temp)
+    except AuthAdminWeakPassword:
+        raise ApiError(502, "Account service refused the password", "auth_policy") from None
+    except AuthAdminError:
+        raise ApiError(502, "Password reset failed", "password_reset_failed") from None
+
+    try:
+        auth_admin.revoke_all_sessions(profile.id, member_email(profile.username), temp)
+    except AuthAdminError:
+        logger.warning("Sessions of account %s could not be revoked after a reset", profile.id)
+    logger.info("Password of account %s reset by %s", profile.id, actor.user_id)
+    return temp

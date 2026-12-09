@@ -64,6 +64,16 @@ class AuthAdmin(Protocol):
         """Sign out every session of the token's user except the token's own session."""
         ...
 
+    def delete_user(self, user_id: UUID) -> None:
+        """Remove the account (used to undo a half-finished create). A missing user is an error
+        locally and a no-op on Supabase, where a 404 means "already gone"."""
+        ...
+
+    def revoke_all_sessions(self, user_id: UUID, email: str, password: str) -> None:
+        """Sign every session of ``user_id`` out. Supabase has no admin "sign out user by id", so
+        this signs in with the account's current (new temporary) password and signs out globally."""
+        ...
+
 
 # ---- local (offline) -----------------------------------------------------------------------
 
@@ -152,6 +162,18 @@ class LocalAuthAdmin:
 
     def revoke_other_sessions(self, access_token: str) -> None:
         """Nothing to revoke: local-mode tokens are stateless and there are no refresh tokens."""
+
+    def delete_user(self, user_id: UUID) -> None:
+        with self._lock:
+            data = self._read()
+            if data["users"].pop(str(user_id), None) is None:
+                raise AuthAdminError("User not found")
+            self._write(data)
+
+    def revoke_all_sessions(self, user_id: UUID, email: str, password: str) -> None:
+        """Local tokens are stateless, so there is nothing to revoke once the sign-in checks out."""
+        if self.verify_password(email, password) != user_id:
+            raise AuthAdminError("Sign-in for session revoke failed")
 
 
 # ---- Supabase ------------------------------------------------------------------------------
@@ -309,6 +331,49 @@ class SupabaseAuthAdmin:
         issued stay valid until they expire (they are stateless JWTs).
         """
         self._logout(access_token, "others")
+
+    def delete_user(self, user_id: UUID) -> None:
+        """``DELETE /auth/v1/admin/users/{id}``; a 404 means the user is already gone."""
+        template = "/auth/v1/admin/users/{id}"
+        response = self._request("DELETE", f"/auth/v1/admin/users/{user_id}", template)
+        if response.status_code == 404:
+            return
+        if not response.is_success:
+            raise self._fail("DELETE", template, response.status_code)
+
+    def revoke_all_sessions(self, user_id: UUID, email: str, password: str) -> None:
+        """Sign in as the account (anon key), then ``POST /auth/v1/logout?scope=global``.
+
+        Supabase offers no admin "sign out user by id", and sign-out always acts on the session of
+        the token it is called with; scope ``global`` revokes the refresh tokens of every session
+        of that user. Access tokens already issued stay valid until they expire.
+        """
+        template = "/auth/v1/token?grant_type=password"
+        response = self._request(
+            "POST",
+            "/auth/v1/token",
+            template,
+            headers=self._anon_headers(template),
+            params={"grant_type": "password"},
+            json={"email": email, "password": password},
+        )
+        if response.status_code == 400:
+            raise AuthAdminError(f"POST {template} refused the credentials")
+        if response.status_code == 429:
+            raise AuthAdminRateLimited(f"POST {template} was rate limited")
+        if not response.is_success:
+            raise self._fail("POST", template, response.status_code)
+        try:
+            body = response.json()
+            signed_in = UUID(body["user"]["id"])
+            access_token = body["access_token"]
+        except (KeyError, ValueError, TypeError):
+            raise AuthAdminError(f"POST {template} returned an unexpected body") from None
+        if signed_in != user_id:
+            raise AuthAdminError("Signed-in account does not match")
+        if not isinstance(access_token, str) or not access_token:
+            raise AuthAdminError(f"POST {template} returned an unexpected body")
+        self._logout(access_token, "global")
 
     def _logout(self, access_token: str, scope: str) -> None:
         template = f"/auth/v1/logout?scope={scope}"

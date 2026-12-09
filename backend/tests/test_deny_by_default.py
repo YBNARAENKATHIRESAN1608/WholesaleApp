@@ -117,6 +117,34 @@ def _is_admin_path(route: RouteContext) -> bool:
     return route.path.startswith("/admin")
 
 
+def _is_password_change(route: RouteContext) -> bool:
+    """POST /me/password: the one authenticated route that must work during a temporary password."""
+    return _methods(route) == ["POST"] and route.path == "/me/password"
+
+
+def _is_gated(route: RouteContext) -> bool:
+    return not _is_public(route) and not _is_password_change(route)
+
+
+def routes_open_to_must_change(app: FastAPI, token: str) -> list[str]:
+    """Every gated route must refuse a temporary-password holder: 403 password_change_required."""
+    client = TestClient(app, raise_server_exceptions=False)
+    problems: list[str] = []
+    gated = [route for route in _api_routes(app) if _is_gated(route)]
+    if not gated:
+        problems.append("no gated route exists, the walk would be empty")
+    for route in gated:
+        for method in _methods(route):
+            response = _request(client, method, route.path, token)
+            try:
+                code = response.json().get("code")
+            except ValueError:
+                code = None
+            if response.status_code != 403 or code != "password_change_required":
+                problems.append(f"{method} {route.path} -> {response.status_code} {code}")
+    return problems
+
+
 def admin_routes_not_forbidden(app: FastAPI, member_token: str) -> list[str]:
     """Every /admin route must answer a plain member with 403 admin_required."""
     client = TestClient(app, raise_server_exceptions=False)
@@ -157,6 +185,13 @@ def admin_id(repo):
 @pytest.fixture
 def member_token(make_token, member_id):
     return make_token(member_id)
+
+
+@pytest.fixture
+def must_change_token(make_token, repo):
+    """A token for an admin who still holds a temporary password."""
+    user_id = add_profile(repo, username="newadmin", role="admin", must_change_password=True)
+    return make_token(user_id)
 
 
 @pytest.fixture
@@ -214,6 +249,24 @@ def test_every_non_public_route_depends_on_authenticate(app):
     assert routes_missing(app, authenticate, lambda r: not _is_public(r)) == []
 
 
+def test_every_route_except_password_change_depends_on_get_current_user(app):
+    """Phase 1 advisory: the must-change gate is proven over every route, not just /admin."""
+    assert routes_missing(app, get_current_user, _is_gated) == []
+
+
+def test_a_temporary_password_holder_is_refused_everywhere_else(app, must_change_token):
+    assert routes_open_to_must_change(app, must_change_token) == []
+
+
+def test_password_change_is_the_only_authenticate_only_route(app):
+    exempt = [
+        f"{','.join(_methods(route))} {route.path}"
+        for route in _api_routes(app)
+        if not _is_public(route) and get_current_user not in flattened_calls(route)
+    ]
+    assert exempt == ["POST /me/password"]
+
+
 def test_every_admin_route_depends_on_require_admin(app):
     assert routes_missing(app, require_admin, _is_admin_path) == []
 
@@ -256,6 +309,24 @@ def test_canary_b_member_only_admin_route_is_caught_by_the_admin_checks(build, m
     ]
     assert any(
         "/admin/canary-member-only" in p for p in admin_routes_not_forbidden(app, member_token)
+    )
+
+
+def test_canary_authenticate_only_route_is_caught_by_the_must_change_checks(
+    build, must_change_token
+):
+    app = build(ENV="development")
+    sneaky = APIRouter(dependencies=[Depends(authenticate)])
+    sneaky.add_api_route("/canary-authenticate-only", lambda: {"ok": True}, methods=["GET"])
+    app.include_router(sneaky)
+
+    # Authenticated, so the no-token walker and the authenticate check are satisfied ...
+    assert find_open_routes(app) == []
+    assert routes_missing(app, authenticate, lambda r: not _is_public(r)) == []
+    # ... but a temporary-password holder gets through, and both must-change checks say so.
+    assert routes_missing(app, get_current_user, _is_gated) == ["GET /canary-authenticate-only"]
+    assert any(
+        "/canary-authenticate-only" in p for p in routes_open_to_must_change(app, must_change_token)
     )
 
 
