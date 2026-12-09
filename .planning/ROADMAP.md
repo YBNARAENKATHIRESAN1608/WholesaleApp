@@ -75,10 +75,10 @@ Plans:
   3. An admin can create, edit and deactivate categories and sub-categories with a sort order. They can create and edit products, upload an image (resized on the server), and set stock, with every change recorded as a stock movement. They can import and export products as CSV, and bad rows are reported with row-level errors.
   4. Signed in as the demo member `ramesh`, the member catalogue API lists categories, then sub-categories, then products, in pages. The product detail shows name, SKU, images, unit and pack size, MOQ, quantity step, price ex-GST, MRP, GST rate and stock status. Searching a misspelling such as "basmti" finds Basmati Rice, and inactive items are hidden from the member but kept for old orders.
   5. An admin can save business details in settings (legal name, GSTIN, address, state code, invoice prefix and alert e-mail).
-**Plans:** 14 plans
+**Plans:** 1/14 plans executed
 
 Plans:
-- [ ] 02-01-PLAN.md — Settings tracer + migration 0003; record the owner's 2026-12-09 approval; Pillow install; live upgrade to 0003 (wave 1)
+- [x] 02-01-PLAN.md — Settings tracer + migration 0003; record the owner's 2026-12-09 approval; Pillow install; live upgrade to 0003 (wave 1)
 - [ ] 02-02-PLAN.md — Accounts API: create with one-time password, reset, deactivate/reactivate, D-03 guards, must-change walker, live ban/sign-out proof (wave 2)
 - [ ] 02-03-PLAN.md — Catalogue admin API (products, opening stock, stock ledger, categories) and member catalogue API with "basmti" search (wave 3)
 - [ ] 02-04-PLAN.md — Product photos: raw-body upload, Pillow resize/clean, up to 5, authenticated /media route with its own rate limit (wave 4)
@@ -144,7 +144,7 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Foundation & Secure API Core | 3/3 | Complete    | 2026-12-09 |
-| 2. Catalogue, Stock & Admin Panel | 0/TBD | Not started | - |
+| 2. Catalogue, Stock & Admin Panel | 1/14 | In Progress | - |
 | 3. Member App, Cart, Checkout & Orders | 0/TBD | Not started | - |
 | 4. Payments, GST Invoices, Promotions & Dashboard | 0/TBD | Not started | - |
 | 5. Security Hardening & Deployment | 0/TBD | Not started | - |

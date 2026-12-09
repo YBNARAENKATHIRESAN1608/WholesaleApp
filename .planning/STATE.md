@@ -3,17 +3,17 @@ gsd_state_version: "1.0"
 current_phase: 2
 current_phase_name: Catalogue, Stock & Admin Panel
 status: executing
-stopped_at: "Phase 2 planning: CONTEXT, RESEARCH, UI-SPEC (approved), PATTERNS done; gsd-planner writing PLAN.md files, then plan-checker, then package-approval checkpoint"
-last_updated: "2026-12-09T07:56:27.898Z"
+stopped_at: Completed 02-01-PLAN.md
+last_updated: "2026-12-09T08:05:58.135Z"
 last_activity: 2026-12-09
 last_activity_desc: Phase 2 execution started
-state_head: 1e3274689da61808af397acc06f6130b6dd3ac07
+state_head: 19033ec7fbd1143f518c4762709261576892610f
 progress:
   total_phases: 5
   completed_phases: 1
   total_plans: 17
-  completed_plans: 3
-  percent: 18
+  completed_plans: 4
+  percent: 20
 ---
 
 # Project State
@@ -28,11 +28,11 @@ See: .planning/PROJECT.md (updated 2026-12-08)
 ## Current Position
 
 Phase: 2 (Catalogue, Stock & Admin Panel) — EXECUTING
-Plan: 1 of 14
-Status: Executing Phase 2
+Plan: 2 of 14
+Status: Ready to execute
 Last activity: 2026-12-09 — Phase 2 execution started
 
-Progress: [██░░░░░░░░] 18%
+Progress: [██░░░░░░░░] 20%
 
 ## Performance Metrics
 
@@ -59,6 +59,7 @@ Progress: [██░░░░░░░░] 18%
 | Phase 01 P01 | 1 session | 3 tasks | 39 files |
 | Phase 1 P02 | 1 session | 3 tasks | 16 files |
 | Phase 1 P03 | 1 session | 3 tasks | 14 files |
+| Phase 2 P01 | 8 min | 3 tasks | 14 files |
 
 ## Accumulated Context
 
@@ -81,6 +82,8 @@ Recent decisions affecting current work:
 - [Phase 1]: Default rate limit is one per-client bucket across all routes (slowapi application_limits), enforced by AppWideSlowAPIMiddleware because stock SlowAPIMiddleware exempts include_router routes on FastAPI 0.165
 - [Phase 1]: Route walkers use fastapi.routing.iter_route_contexts since app.routes holds lazy included routers on FastAPI 0.165
 - [Phase 1]: Webhook fails closed: unset secret, missing or wrong signature give 401; 1 MiB body cap checked before and while reading
+- [Phase 2]: 02-01: payment timeout default is 10 minutes (range 10..1440), low-stock default 10, per the owner's 2026-12-09 reply
+- [Phase 2]: 02-01: migration 0003 applied to live public schema by upgrade only (profiles_oid 17706 unchanged); Pillow 13.0.0 is the only new Python package; audit.record adds rows with session.add only so the caller's commit is atomic
 
 ### Pending Todos
 
@@ -105,6 +108,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-09T01:46:28.823Z
-Stopped at: Phase 2 planning: CONTEXT, RESEARCH, UI-SPEC (approved), PATTERNS done; gsd-planner writing PLAN.md files, then plan-checker, then package-approval checkpoint
-Resume file: .planning/phases/02-catalogue-stock-admin-panel/02-CONTEXT.md
+Last session: 2026-12-09T08:05:57.756Z
+Stopped at: Completed 02-01-PLAN.md
+Resume file: None
