@@ -168,3 +168,58 @@ def save_product_image(
         delete_files(media_root, [full_path, thumb_path])
         raise
     return row
+
+
+def _product_images(db: Session, product_id: UUID) -> list[ProductImage]:
+    return list(
+        db.scalars(
+            select(ProductImage)
+            .where(ProductImage.product_id == product_id)
+            .order_by(ProductImage.sort_order, ProductImage.created_at, ProductImage.id)
+        )
+    )
+
+
+def remove_product_image(
+    db: Session, media_root: Path, actor_id: UUID, product_id: UUID, image_id: UUID
+) -> None:
+    """Remove one photo and close the gap in the order (the first photo is the main photo)."""
+    _lock_product(db, product_id)
+    images = _product_images(db, product_id)
+    target = next((row for row in images if row.id == image_id), None)
+    if target is None:
+        raise ApiError(404, "Photo not found", "not_found")
+    removed_paths = [target.full_path, target.thumb_path]
+    db.delete(target)
+    for index, row in enumerate(row for row in images if row.id != image_id):
+        row.sort_order = index
+    audit.record(
+        db, actor_id, "product.image_remove", "product", str(product_id),
+        {"image_id": str(image_id)},
+    )
+    db.commit()
+    # The row goes first, so a failed delete leaves a stray file but never a broken link.
+    delete_files(media_root, removed_paths)
+
+
+def reorder_product_images(
+    db: Session, actor_id: UUID, product_id: UUID, image_ids: list[UUID]
+) -> list[ProductImage]:
+    """Set the photo order. ``image_ids`` must list every photo of the product exactly once."""
+    _lock_product(db, product_id)
+    images = _product_images(db, product_id)
+    current = {row.id for row in images}
+    if len(image_ids) != len(images) or set(image_ids) != current:
+        raise ApiError(
+            422, "Send every photo of this product exactly once", "not_a_permutation"
+        )
+    by_id = {row.id: row for row in images}
+    ordered = [by_id[image_id] for image_id in image_ids]
+    for index, row in enumerate(ordered):
+        row.sort_order = index
+    audit.record(
+        db, actor_id, "product.image_reorder", "product", str(product_id),
+        {"image_ids": [str(image_id) for image_id in image_ids]},
+    )
+    db.commit()
+    return ordered

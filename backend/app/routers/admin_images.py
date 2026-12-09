@@ -8,9 +8,9 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, Response
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.core.auth import require_admin
@@ -34,6 +34,12 @@ class ImageOut(BaseModel):
     thumb_url: str
     full_url: str
     sort_order: int
+
+
+class ImageOrderIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    image_ids: list[UUID] = Field(max_length=images.MAX_IMAGES_PER_PRODUCT)
 
 
 def _image_out(row) -> ImageOut:
@@ -70,3 +76,29 @@ async def upload_image(
         db, settings.MEDIA_ROOT, principal.user_id, product_id, full, thumb,
     )
     return _image_out(row)
+
+
+# Declared before the DELETE below so ".../images/order" is never read as an image id.
+@router.put("/{product_id}/images/order")
+def reorder_images(
+    product_id: UUID,
+    body: ImageOrderIn,
+    principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> list[ImageOut]:
+    rows = images.reorder_product_images(db, principal.user_id, product_id, body.image_ids)
+    return [_image_out(row) for row in rows]
+
+
+@router.delete("/{product_id}/images/{image_id}", status_code=204)
+def delete_image(
+    request: Request,
+    product_id: UUID,
+    image_id: UUID,
+    principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> Response:
+    images.remove_product_image(
+        db, request.app.state.settings.MEDIA_ROOT, principal.user_id, product_id, image_id
+    )
+    return Response(status_code=204)

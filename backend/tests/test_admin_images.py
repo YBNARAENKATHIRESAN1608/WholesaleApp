@@ -19,7 +19,8 @@ pytestmark = pytest.mark.db
 
 
 def make_image(size=(3000, 2000), fmt="JPEG", mode="RGB", **save_args) -> bytes:
-    image = Image.new(mode, size, "teal" if mode in ("RGB", "RGBA") else 0)
+    colour = {"RGB": "teal", "RGBA": (0, 128, 128, 90)}.get(mode, 0)  # RGBA: see-through
+    image = Image.new(mode, size, colour)
     buffer = io.BytesIO()
     image.save(buffer, fmt, **save_args)
     return buffer.getvalue()
@@ -194,3 +195,281 @@ def test_an_upload_for_an_unknown_product_is_404_and_stores_nothing(
     assert response.status_code == 404
     assert response.json()["code"] == "not_found"
     assert files_under(media_root, unknown) == []
+
+
+# ---- limits, bad files and metadata (D-05, T-02-22, T-02-25) ----------------------------------
+
+MiB = 1024 * 1024
+
+
+def _upload_many(client, headers, product_id, count):
+    return [
+        upload(client, headers, product_id, make_image((120 + n, 80))).json()["id"]
+        for n in range(count)
+    ]
+
+
+def test_the_sixth_photo_is_refused_and_nothing_is_written(
+    client, admin_headers, product, media_root
+):
+    _upload_many(client, admin_headers, product.id, 5)
+    before = files_under(media_root, product.id)
+    assert len(before) == 10
+
+    response = upload(client, admin_headers, product.id, make_image((200, 100)))
+    assert response.status_code == 409
+    assert response.json()["code"] == "too_many_images"
+    assert files_under(media_root, product.id) == before
+
+
+def _gif() -> bytes:
+    return make_image((50, 50), "GIF", mode="P")
+
+
+def _tiff() -> bytes:
+    return make_image((50, 50), "TIFF")
+
+
+def _truncated_jpeg() -> bytes:
+    data = make_image((400, 400))
+    return data[: len(data) // 2]
+
+
+def _huge_png() -> bytes:
+    return make_image((10000, 10000), "PNG", mode="1")  # 100 megapixels, tiny file
+
+
+def _animated_png() -> bytes:
+    frames = [Image.new("RGB", (40, 40), color) for color in ("red", "blue")]
+    buffer = io.BytesIO()
+    frames[0].save(buffer, "PNG", save_all=True, append_images=frames[1:], duration=100)
+    return buffer.getvalue()
+
+
+def _animated_webp() -> bytes:
+    frames = [Image.new("RGB", (40, 40), color) for color in ("red", "blue")]
+    buffer = io.BytesIO()
+    frames[0].save(buffer, "WEBP", save_all=True, append_images=frames[1:], duration=100)
+    return buffer.getvalue()
+
+
+@pytest.mark.parametrize(
+    ("make_bytes", "content_type"),
+    [
+        (_gif, "image/jpeg"),
+        (_tiff, "image/png"),
+        (lambda: b"this is not a picture", "image/jpeg"),
+        (_truncated_jpeg, "image/jpeg"),
+        (lambda: make_image((100, 100)), "text/plain"),
+        (lambda: make_image((100, 100)), "application/octet-stream"),
+        (lambda: b"", "image/jpeg"),
+        (_huge_png, "image/png"),
+        (_animated_png, "image/png"),
+        (_animated_webp, "image/webp"),
+    ],
+    ids=[
+        "gif", "tiff", "text", "truncated", "wrong-type", "octet-stream", "empty", "40mp-cap",
+        "animated-png", "animated-webp",
+    ],
+)
+def test_anything_that_is_not_a_single_frame_photo_is_refused(
+    client, admin_headers, product, media_root, db_session, make_bytes, content_type
+):
+    response = upload(client, admin_headers, product.id, make_bytes(), content_type)
+    assert response.status_code == 415
+    assert response.json()["code"] == "unsupported_image"
+    assert files_under(media_root, product.id) == []
+    assert db_session.scalars(select(ProductImage)).all() == []
+
+
+def test_a_content_type_with_parameters_is_still_accepted(client, admin_headers, product):
+    response = upload(
+        client, admin_headers, product.id, make_image((200, 100)), "Image/JPEG; charset=binary"
+    )
+    assert response.status_code == 201
+
+
+def test_a_body_over_8_mib_is_413_image_too_large(client, admin_headers, product, media_root):
+    response = upload(client, admin_headers, product.id, b"x" * (8 * MiB + 1))
+    assert response.status_code == 413
+    assert response.json()["code"] == "image_too_large"
+    assert files_under(media_root, product.id) == []
+
+
+def test_a_chunked_body_over_8_mib_is_413_image_too_large(client, admin_headers, product):
+    def chunks():
+        for _ in range(5):
+            yield b"x" * (1_800_000)  # 9 MB in all: over 8 MiB, under the route-level limit
+
+    response = upload(client, admin_headers, product.id, chunks())
+    assert response.status_code == 413
+    assert response.json()["code"] == "image_too_large"
+
+
+def test_a_far_larger_body_is_stopped_too(client, admin_headers, product, media_root):
+    response = upload(client, admin_headers, product.id, b"x" * (12 * MiB))
+    assert response.status_code == 413
+    assert files_under(media_root, product.id) == []
+
+
+def test_exif_orientation_is_applied_and_exif_and_gps_are_removed(
+    client, admin_headers, product, media_root, db_session
+):
+    exif = Image.Exif()
+    exif[0x0112] = 6  # rotate 270 degrees to display upright: width and height swap
+    gps = exif.get_ifd(0x8825)
+    gps[1] = "N"
+    gps[2] = (12.0, 34.0, 56.0)
+    gps[3] = "E"
+    gps[4] = (77.0, 12.0, 30.0)
+    source = make_image((400, 200), exif=exif)
+    with Image.open(io.BytesIO(source)) as check:  # the test file really carries the GPS data
+        assert check.getexif().get_ifd(0x8825)
+
+    assert upload(client, admin_headers, product.id, source).status_code == 201
+    row = db_session.scalar(select(ProductImage).where(ProductImage.product_id == product.id))
+    for stored in (row.full_path, row.thumb_path):
+        with Image.open(media_root / stored) as photo:
+            assert photo.size == (200, 400)
+            assert len(photo.getexif()) == 0
+            assert "exif" not in photo.info
+            assert "icc_profile" not in photo.info
+        assert b"Exif" not in (media_root / stored).read_bytes()
+
+
+def test_a_png_with_transparency_keeps_its_alpha(
+    client, admin_headers, product, media_root, db_session
+):
+    source = make_image((300, 300), "PNG", mode="RGBA")
+    assert upload(client, admin_headers, product.id, source, "image/png").status_code == 201
+    row = db_session.scalar(select(ProductImage).where(ProductImage.product_id == product.id))
+    with Image.open(media_root / row.full_path) as photo:
+        assert "A" in photo.getbands()
+
+
+def test_a_webp_upload_is_accepted(client, admin_headers, product):
+    source = make_image((300, 300), "WEBP")
+    assert upload(client, admin_headers, product.id, source, "image/webp").status_code == 201
+
+
+# ---- reorder and remove -----------------------------------------------------------------------
+
+
+def _admin_image_ids(client, headers, product_id):
+    detail = client.get(f"/admin/products/{product_id}", headers=headers).json()
+    return [image["id"] for image in detail["images"]]
+
+
+def test_reordering_with_an_exact_permutation_sets_the_main_photo(
+    client, admin_headers, product, db_session, admin
+):
+    first, second, third = _upload_many(client, admin_headers, product.id, 3)
+    response = client.put(
+        f"/admin/products/{product.id}/images/order",
+        headers=admin_headers,
+        json={"image_ids": [third, first, second]},
+    )
+    assert response.status_code == 200
+    assert [(item["id"], item["sort_order"]) for item in response.json()] == [
+        (third, 0), (first, 1), (second, 2),
+    ]
+    assert _admin_image_ids(client, admin_headers, product.id) == [third, first, second]
+    listed = client.get("/admin/products", headers=admin_headers).json()["items"]
+    assert listed[0]["thumb_url"] == f"/media/{third}/thumb"
+
+    audit = db_session.scalars(
+        select(AuditLog).where(AuditLog.action == "product.image_reorder")
+    ).all()
+    assert len(audit) == 1
+    assert audit[0].actor_id == admin.id
+
+
+@pytest.mark.parametrize("case", ["missing", "extra", "duplicate", "unknown", "empty"])
+def test_reordering_without_an_exact_permutation_is_422(client, admin_headers, product, case):
+    first, second, third = _upload_many(client, admin_headers, product.id, 3)
+    other = "11111111-1111-4111-8111-111111111111"
+    ids = {
+        "missing": [first, second],
+        "extra": [first, second, third, other],
+        "duplicate": [first, first, second],
+        "unknown": [first, second, other],
+        "empty": [],
+    }[case]
+    response = client.put(
+        f"/admin/products/{product.id}/images/order", headers=admin_headers, json={"image_ids": ids}
+    )
+    assert response.status_code == 422
+    assert response.json()["code"] == "not_a_permutation"
+    assert _admin_image_ids(client, admin_headers, product.id) == [first, second, third]
+
+
+def test_removing_a_photo_deletes_its_files_and_renumbers_the_rest(
+    client, admin_headers, product, media_root, db_session, admin
+):
+    first, second, third = _upload_many(client, admin_headers, product.id, 3)
+    response = client.delete(f"/admin/products/{product.id}/images/{second}", headers=admin_headers)
+    assert response.status_code == 204
+    assert response.content == b""
+
+    names = files_under(media_root, product.id)
+    assert len(names) == 4
+    assert not [name for name in names if name.startswith(second)]
+    detail = client.get(f"/admin/products/{product.id}", headers=admin_headers).json()
+    assert [(i["id"], i["sort_order"]) for i in detail["images"]] == [(first, 0), (third, 1)]
+    assert client.get(f"/media/{second}/thumb", headers=admin_headers).status_code == 404
+
+    audit = db_session.scalars(
+        select(AuditLog).where(AuditLog.action == "product.image_remove")
+    ).all()
+    assert len(audit) == 1
+    assert audit[0].actor_id == admin.id
+
+
+def test_removing_the_main_photo_promotes_the_next_one(client, admin_headers, product):
+    first, second = _upload_many(client, admin_headers, product.id, 2)
+    client.delete(f"/admin/products/{product.id}/images/{first}", headers=admin_headers)
+    detail = client.get(f"/admin/products/{product.id}", headers=admin_headers).json()
+    assert [(i["id"], i["sort_order"]) for i in detail["images"]] == [(second, 0)]
+
+
+def test_a_removed_slot_can_be_filled_again(client, admin_headers, product):
+    ids = _upload_many(client, admin_headers, product.id, 5)
+    client.delete(f"/admin/products/{product.id}/images/{ids[0]}", headers=admin_headers)
+    assert upload(client, admin_headers, product.id, make_image((200, 100))).status_code == 201
+
+
+def test_a_photo_of_another_product_cannot_be_removed_through_this_one(
+    client, admin_headers, product, db_session
+):
+    other = Product(
+        category_id=product.category_id, sku="TEA-2", name="Other", price=Decimal("5.00"),
+        gst_rate=Decimal("5.00"), stock_qty=1, is_active=True,
+    )
+    db_session.add(other)
+    db_session.flush()
+    foreign = upload(client, admin_headers, other.id, make_image((200, 100))).json()["id"]
+
+    url = f"/admin/products/{product.id}/images/{foreign}"
+    response = client.delete(url, headers=admin_headers)
+    assert response.status_code == 404
+    assert response.json()["code"] == "not_found"
+    assert _admin_image_ids(client, admin_headers, other.id) == [foreign]
+
+
+def test_removing_a_photo_that_does_not_exist_is_404(client, admin_headers, product):
+    missing = "22222222-2222-4222-8222-222222222222"
+    url = f"/admin/products/{product.id}/images/{missing}"
+    response = client.delete(url, headers=admin_headers)
+    assert response.status_code == 404
+
+
+def test_a_member_cannot_reorder_or_remove(client, member_headers, product):
+    other = "33333333-3333-4333-8333-333333333333"
+    put = client.put(
+        f"/admin/products/{product.id}/images/order",
+        headers=member_headers,
+        json={"image_ids": []},
+    )
+    delete = client.delete(f"/admin/products/{product.id}/images/{other}", headers=member_headers)
+    assert (put.status_code, put.json()["code"]) == (403, "admin_required")
+    assert (delete.status_code, delete.json()["code"]) == (403, "admin_required")
