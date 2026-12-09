@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createMemoryRouter } from "react-router";
 import { RouterProvider } from "react-router/dom";
+import { ToastProvider } from "../components/Toast";
 import { routes } from "../router";
 import { AuthProvider } from "./AuthProvider";
 
@@ -44,13 +45,14 @@ function json(status: number, body: unknown): Response {
 
 type Entries = NonNullable<Parameters<typeof createMemoryRouter>[1]>["initialEntries"];
 
-function renderApp(initialEntries: Entries = ["/"]) {
+// ToastProvider adds two always-present live regions, so only the tests that reach a page using
+// toasts (the password change screen) mount it; the others keep one role=alert on screen.
+function renderApp(initialEntries: Entries = ["/"], withToasts = false) {
   const router = createMemoryRouter(routes, { initialEntries });
+  const app = <RouterProvider router={router} />;
   render(
     <QueryClientProvider client={new QueryClient()}>
-      <AuthProvider>
-        <RouterProvider router={router} />
-      </AuthProvider>
+      <AuthProvider>{withToasts ? <ToastProvider>{app}</ToastProvider> : app}</AuthProvider>
     </QueryClientProvider>,
   );
   return router;
@@ -147,11 +149,11 @@ describe("admin sign-in", () => {
     fetchMock.mockResolvedValue(
       json(403, { detail: "Password change required", code: "password_change_required" }),
     );
-    const router = renderApp(["/login"]);
+    const router = renderApp(["/login"], true);
     await signInAs();
 
     expect(
-      await screen.findByRole("heading", { name: "Change your temporary password" }),
+      await screen.findByRole("heading", { name: "Choose a new password" }),
     ).toBeInTheDocument();
     expect(router.state.location.pathname).toBe("/change-password");
     expect(fake.signOut).not.toHaveBeenCalled();
