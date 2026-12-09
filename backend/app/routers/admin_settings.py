@@ -75,6 +75,9 @@ GSTIN_FORMAT_MESSAGE = "This GSTIN doesn't follow the GST format, for example 33
 GSTIN_CHECKSUM_MESSAGE = "This GSTIN's last character doesn't match — please check for a typo."
 PREFIX_MESSAGE = "Invoice prefix is 1 to 5 letters or numbers, for example INV."
 ADDRESS_MESSAGE = "Include the full address with the 6-digit PIN code."
+LEGAL_NAME_MESSAGE = "Legal name needs at least 3 characters, including letters."
+
+LEGAL_NAME_MIN = 3
 
 ADDRESS_MIN = 15
 # A 6-digit Indian PIN code. ASCII \b, so word boundaries match JavaScript's.
@@ -111,9 +114,7 @@ class SettingsOut(BaseModel):
 class SettingsIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    legal_name: Annotated[
-        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
-    ]
+    legal_name: Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
     # state_code is declared before gstin so the gstin validator can read it from info.data.
     state_code: str
     gstin: Annotated[str, StringConstraints(strip_whitespace=True)]
@@ -145,6 +146,13 @@ class SettingsIn(BaseModel):
             raise ValueError("The first two digits of the GSTIN must match the state code")
         if not gstin_checksum_ok(value):
             raise ValueError(GSTIN_CHECKSUM_MESSAGE)
+        return value
+
+    @field_validator("legal_name")
+    @classmethod
+    def _legal_name_complete(cls, value: str) -> str:
+        if len(value) < LEGAL_NAME_MIN or not any(char.isalpha() for char in value):
+            raise ValueError(LEGAL_NAME_MESSAGE)
         return value
 
     @field_validator("address")

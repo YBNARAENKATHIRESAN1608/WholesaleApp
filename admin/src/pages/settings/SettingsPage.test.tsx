@@ -393,6 +393,29 @@ describe("Settings", () => {
     },
   );
 
+  it.each(["AB", "123", "-- 12 --", "..."])("asks for a real legal name, not %s", async (value) => {
+    serve(FIRST_RUN);
+    const user = userEvent.setup();
+    renderRoutes("/settings");
+    const legal = await screen.findByLabelText(/^Legal name/);
+    await user.type(legal, value);
+    await user.tab();
+    expect(
+      await screen.findByText("Legal name needs at least 3 characters, including letters."),
+    ).toBeInTheDocument();
+    expect(legal).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it.each(["ABC", "M&S", "3M India Ltd", "சரவணா"])("accepts the legal name %s", async (value) => {
+    serve(FIRST_RUN);
+    const user = userEvent.setup();
+    renderRoutes("/settings");
+    const legal = await screen.findByLabelText(/^Legal name/);
+    await user.type(legal, value);
+    await user.tab();
+    expect(legal).not.toHaveAttribute("aria-invalid", "true");
+  });
+
   it("saves with the version it opened and says so", async () => {
     serve(FIRST_RUN);
     const user = userEvent.setup();

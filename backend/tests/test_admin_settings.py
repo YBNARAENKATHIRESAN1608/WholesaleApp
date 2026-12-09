@@ -358,6 +358,31 @@ def test_address_over_500_characters_is_refused(db_client, admin_headers):
     assert _loc_ends_with(response, "address")
 
 
+@pytest.mark.parametrize("name", ["", "   ", "AB", " A ", "123", "1234567", "-- 12 --", "..."])
+def test_legal_name_needs_3_characters_and_a_letter(db_client, admin_headers, name):
+    headers, _ = admin_headers
+    response = _put(db_client, headers, legal_name=name)
+    assert response.status_code == 422
+    assert _message(response, "legal_name") == (
+        "Legal name needs at least 3 characters, including letters."
+    )
+
+
+@pytest.mark.parametrize("name", ["ABC", " M&S ", "3M India Ltd", "Sri Ganesh Traders", "சரவணா"])
+def test_legal_name_with_letters_is_accepted(db_client, admin_headers, name):
+    headers, _ = admin_headers
+    response = _put(db_client, headers, legal_name=name)
+    assert response.status_code == 200, response.json()
+    assert response.json()["legal_name"] == name.strip()
+
+
+def test_legal_name_over_200_characters_is_refused(db_client, admin_headers):
+    headers, _ = admin_headers
+    response = _put(db_client, headers, legal_name="A" * 201)
+    assert response.status_code == 422
+    assert _loc_ends_with(response, "legal_name")
+
+
 def test_unknown_field_is_refused(db_client, admin_headers):
     headers, _ = admin_headers
     response = _put(db_client, headers, state="Goa")

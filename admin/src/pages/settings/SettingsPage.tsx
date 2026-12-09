@@ -19,6 +19,7 @@ import { getSettings, saveSettings, settingsKey, type SettingsOut } from "./api"
 
 const ADDRESS_MAX = 500;
 const ADDRESS_MIN = 15;
+const LEGAL_NAME_MIN = 3;
 /** A 6-digit Indian PIN code (backend _PIN_CODE_RE). */
 const PIN_CODE_PATTERN = /\b[1-9][0-9]{5}\b/;
 const ADDRESS_COUNTER_FROM = 400;
@@ -106,6 +107,7 @@ function alertEmailProblem(email: string): string | null {
 const COPY = {
   legalName: "Enter legal name.",
   legalNameMax: "Legal name can have up to 200 characters.",
+  legalNameShape: "Legal name needs at least 3 characters, including letters.",
   gstin: "Enter GSTIN.",
   // The same wording as backend/app/routers/admin_settings.py.
   gstinLength: (n: number) => `A GSTIN has exactly 15 characters. You typed ${n}.`,
@@ -146,6 +148,9 @@ const schema = z
     const legal = values.legal_name.trim();
     if (legal === "") fail("legal_name", COPY.legalName);
     else if (legal.length > 200) fail("legal_name", COPY.legalNameMax);
+    else if ([...legal].length < LEGAL_NAME_MIN || !/\p{L}/u.test(legal)) {
+      fail("legal_name", COPY.legalNameShape);
+    }
 
     const gstin = values.gstin.trim().toUpperCase();
     const gstinLength = [...gstin].length;
