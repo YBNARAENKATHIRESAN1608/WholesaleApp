@@ -296,6 +296,70 @@ describe("Settings", () => {
     expect(screen.getByLabelText(/^GSTIN/)).not.toHaveAttribute("aria-invalid", "true");
   });
 
+  async function typeEmail(value: string) {
+    serve(FIRST_RUN);
+    const user = userEvent.setup();
+    renderRoutes("/settings");
+    const email = await screen.findByLabelText("Alert e-mail");
+    await user.type(email, value);
+    await user.tab();
+    return email;
+  }
+
+  it.each([
+    ["rebuild-test@gmail.comHHHHHH", "rebuild-test@gmail.com"],
+    ["name@gmail.comx", "name@gmail.com"],
+    ["name@gmial.com", "name@gmail.com"],
+    ["name@gmail.co", "name@gmail.com"],
+    ["name@gmail..com", "name@gmail.com"],
+    ["Name.Test@GMAIL.CON", "Name.Test@gmail.com"],
+    ["name@yahoo.co.on", "name@yahoo.co.in"],
+    ["name@hotmial.com", "name@hotmail.com"],
+    ["name@rediffmial.com", "name@rediffmail.com"],
+    ["name@icloud.co", "name@icloud.com"],
+  ])("asks about a likely provider typo in %s", async (value, suggestion) => {
+    const email = await typeEmail(value);
+    expect(await screen.findByText(`Did you mean ${suggestion}?`)).toBeInTheDocument();
+    expect(email).toHaveAttribute("aria-invalid", "true");
+  });
+
+  it.each([
+    "name@example",
+    "name@example.c",
+    "name@example.abcdefghijklmnopqrstuvwxy",
+    "name@example.c0m",
+    "name@example..com",
+    "name..x@example.com",
+    ".name@example.com",
+    "name@@example.com",
+    "name@-example.com",
+  ])("refuses the badly formed e-mail %s", async (value) => {
+    await typeEmail(value);
+    expect(
+      await screen.findByText("Enter an e-mail address like name@example.com."),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    "owner@example.com",
+    "Owner.Name+orders@Gmail.com",
+    "owner@yahoo.co.in",
+    "owner@ymail.com",
+    "owner@mail.com",
+    "owner@yahoo.co.uk",
+    "owner@my-shop.example.co.in",
+    "owner@example.photography",
+  ])("accepts the e-mail %s", async (value) => {
+    const email = await typeEmail(value);
+    expect(email).not.toHaveAttribute("aria-invalid", "true");
+    expect(document.querySelectorAll(".field-error")).toHaveLength(0);
+  });
+
+  it("leaves the alert e-mail optional", async () => {
+    const email = await typeEmail("   ");
+    expect(email).not.toHaveAttribute("aria-invalid", "true");
+  });
+
   it("saves with the version it opened and says so", async () => {
     serve(FIRST_RUN);
     const user = userEvent.setup();

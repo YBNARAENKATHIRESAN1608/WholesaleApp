@@ -22,7 +22,83 @@ const ADDRESS_COUNTER_FROM = 400;
 // D-22: invoice numbers are PREFIX/YY-YY/NNNN (at most 16 characters, GST Rule 46).
 const PREFIX_MAX = 5;
 const PREFIX_PATTERN = /^[A-Z0-9]{1,5}$/;
-const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+// The e-mail rules mirror SettingsIn._email_valid in backend/app/routers/admin_settings.py.
+// Domain labels are letters, digits and inner hyphens; the top-level domain is 2-24 letters.
+// Empty labels are impossible, so this also refuses consecutive dots in the domain.
+const EMAIL_DOMAIN_PATTERN = /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,24}$/;
+const COMMON_EMAIL_PROVIDERS = [
+  "gmail.com",
+  "googlemail.com",
+  "yahoo.com",
+  "yahoo.co.in",
+  "outlook.com",
+  "hotmail.com",
+  "live.com",
+  "rediffmail.com",
+  "icloud.com",
+] as const;
+/** Real mail domains that sit within the edit distance of a provider above; never "correct" them. */
+const EMAIL_NEAR_MISSES_OK = new Set([
+  "ymail.com",
+  "mail.com",
+  "email.com",
+  "yahoo.co.uk",
+  "yahoo.co.jp",
+  "yahoo.co.id",
+  "yahoo.ca",
+  "live.ca",
+  "live.cn",
+  "hotmail.ca",
+]);
+const EMAIL_TYPO_DISTANCE = 2;
+
+function editDistance(a: string, b: string): number {
+  let previous = Array.from({ length: b.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= a.length; i += 1) {
+    const current = [i];
+    for (let j = 1; j <= b.length; j += 1) {
+      current.push(
+        Math.min(previous[j] + 1, current[j - 1] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)),
+      );
+    }
+    previous = current;
+  }
+  return previous[b.length];
+}
+
+/** The common provider this domain looks like a typo of, or null. */
+function likelyProviderTypo(rawDomain: string): string | null {
+  const domain = rawDomain.toLowerCase();
+  if ((COMMON_EMAIL_PROVIDERS as readonly string[]).includes(domain) || EMAIL_NEAR_MISSES_OK.has(domain)) {
+    return null;
+  }
+  for (const provider of COMMON_EMAIL_PROVIDERS) {
+    if (domain.startsWith(provider) && /^[a-z]+$/.test(domain.slice(provider.length))) return provider;
+  }
+  let best: string | null = null;
+  let bestDistance = EMAIL_TYPO_DISTANCE + 1;
+  for (const provider of COMMON_EMAIL_PROVIDERS) {
+    const distance = editDistance(domain, provider);
+    if (distance < bestDistance) {
+      best = provider;
+      bestDistance = distance;
+    }
+  }
+  return best;
+}
+
+/** null when the address is fine, otherwise the message to show. */
+function alertEmailProblem(email: string): string | null {
+  if (email.length > 254 || email.split("@").length !== 2) return COPY.email;
+  const [local, domain] = email.split("@");
+  if (local === "" || /\s/.test(local) || local.includes("..") || local.startsWith(".") || local.endsWith(".")) {
+    return COPY.email;
+  }
+  const provider = likelyProviderTypo(domain);
+  if (provider !== null) return COPY.emailTypo(local, provider);
+  if (!EMAIL_DOMAIN_PATTERN.test(domain)) return COPY.email;
+  return null;
+}
 
 const COPY = {
   legalName: "Enter legal name.",
@@ -39,6 +115,7 @@ const COPY = {
   prefix: "Enter invoice prefix.",
   prefixShape: "Invoice prefix is 1 to 5 letters or numbers, for example INV.",
   email: "Enter an e-mail address like name@example.com.",
+  emailTypo: (user: string, provider: string) => `Did you mean ${user}@${provider}?`,
   lowStock: "Enter a whole number of 0 or more.",
   lowStockMax: "Enter a whole number from 0 to 1,00,000.",
   minutes: "Enter a number from 10 to 1440.",
@@ -86,9 +163,8 @@ const schema = z
     else if (!PREFIX_PATTERN.test(prefix)) fail("invoice_prefix", COPY.prefixShape);
 
     const email = values.alert_email.trim();
-    if (email !== "" && (email.length > 254 || !EMAIL_PATTERN.test(email))) {
-      fail("alert_email", COPY.email);
-    }
+    const emailProblem = email === "" ? null : alertEmailProblem(email);
+    if (emailProblem !== null) fail("alert_email", emailProblem);
 
     const low = values.low_stock_threshold.trim();
     if (!/^[0-9]+$/.test(low)) fail("low_stock_threshold", COPY.lowStock);

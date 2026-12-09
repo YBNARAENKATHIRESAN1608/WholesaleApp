@@ -227,6 +227,93 @@ def test_invoice_prefix_is_upper_cased(db_client, admin_headers, prefix, saved):
     assert response.json()["invoice_prefix"] == saved
 
 
+@pytest.mark.parametrize(
+    ("email", "suggestion"),
+    [
+        ("rebuild-test@gmail.comHHHHHH", "rebuild-test@gmail.com"),
+        ("name@gmail.comx", "name@gmail.com"),
+        ("name@gmial.com", "name@gmail.com"),
+        ("name@gmai.com", "name@gmail.com"),
+        ("name@gmail.co", "name@gmail.com"),
+        ("name@gmail..com", "name@gmail.com"),
+        ("Name.Test@GMAIL.CON", "Name.Test@gmail.com"),
+        ("name@yaho.com", "name@yahoo.com"),
+        ("name@yahoo.co.on", "name@yahoo.co.in"),
+        ("name@hotmial.com", "name@hotmail.com"),
+        ("name@outlok.com", "name@outlook.com"),
+        ("name@rediffmial.com", "name@rediffmail.com"),
+        ("name@icloud.co", "name@icloud.com"),
+        ("name@googlemail.cmo", "name@googlemail.com"),
+        ("name@live.co", "name@live.com"),
+    ],
+)
+def test_alert_email_typo_suggests_the_provider(db_client, admin_headers, email, suggestion):
+    headers, _ = admin_headers
+    response = _put(db_client, headers, alert_email=email)
+    assert response.status_code == 422
+    assert _message(response, "alert_email") == f"Did you mean {suggestion}?"
+
+
+@pytest.mark.parametrize(
+    "email",
+    [
+        "not-an-email",
+        "name@example",
+        "name@example.c",
+        "name@example.abcdefghijklmnopqrstuvwxy",
+        "name@example.c0m",
+        "name@example..com",
+        "name..x@example.com",
+        ".name@example.com",
+        "name.@example.com",
+        "na me@example.com",
+        "name@@example.com",
+        "a@b@example.com",
+        "name@-example.com",
+        "name@exa mple.com",
+        "@example.com",
+        "name@",
+        "x" * 250 + "@example.com",
+    ],
+)
+def test_alert_email_shape_is_refused(db_client, admin_headers, email):
+    headers, _ = admin_headers
+    response = _put(db_client, headers, alert_email=email)
+    assert response.status_code == 422
+    assert _message(response, "alert_email") == "Enter an e-mail address like name@example.com."
+
+
+@pytest.mark.parametrize(
+    "email",
+    [
+        "owner@example.com",
+        "owner@gmail.com",
+        "Owner.Name+orders@Gmail.com",
+        "owner@yahoo.co.in",
+        "owner@rediffmail.com",
+        "owner@ymail.com",
+        "owner@mail.com",
+        "owner@yahoo.co.uk",
+        "owner@shop.example.in",
+        "owner@my-shop.example.co.in",
+        "owner@example.photography",
+    ],
+)
+def test_alert_email_good_addresses_are_kept(db_client, admin_headers, email):
+    headers, _ = admin_headers
+    response = _put(db_client, headers, alert_email=email)
+    assert response.status_code == 200, response.json()
+    assert response.json()["alert_email"] == email
+
+
+@pytest.mark.parametrize("email", [None, "", "   "])
+def test_alert_email_stays_optional(db_client, admin_headers, email):
+    headers, _ = admin_headers
+    response = _put(db_client, headers, alert_email=email)
+    assert response.status_code == 200
+    assert response.json()["alert_email"] is None
+
+
 def test_unknown_field_is_refused(db_client, admin_headers):
     headers, _ = admin_headers
     response = _put(db_client, headers, state="Goa")
