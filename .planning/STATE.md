@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 2
 current_phase_name: Catalogue, Stock & Admin Panel
 status: executing
-stopped_at: Completed 02-11-PLAN.md
-last_updated: "2026-12-09T13:41:44.895Z"
+stopped_at: Completed 02-12-PLAN.md
+last_updated: "2026-12-09T13:57:04.186Z"
 last_activity: 2026-12-09
 last_activity_desc: Phase 2 execution started
-state_head: 6b71a8c6a7534bd85632b7fe8b89f24f78adeeef
+state_head: b1e4c6160dcd8f4519719c239ed52d4124dc0b0e
 progress:
   total_phases: 5
   completed_phases: 1
   total_plans: 17
-  completed_plans: 14
+  completed_plans: 15
   percent: 20
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-08)
 ## Current Position
 
 Phase: 2 (Catalogue, Stock & Admin Panel) — EXECUTING
-Plan: 12 of 14
+Plan: 13 of 14
 Status: Ready to execute
 Last activity: 2026-12-09 — Phase 2 execution started
 
@@ -70,6 +70,7 @@ Progress: [██░░░░░░░░] 20%
 | Phase 02 P09 | 35min | 3 tasks | 12 files |
 | Phase 02 P10 | 40min | 2 tasks | 15 files |
 | Phase 2 P11 | 55min | 3 tasks | 16 files |
+| Phase 02 P12 | 60min | 2 tasks | 16 files |
 
 ## Accumulated Context
 
@@ -112,6 +113,8 @@ Recent decisions affecting current work:
 - [Phase 02]: Members list state (search, type, status, sort, page) lives in the address bar; unknown values fall back to defaults and the page size is always sent as 25
 - [Phase 02]: DataTable shows ErrorState on error and the emptyState element when there are no rows; Pagination moves focus to the table caption on a page change
 - [Phase 02]: Extra test routes replace the real screen with the same path in renderRoutes
+- [Phase 02]: 02-12: Low/Out of stock helper line sits under the filter bar, not inside the Stock field, to keep the filter row aligned
+- [Phase 02]: 02-12: Category select re-applies its saved value once options load (a select cannot hold a value without an option)
 
 ### Pending Todos
 
@@ -136,6 +139,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-09T13:41:44.449Z
-Stopped at: Completed 02-11-PLAN.md
+Last session: 2026-12-09T13:57:03.715Z
+Stopped at: Completed 02-12-PLAN.md
 Resume file: None
