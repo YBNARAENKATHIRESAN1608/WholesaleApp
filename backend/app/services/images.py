@@ -54,9 +54,13 @@ def process_upload(data: bytes) -> tuple[bytes, bytes]:
             width, height = image.size
             if width * height > MAX_PIXELS:
                 raise UnsupportedImage("too many pixels")
-            if getattr(image, "n_frames", 1) > 1:
-                raise UnsupportedImage("animated images are not accepted")
-            if image.format == "JPEG":
+            if image.format == "MPO":
+                # Many phone cameras save a JPEG with extra frames (a preview, a depth or gain
+                # map): an MPO. The first frame is the photo itself; the others are ignored.
+                image.seek(0)
+            elif getattr(image, "n_frames", 1) > 1:
+                raise UnsupportedImage("animated images are not accepted")  # PNG or WebP
+            if image.format in ("JPEG", "MPO"):
                 image.draft("RGB", (FULL_SIZE, FULL_SIZE))  # decode a JPEG at reduced size
             image.load()
             oriented = ImageOps.exif_transpose(image)

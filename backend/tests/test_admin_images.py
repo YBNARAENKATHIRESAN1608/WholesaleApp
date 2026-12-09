@@ -253,6 +253,32 @@ def _animated_webp() -> bytes:
     return buffer.getvalue()
 
 
+def _phone_mpo() -> bytes:
+    """A camera JPEG with a second frame (as phones write for a preview or depth map): MPO."""
+    photo = Image.new("RGB", (800, 600), "teal")
+    extra = Image.new("RGB", (160, 120), "red")
+    buffer = io.BytesIO()
+    photo.save(buffer, "MPO", save_all=True, append_images=[extra])
+    return buffer.getvalue()
+
+
+def test_a_multi_frame_phone_jpeg_is_accepted_using_its_first_frame(
+    client, admin_headers, product, media_root
+):
+    """WR-04: an MPO is not an animation; its first frame is the photo."""
+    data = _phone_mpo()
+    with Image.open(io.BytesIO(data)) as probe:
+        assert (probe.format, probe.n_frames) == ("MPO", 2)
+    response = upload(client, admin_headers, product.id, data)
+    assert response.status_code == 201, response.json()
+    stored = files_under(media_root, product.id)
+    assert len(stored) == 2
+    full = next(name for name in stored if name.endswith("-full.webp"))
+    with Image.open(media_root / "products" / str(product.id) / full) as saved:
+        assert saved.size == (800, 600)  # the photo, not the 160 x 120 second frame
+        assert saved.convert("RGB").getpixel((400, 300))[1] > 100  # teal, not red
+
+
 @pytest.mark.parametrize(
     ("make_bytes", "content_type"),
     [
