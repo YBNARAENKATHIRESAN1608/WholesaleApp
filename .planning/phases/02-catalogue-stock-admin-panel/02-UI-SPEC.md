@@ -1,7 +1,7 @@
 ---
 phase: "02"
 slug: catalogue-stock-admin-panel
-status: draft
+status: approved
 shadcn_initialized: false
 preset: none
 created: "2026-12-09"
@@ -543,12 +543,14 @@ In-house data file: `admin/src/lib/gstStates.ts` holds Indian states and union t
 
 ## Checker Sign-Off
 
-- [ ] Dimension 1 Copywriting: PASS
-- [ ] Dimension 2 Visuals: PASS
-- [ ] Dimension 3 Color: PASS
-- [ ] Dimension 4 Typography: PASS
-- [ ] Dimension 5 Spacing: PASS
-- [ ] Dimension 6 Registry Safety: PASS
-- [ ] Dimension 7 Inventory Provenance: PASS
+- [x] Dimension 1 Copywriting: PASS
+- [x] Dimension 2 Visuals: PASS
+- [x] Dimension 3 Color: PASS
+- [x] Dimension 4 Typography: PASS
+- [x] Dimension 5 Spacing: PASS
+- [x] Dimension 6 Registry Safety: PASS
+- [x] Dimension 7 Inventory Provenance: PASS
 
-**Approval:** pending
+**Approval:** approved 2026-12-09 (gsd-ui-checker, revision 1: all 7 dimensions PASS)
+
+**Label refinements (checker FLAGs, binding for the executor):** Pagination "Previous page" / "Next page". ErrorState "Try loading again". The temporary-password confirm reads "I have copied the password". Password toggles "Show password" / "Hide password". Nav and header "Sign in to admin" / "Log out of admin". Focal points for screens not listed above: Login is the sign-in card, Product edit is the Details card title, Import/Export is the current step panel, and Settings is the Business details card.
