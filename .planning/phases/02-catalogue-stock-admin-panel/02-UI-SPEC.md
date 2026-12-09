@@ -365,7 +365,7 @@ Single form, max 720px, three cards, one sticky "Save settings" action bar.
 
 - Card "Business details" (needed for GST invoices): Legal name*, GSTIN* (uppercase, same validation as members), Address* (textarea 3 rows, 500), State* (select; choosing a state fills the code), State code (read-only, filled from State, hint "Filled in automatically from the state."), Invoice prefix* (uppercase, max 10, `A–Z 0–9 / -`, hint "Starts every invoice number, for example INV."), Alert e-mail (optional, hint "New-order alerts will be sent here.").
 - Card "Stock alerts": "Low stock level" (integer 0–100,000, default 10). Hint "A product shows as Low stock when it has this many or fewer left."
-- Card "Online payments": "Payment timeout (minutes)" (integer 10–1440, default 30). Hint "An online order that is not paid within this time is cancelled and its stock goes back. Orders on credit are not affected." (D-17)
+- Card "Online payments": "Payment timeout (minutes)" (integer 10–1440, default 10). Hint "An online order that is not paid within this time is cancelled and its stock goes back. Orders on credit are not affected." (D-17)
 - Primary "Save settings"; secondary-style "Discard changes" (resets the form to the saved values, only enabled when changed; this is a normal secondary button, not destructive, because nothing saved is lost). First run (empty singleton): all required fields blank, no error shown until blur or submit.
 - Success toast "Settings saved."
 

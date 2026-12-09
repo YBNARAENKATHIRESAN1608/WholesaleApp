@@ -114,7 +114,7 @@ The owner accepted every recommended option on 2026-12-09.
 
 #### Payment timeout (owner decision, 2026-12-09)
 - **D-17:** Stock stays reserved when an order is placed, but an **online** order left unpaid past a **payment timeout** is auto-cancelled and its stock restored (PAY-05, built in Phase 4).
-  - Phase 2 only adds the setting: a `payment_timeout_minutes` integer column on `business_settings`, with default **30** and allowed range 10–1440. It goes in the same migration 0003 as the low-stock threshold, and appears as an editable field on the business settings screen.
+  - Phase 2 only adds the setting: a `payment_timeout_minutes` integer column on `business_settings`, with default **10** (owner set 10 minutes on 2026-12-09) and allowed range 10–1440. It goes in the same migration 0003 as the low-stock threshold, and appears as an editable field on the business settings screen.
   - Credit orders are exempt from the timeout. — **Reversibility:** costly — adds a DB column via migration on the live schema.
 
 - **D-16:** The UI language is English. Money is shown as INR, for example ₹1,234.50, with prices ex-GST and GST rate columns.

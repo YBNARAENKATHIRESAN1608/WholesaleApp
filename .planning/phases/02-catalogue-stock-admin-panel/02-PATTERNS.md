@@ -55,7 +55,7 @@ pg_trgm: ALREADY done in 0002 (line 111 `CREATE EXTENSION IF NOT EXISTS pg_trgm 
 **Findings the planner MUST handle in 0003 (not in CONTEXT):**
 - `stock_movements.reason` CHECK (`commerce.py` 184-188) allows only `'seed','admin_set','order_placed','order_cancelled','csv_import','adjustment'`. D-09 reasons `new_delivery, damaged, returned, count_correction, other` are rejected by the DB. 0003 must drop and recreate `ck_stock_movements_reason` to include them (or map reasons to `adjustment` plus note, a design decision). Update the model `__table_args__` in step.
 - `ck_products_gst_rate_range` (`catalogue.py` line 49) is `BETWEEN 0 AND 28`; D-18 widens to 40: drop and recreate in 0003, edit the model to match.
-- Add `low_stock_threshold` (int, default 10) and `payment_timeout_minutes` (int, default 30, CHECK 10..1440) to `business_settings` with `server_default`. Mirror in `BusinessSettings` (`engagement.py` after line 136) using the existing style `mapped_column(Integer, nullable=False, server_default=text("10"))`. Add CheckConstraint in `__table_args__` following `ck_business_settings_stock_reserve_at`.
+- Add `low_stock_threshold` (int, default 10) and `payment_timeout_minutes` (int, default 10, CHECK 10..1440) to `business_settings` with `server_default`. Mirror in `BusinessSettings` (`engagement.py` after line 136) using the existing style `mapped_column(Integer, nullable=False, server_default=text("10"))`. Add CheckConstraint in `__table_args__` following `ck_business_settings_stock_reserve_at`.
 - `tests/test_migrations.py` and `tests/test_schema.py` (353 lines) pin the schema; they will need updating for 0003 and the changed constraints.
 
 ### Admin routers (`app/routers/admin_*.py`)

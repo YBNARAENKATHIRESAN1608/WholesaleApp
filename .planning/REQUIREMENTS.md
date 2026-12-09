@@ -71,7 +71,7 @@
 - [ ] **PAY-02**: An order is marked `paid` only after the backend verifies the Razorpay signature or a signed webhook. Duplicate webhooks are ignored.
 - [ ] **PAY-03**: Payment status (pending, paid, failed, refunded) is visible to the member and the admin.
 - [ ] **PAY-04**: Admin can turn on "pay later on credit" for a member. It is off by default. Credit orders are recorded as unpaid for offline settlement.
-- [ ] **PAY-05**: An online-payment order that is still unpaid after the payment timeout (default 30 minutes, admin-editable in business settings) is cancelled automatically and its reserved stock is restored. Credit orders are exempt. A payment that arrives after the order expired is never silently accepted: it is recorded, flagged to the admin for refund or manual handling, and does not re-reserve stock.
+- [ ] **PAY-05**: An online-payment order that is still unpaid after the payment timeout (default 10 minutes, admin-editable in business settings) is cancelled automatically and its reserved stock is restored. Credit orders are exempt. A payment that arrives after the order expired is never silently accepted: it is recorded, flagged to the admin for refund or manual handling, and does not re-reserve stock.
 
 ### GST Invoices
 
