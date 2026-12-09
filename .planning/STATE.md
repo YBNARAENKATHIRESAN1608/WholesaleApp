@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 2
 current_phase_name: Catalogue, Stock & Admin Panel
 status: executing
-stopped_at: Completed 02-08-PLAN.md
-last_updated: "2026-12-09T13:11:41.310Z"
+stopped_at: Completed 02-09-PLAN.md
+last_updated: "2026-12-09T13:20:18.626Z"
 last_activity: 2026-12-09
 last_activity_desc: Phase 2 execution started
-state_head: 550e4f95978c2544cba95cba7163ef296c41134c
+state_head: 8cdca70923e10a535b7b3db4637e656b882ac109
 progress:
   total_phases: 5
   completed_phases: 1
   total_plans: 17
-  completed_plans: 11
+  completed_plans: 12
   percent: 20
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-08)
 ## Current Position
 
 Phase: 2 (Catalogue, Stock & Admin Panel) — EXECUTING
-Plan: 9 of 14
+Plan: 10 of 14
 Status: Ready to execute
 Last activity: 2026-12-09 — Phase 2 execution started
 
@@ -67,6 +67,7 @@ Progress: [██░░░░░░░░] 20%
 | Phase 02 P06 | 25min | 2 tasks | 15 files |
 | Phase 2 P07 | 20min | 2 tasks | 16 files |
 | Phase 02 P08 | 25min | 2 tasks | 17 files |
+| Phase 02 P09 | 35min | 3 tasks | 12 files |
 
 ## Accumulated Context
 
@@ -104,6 +105,8 @@ Recent decisions affecting current work:
 - [Phase 2]: 02-07: ToastProvider wraps the router inside AuthProvider; useToast throws outside a provider
 - [Phase 2]: 02-07: password length limit checked in UTF-8 bytes (API limit 72) with wording '72 characters'; all password fields cleared after any failure
 - [Phase 02]: 02-08: ConfirmDialog is controlled (open/pending); useConfirm is ask-and-answer only. Dates built from formatToParts with fixed month names. Drawer sidebar is inert when closed.
+- [Phase 02]: 02-09: session-expired listeners get a retry function; with a dirty form the dialog re-signs in and repeats the save once, otherwise /login with notice
+- [Phase 02]: 02-09: check-secrets counts sb_secret_ only with 8+ key chars after it (supabase-js contains the bare prefix)
 
 ### Pending Todos
 
@@ -128,6 +131,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-09T13:11:40.833Z
-Stopped at: Completed 02-08-PLAN.md
+Last session: 2026-12-09T13:20:18.173Z
+Stopped at: Completed 02-09-PLAN.md
 Resume file: None
