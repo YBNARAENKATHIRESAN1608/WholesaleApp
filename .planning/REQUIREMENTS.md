@@ -75,7 +75,7 @@
 
 ### GST Invoices
 
-- [ ] **INV-01**: Admin can set business details in settings: legal name, GSTIN, address, state code and invoice prefix.
+- [x] **INV-01**: Admin can set business details in settings: legal name, GSTIN, address, state code and invoice prefix.
 - [ ] **INV-02**: A GST tax invoice PDF is generated for each paid order (or each confirmed credit order). It includes HSN codes, per-line GST, the amount in words, and CGST+SGST when the buyer's state matches the seller's, otherwise IGST.
 - [ ] **INV-03**: Invoice numbers are sequential with no gaps within each Indian financial year, for example `INV/2026-27/0001`.
 - [ ] **INV-04**: A member can download their own invoices from the app. Admin can download any invoice.
@@ -191,7 +191,7 @@
 | PAY-03 | Phase 4 | Pending |
 | PAY-04 | Phase 4 | Pending |
 | PAY-05 | Phase 4 | Pending |
-| INV-01 | Phase 2 | Pending |
+| INV-01 | Phase 2 | Complete |
 | INV-02 | Phase 4 | Pending |
 | INV-03 | Phase 4 | Pending |
 | INV-04 | Phase 4 | Pending |
