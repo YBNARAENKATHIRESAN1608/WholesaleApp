@@ -3,11 +3,11 @@ gsd_state_version: "1.0"
 current_phase: 2
 current_phase_name: Catalogue, Stock & Admin Panel
 status: executing
-stopped_at: Completed 02-05-PLAN.md
-last_updated: "2026-12-09T09:33:25.325Z"
+stopped_at: "Phase 2: backend plans 02-01..02-05 complete (610 tests). 02-06 paused: needs owner OK to add fsevents (macOS-only optional vite dep) to ALLOWED_INSTALL_SCRIPTS in admin/scripts/check-approved.mjs; admin/ untracked files waiting. Then run 02-06..02-14, review, verify. No merge/push until owner tests."
+last_updated: "2026-12-09T09:33:51.952Z"
 last_activity: 2026-12-09
 last_activity_desc: Phase 2 execution started
-state_head: 78724b4e72ce7051691caf4fdcb5efa337e733fe
+state_head: ed7da0157036b76b3a51333113ed28eebbab2aeb
 progress:
   total_phases: 5
   completed_phases: 1
@@ -121,6 +121,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-09T09:33:24.904Z
-Stopped at: Completed 02-05-PLAN.md
-Resume file: None
+Last session: 2026-12-09T09:33:51.485Z
+Stopped at: Phase 2: backend plans 02-01..02-05 complete (610 tests). 02-06 paused: needs owner OK to add fsevents (macOS-only optional vite dep) to ALLOWED_INSTALL_SCRIPTS in admin/scripts/check-approved.mjs; admin/ untracked files waiting. Then run 02-06..02-14, review, verify. No merge/push until owner tests.
+Resume file: .planning/phases/02-catalogue-stock-admin-panel/02-06-PLAN.md
