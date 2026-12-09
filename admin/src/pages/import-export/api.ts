@@ -16,6 +16,52 @@ export interface CsvWarning {
   message: string;
 }
 
+/**
+ * The CSV columns, in the order the export writes them. `version` is the product's version when
+ * the file was downloaded: an existing product is only updated when it has not changed since.
+ */
+export const CSV_COLUMNS = [
+  "sku",
+  "name",
+  "category_slug",
+  "description",
+  "unit",
+  "pack_size",
+  "hsn_code",
+  "moq",
+  "qty_step",
+  "price",
+  "mrp",
+  "gst_rate",
+  "stock_qty",
+  "is_active",
+  "version",
+] as const;
+
+/** One value the import would change. `old` is null for a new product. */
+export interface CsvFieldChange {
+  field: string;
+  old: string | null;
+  new: string | null;
+}
+
+/** What the import would do to one product, so the owner sees it before importing. */
+export interface CsvChange {
+  row: number;
+  sku: string;
+  action: "create" | "update";
+  fields: CsvFieldChange[];
+}
+
+/** "price 95.00 → 99.00; stock_qty 40 → 50", or "New product: price 50.00, stock_qty 24". */
+export function describeChange(change: CsvChange): string {
+  const show = (value: string | null) => (value === null || value === "" ? "(blank)" : value);
+  if (change.action === "create") {
+    return `New product: ${change.fields.map((item) => `${item.field} ${show(item.new)}`).join(", ")}`;
+  }
+  return change.fields.map((item) => `${item.field} ${show(item.old)} → ${show(item.new)}`).join("; ");
+}
+
 /** The answer to a check (dry run) and to an import (Plan 02-05). */
 export interface CsvCheckResult {
   valid: boolean;
@@ -23,6 +69,9 @@ export interface CsvCheckResult {
   warnings: CsvWarning[];
   summary: { create: number; update: number; unchanged: number };
   truncated: boolean;
+  /** Every product the import would add or change, capped at 200 like the problems. */
+  changes?: CsvChange[];
+  changes_truncated?: boolean;
   applied?: boolean;
 }
 

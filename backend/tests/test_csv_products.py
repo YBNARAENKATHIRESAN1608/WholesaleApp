@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+from datetime import timedelta
 
 import pytest
 from sqlalchemy import func, select
@@ -12,6 +13,7 @@ from sqlalchemy import func, select
 from app.models import Category, Product, StockMovement
 from app.models.engagement import AuditLog
 from app.seed import seed
+from app.services import csv_products
 from tests.test_deny_by_default import _api_routes, _methods
 
 pytestmark = pytest.mark.db
@@ -88,7 +90,7 @@ def _post(db_client, headers, data: bytes, *, dry_run: bool, content_type="text/
 # ---- export ------------------------------------------------------------------------------------
 
 
-def test_export_downloads_every_product_as_utf8_with_a_bom(db_client, headers, seeded):
+def test_export_downloads_every_product_as_utf8_with_a_bom(db_client, headers, seeded, db_session):
     response = db_client.get(EXPORT, headers=headers)
     assert response.status_code == 200
     assert response.headers["content-type"] == "text/csv; charset=utf-8"
@@ -99,7 +101,7 @@ def test_export_downloads_every_product_as_utf8_with_a_bom(db_client, headers, s
     lines = response.content[len(BOM):].decode("utf-8").split("\r\n")
     assert lines[0] == (
         "sku,name,category_slug,description,unit,pack_size,hsn_code,moq,qty_step,"
-        "price,mrp,gst_rate,stock_qty,is_active"
+        "price,mrp,gst_rate,stock_qty,is_active,version"
     )
     rows = _rows(response.content)
     assert len(rows) == 17
@@ -109,6 +111,7 @@ def test_export_downloads_every_product_as_utf8_with_a_bom(db_client, headers, s
     assert rice["price"] == "95.00"
     assert rice["category_slug"] == "rice-grains"
     assert rice["is_active"] == "true"
+    assert rice["version"] == csv_products.version_text(_product(db_session, "RIC-BAS").updated_at)
 
 
 def test_export_includes_hidden_products(db_client, headers, seeded, db_session):
@@ -117,7 +120,7 @@ def test_export_includes_hidden_products(db_client, headers, seeded, db_session)
     rows = _rows(_export(db_client, headers))
     assert len(rows) == 17
     tea = next(r for r in rows if r[0] == "TEA-250")
-    assert tea[-1] == "false"
+    assert tea[rows[0].index("is_active")] == "false"
 
 
 # ---- round trip ----------------------------------------------------------------------------------
@@ -135,6 +138,8 @@ def test_exporting_then_importing_the_same_file_changes_nothing(
     assert body["valid"] is True
     assert body["errors"] == []
     assert body["summary"] == {"create": 0, "update": 0, "unchanged": 16}
+    assert body["changes"] == []
+    assert body["changes_truncated"] is False
     assert _snapshot(db_session) == before
 
     applied = _post(db_client, headers, data, dry_run=False)
@@ -171,6 +176,7 @@ def test_a_dry_run_reports_creates_and_updates_without_changing_anything(
     db_client, headers, seeded, db_session
 ):
     data = _edited(_export(db_client, headers))
+    tea_stock = _product(db_session, "TEA-250").stock_qty
     before = _snapshot(db_session)
     response = _post(db_client, headers, data, dry_run=True)
     assert response.status_code == 200
@@ -179,6 +185,104 @@ def test_a_dry_run_reports_creates_and_updates_without_changing_anything(
     assert body["summary"] == {"create": 1, "update": 2, "unchanged": 14}
     assert "applied" not in body
     assert _snapshot(db_session) == before
+    # The owner sees every stock and price change, old to new, before importing.
+    changes = {change["sku"]: change for change in body["changes"]}
+    assert set(changes) == {"RIC-BAS", "TEA-250", "NEW-001"}
+    assert changes["RIC-BAS"]["action"] == "update"
+    assert changes["RIC-BAS"]["fields"] == [{"field": "price", "old": "95.00", "new": "99.00"}]
+    assert changes["TEA-250"]["fields"] == [
+        {"field": "stock_qty", "old": str(tea_stock), "new": "480"}
+    ]
+    assert changes["NEW-001"]["action"] == "create"
+    assert changes["NEW-001"]["fields"] == [
+        {"field": "price", "old": None, "new": "50.00"},
+        {"field": "stock_qty", "old": None, "new": "24"},
+    ]
+    assert body["changes_truncated"] is False
+
+
+def _with_cell(data: bytes, sku: str, column: str, value: str) -> bytes:
+    rows = _rows(data)
+    header = rows[0]
+    for row in rows[1:]:
+        if row[0] == sku:
+            row[header.index(column)] = value
+    return _to_csv(rows)
+
+
+def test_a_file_exported_before_a_change_in_the_app_is_refused(
+    db_client, headers, seeded, db_session
+):
+    """CR-01: an old export must never undo a stock adjustment or price edit made since."""
+    data = _with_cell(_export(db_client, headers), "RIC-BAS", "price", "99.00")
+    tea = _product(db_session, "TEA-250")
+    # Someone changes TEA-250 in the app after the download (one test is one transaction, so
+    # the database clock does not move: the version is moved on by hand).
+    tea.stock_qty = tea.stock_qty + 5
+    tea.updated_at = tea.updated_at + timedelta(seconds=1)
+    db_session.flush()
+    body = _refused(db_client, headers, db_session, data)
+    error = _only_error(body)
+    assert (error["column"], error["code"]) == ("version", "changed_since_export")
+    assert error["message"] == (
+        "This product was changed in the app after you downloaded the file. "
+        "Download a fresh file and re-apply your edits."
+    )
+    db_session.expire_all()
+    assert str(_product(db_session, "RIC-BAS").price) == "95.00"
+
+
+def test_a_version_older_than_the_product_is_refused(db_client, headers, seeded, db_session):
+    data = _with_cell(
+        _export(db_client, headers), "TEA-250", "version", "2000-01-01T00:00:00.000000+00:00"
+    )
+    error = _only_error(_refused(db_client, headers, db_session, data))
+    assert (error["column"], error["code"]) == ("version", "changed_since_export")
+
+
+def test_an_existing_product_without_a_version_is_refused(
+    db_client, headers, seeded, db_session
+):
+    data = _with_cell(_export(db_client, headers), "TEA-250", "version", "")
+    error = _only_error(_refused(db_client, headers, db_session, data))
+    assert (error["column"], error["code"]) == ("version", "version_required")
+
+
+@pytest.mark.parametrize("version", ["yesterday", "2026-12-09 10:00:00", "9" * 41])
+def test_a_version_that_was_not_exported_is_refused(
+    db_client, headers, seeded, db_session, version
+):
+    data = _with_cell(_export(db_client, headers), "TEA-250", "version", version)
+    error = _only_error(_refused(db_client, headers, db_session, data))
+    assert (error["column"], error["code"]) == ("version", "invalid_version")
+
+
+def test_a_file_of_new_products_needs_no_version_column(db_client, headers, seeded, header):
+    without = [name for name in header if name != "version"]
+    row = [cell for name, cell in zip(header, _row(header), strict=True) if name != "version"]
+    body = _post(db_client, headers, _to_csv([without, row]), dry_run=False).json()
+    assert body["valid"] is True
+    assert body["applied"]["created"] == 1
+
+
+def test_a_change_saved_between_the_check_and_the_lock_is_not_overwritten(
+    db_client, headers, seeded, db_session, monkeypatch
+):
+    data = _with_cell(_export(db_client, headers), "TEA-250", "stock_qty", "480")
+    settings = db_client.app.state.settings
+    checked = csv_products.check_products_csv(db_session, data, settings)
+    assert checked.valid
+    tea = _product(db_session, "TEA-250")
+    tea.stock_qty = 7
+    tea.updated_at = tea.updated_at + timedelta(seconds=1)
+    db_session.flush()
+    monkeypatch.setattr(csv_products, "check_products_csv", lambda *args: checked)
+    before = _snapshot(db_session)
+    response = _post(db_client, headers, data, dry_run=False)
+    assert response.status_code == 409
+    assert response.json()["code"] == "changed_elsewhere"
+    assert _snapshot(db_session) == before
+    assert _product(db_session, "TEA-250").stock_qty == 7
 
 
 def test_apply_creates_updates_writes_movements_and_one_audit_row(
@@ -258,7 +362,7 @@ def test_the_csv_routes_exist_and_export_is_not_taken_by_the_product_detail_rout
 def header() -> list[str]:
     return [
         "sku", "name", "category_slug", "description", "unit", "pack_size", "hsn_code", "moq",
-        "qty_step", "price", "mrp", "gst_rate", "stock_qty", "is_active",
+        "qty_step", "price", "mrp", "gst_rate", "stock_qty", "is_active", "version",
     ]
 
 
@@ -268,6 +372,7 @@ def _row(header, **overrides) -> list[str]:
         "sku": "NEW-001", "name": "New Tea", "category_slug": "tea", "description": "",
         "unit": "500 g", "pack_size": "", "hsn_code": "", "moq": "1", "qty_step": "1",
         "price": "50.00", "mrp": "", "gst_rate": "5", "stock_qty": "24", "is_active": "true",
+        "version": "",
     }
     cells.update(overrides)
     return [cells[name] for name in header]
@@ -449,8 +554,11 @@ def test_a_repeated_sku_is_reported_on_the_second_row_naming_the_first(
     assert "row 2" in error["message"]
 
 
-def test_the_sku_is_matched_in_upper_case(db_client, headers, seeded, header):
-    data = _to_csv([header, _row(header, sku="tea-250", name="Premium Tea", stock_qty="")])
+def test_the_sku_is_matched_in_upper_case(db_client, headers, seeded, db_session, header):
+    version = csv_products.version_text(_product(db_session, "TEA-250").updated_at)
+    data = _to_csv(
+        [header, _row(header, sku="tea-250", name="Premium Tea", stock_qty="", version=version)]
+    )
     body = _post(db_client, headers, data, dry_run=True).json()
     assert body["summary"]["create"] == 0
     assert body["summary"]["update"] + body["summary"]["unchanged"] == 1

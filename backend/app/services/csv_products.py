@@ -1,7 +1,10 @@
 """Product CSV export and import (CAT-07; D-10, D-11, D-12).
 
 The export and the import use the same columns, so an exported file can be edited in a
-spreadsheet and imported back. Text cells that a spreadsheet could run as a formula are written
+spreadsheet and imported back. Every exported row carries a ``version`` (the product's
+``updated_at``): an existing product is only updated when the file still holds the version the
+product has now, so importing an old file can never undo changes made in the app since the download
+(stock adjustments, price edits). Text cells that a spreadsheet could run as a formula are written
 with one extra leading apostrophe (OWASP CSV injection) and import strips exactly that one
 apostrophe, so the round trip is lossless.
 
@@ -15,6 +18,7 @@ import csv
 import io
 import re
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -43,7 +47,10 @@ COLUMNS = (
     "gst_rate",
     "stock_qty",
     "is_active",
+    "version",
 )
+# A file without these columns is still read: a file that only adds new products needs no version.
+OPTIONAL_COLUMNS = ("version",)
 TEXT_COLUMNS = ("sku", "name", "category_slug", "description", "unit", "pack_size")
 # OWASP: a cell starting with one of these can be run as a formula by a spreadsheet. The
 # full-width forms are included because some spreadsheet programs fold them to the ASCII ones.
@@ -54,6 +61,29 @@ _WHOLE_RE = re.compile(r"^[0-9]+$")
 _MONEY_RE = re.compile(r"^[0-9]{1,10}(\.[0-9]{1,2})?$")
 _GST_RE = re.compile(r"^[0-9]{1,2}(\.[0-9]{1,2})?$")
 _BOOLS = {"true": True, "yes": True, "1": True, "false": False, "no": False, "0": False}
+MAX_VERSION_LENGTH = 40
+CHANGED_SINCE_EXPORT = (
+    "This product was changed in the app after you downloaded the file. "
+    "Download a fresh file and re-apply your edits."
+)
+VERSION_REQUIRED = (
+    "version: this product is already in the app, so its row needs the version from a "
+    "downloaded file. Download a fresh file and re-apply your edits."
+)
+INVALID_VERSION = (
+    "version: this is not a version from a downloaded file. "
+    "Download a fresh file and re-apply your edits."
+)
+MAX_SHOWN_TEXT = 100
+
+
+def _as_utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def version_text(updated_at: datetime) -> str:
+    """The ``version`` cell: the product's ``updated_at`` in UTC, to the microsecond."""
+    return _as_utc(updated_at).isoformat(timespec="microseconds")
 
 
 def _safe(text: str) -> str:
@@ -100,6 +130,7 @@ def export_products_csv(db: Session) -> bytes:
                 str(product.gst_rate),
                 product.stock_qty,
                 "true" if product.is_active else "false",
+                version_text(product.updated_at),
             ]
         )
     return buffer.getvalue().encode("utf-8-sig")
@@ -124,6 +155,8 @@ class CheckResult:
     summary: dict[str, int]
     truncated: bool
     rows: list[ParsedRow] = field(default_factory=list)
+    changes: list[dict[str, Any]] = field(default_factory=list)
+    changes_truncated: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -132,6 +165,8 @@ class CheckResult:
             "warnings": self.warnings,
             "summary": self.summary,
             "truncated": self.truncated,
+            "changes": self.changes,
+            "changes_truncated": self.changes_truncated,
         }
 
 
@@ -212,6 +247,18 @@ def _hsn(cell: str, row: int, problems: _Problems) -> str:
     return cell
 
 
+def _version(cell: str) -> datetime:
+    if len(cell) > MAX_VERSION_LENGTH:
+        raise _Bad("invalid_version", INVALID_VERSION)
+    try:
+        parsed = datetime.fromisoformat(cell)
+    except ValueError:
+        raise _Bad("invalid_version", INVALID_VERSION) from None
+    if parsed.tzinfo is None:  # every exported version has its UTC offset
+        raise _Bad("invalid_version", INVALID_VERSION)
+    return parsed.astimezone(UTC)
+
+
 def _parse_cell(column: str, cell: str, row: int, problems: _Problems) -> Any:
     """Parse one cell to its stored value. Raises ``_Bad`` for a cell that cannot be accepted."""
     if column in TEXT_COLUMNS:
@@ -260,6 +307,8 @@ def _parse_cell(column: str, cell: str, row: int, problems: _Problems) -> Any:
         if cell.lower() not in _BOOLS:
             raise _Bad("invalid_bool", "is_active: write true or false.")
         return _BOOLS[cell.lower()]
+    if column == "version":
+        return _version(cell) if cell else None
     raise AssertionError(column)  # pragma: no cover - COLUMNS is closed
 
 
@@ -301,7 +350,7 @@ def check_products_csv(db: Session, data: bytes, settings: Any) -> CheckResult:
             "CSV UTF-8 (Comma delimited), and choose that file.",
         )
         return _finish(problems, [])
-    missing = [name for name in COLUMNS if name not in header]
+    missing = [name for name in COLUMNS if name not in header and name not in OPTIONAL_COLUMNS]
     unknown = [name for name in dict.fromkeys(header) if name not in COLUMNS]
     if missing or unknown or len(set(header)) != len(header):
         problems.error(
@@ -330,6 +379,7 @@ def check_products_csv(db: Session, data: bytes, settings: Any) -> CheckResult:
         return _finish(problems, [])
 
     categories = {c.slug: c for c in db.scalars(select(Category))}
+    slugs = {c.id: slug for slug, c in categories.items()}
     parents = set(db.scalars(select(Category.parent_id).where(Category.parent_id.is_not(None))))
 
     parsed: list[ParsedRow] = []
@@ -395,6 +445,7 @@ def check_products_csv(db: Session, data: bytes, settings: Any) -> CheckResult:
     wanted_skus = [r.values["sku"] for r in parsed]
     existing = {p.sku: p for p in db.scalars(select(Product).where(Product.sku.in_(wanted_skus)))}
     summary = {"create": 0, "update": 0, "unchanged": 0}
+    changes = _Changes(settings.CSV_MAX_ERRORS)
     for item in parsed:
         product = existing.get(item.values["sku"])
         if product is None:
@@ -408,11 +459,25 @@ def check_products_csv(db: Session, data: bytes, settings: Any) -> CheckResult:
                 continue
             item.is_new = True
             summary["create"] += 1
-        else:
-            item.changed = _differs(product, item.values)
-            summary["update" if item.changed else "unchanged"] += 1
+            changes.add(item, "create", _new_fields(item.values))
+            continue
+        version = item.values["version"]
+        if version is None:
+            problems.error(item.row, "version", "version_required", VERSION_REQUIRED)
+            continue
+        if version != _as_utc(product.updated_at):
+            problems.error(item.row, "version", "changed_since_export", CHANGED_SINCE_EXPORT)
+            continue
+        fields = _changed_fields(product, item.values, slugs)
+        item.changed = bool(fields)
+        summary["update" if item.changed else "unchanged"] += 1
+        if fields:
+            changes.add(item, "update", fields)
     problems.errors.sort(key=lambda e: e["row"])
-    return _finish(problems, parsed, summary)
+    result = _finish(problems, parsed, summary)
+    result.changes = changes.items
+    result.changes_truncated = changes.truncated
+    return result
 
 
 def _has_content(cells: list[str]) -> bool:
@@ -450,10 +515,59 @@ def _stored(product: Product, name: str) -> Any:
     return (value or None) if isinstance(value, str) else value  # "" and NULL are the same
 
 
-def _differs(product: Product, values: dict[str, Any]) -> bool:
-    if any(_stored(product, name) != values[name] for name in _COMPARED):
-        return True
-    return values["stock_qty"] is not None and values["stock_qty"] != product.stock_qty
+def _shown(value: Any) -> str | None:
+    """A stored value as the owner reads it in the check step."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    text = str(value)
+    return text if len(text) <= MAX_SHOWN_TEXT else text[: MAX_SHOWN_TEXT - 1] + "\u2026"
+
+
+def _changed_fields(
+    product: Product, values: dict[str, Any], slugs: dict[UUID, str]
+) -> list[dict[str, Any]]:
+    """Every value the import would change on an existing product: ``{field, old, new}``."""
+    fields = []
+    for name in _COMPARED:
+        old, new = _stored(product, name), values[name]
+        if old == new:
+            continue
+        if name == "category_id":
+            fields.append(
+                {"field": "category_slug", "old": slugs.get(old), "new": values["category_slug"]}
+            )
+        else:
+            fields.append({"field": name, "old": _shown(old), "new": _shown(new)})
+    wanted = values["stock_qty"]
+    if wanted is not None and wanted != product.stock_qty:
+        fields.append({"field": "stock_qty", "old": str(product.stock_qty), "new": str(wanted)})
+    return fields
+
+
+def _new_fields(values: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {"field": "price", "old": None, "new": _shown(values["price"])},
+        {"field": "stock_qty", "old": None, "new": _shown(values["stock_qty"])},
+    ]
+
+
+class _Changes:
+    """The per-product list of what an import would change, capped like the problem list."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        self.items: list[dict[str, Any]] = []
+        self.truncated = False
+
+    def add(self, item: ParsedRow, action: str, fields: list[dict[str, Any]]) -> None:
+        if len(self.items) >= self.limit:
+            self.truncated = True
+            return
+        self.items.append(
+            {"row": item.row, "sku": item.values["sku"], "action": action, "fields": fields}
+        )
 
 
 # ---- apply ----------------------------------------------------------------------------------
@@ -484,6 +598,16 @@ def apply_products_csv(
             .execution_options(populate_existing=True)
         )
     }
+    # The check ran without locks: re-check every version now that the rows are locked, so a
+    # change saved between the check and the lock is never overwritten.
+    for item in result.rows:
+        product = locked.get(item.values["sku"])
+        if item.is_new:
+            if product is not None:
+                raise _changed_elsewhere()
+        elif product is None or item.values["version"] != _as_utc(product.updated_at):
+            raise _changed_elsewhere()
+
     created = updated = unchanged = stock_changes = 0
     try:
         with db.begin_nested():
@@ -534,12 +658,7 @@ def apply_products_csv(
             db.flush()
     except IntegrityError:
         db.rollback()
-        raise ApiError(
-            409,
-            "Products were changed by someone else while importing. Nothing was imported; "
-            "check the file again.",
-            "changed_elsewhere",
-        ) from None
+        raise _changed_elsewhere() from None
     db.commit()
     result.summary = {"create": created, "update": updated, "unchanged": unchanged}
     return result, {
@@ -548,6 +667,15 @@ def apply_products_csv(
         "unchanged": unchanged,
         "stock_changes": stock_changes,
     }
+
+
+def _changed_elsewhere() -> ApiError:
+    return ApiError(
+        409,
+        "Products were changed by someone else while importing. Nothing was imported; "
+        "check the file again.",
+        "changed_elsewhere",
+    )
 
 
 def _movement(db: Session, actor_id: UUID, product: Product, change: int) -> None:
@@ -566,9 +694,11 @@ def _movement(db: Session, actor_id: UUID, product: Product, change: int) -> Non
 __all__ = [
     "COLUMNS",
     "DANGEROUS_PREFIXES",
+    "OPTIONAL_COLUMNS",
     "TEXT_COLUMNS",
     "CheckResult",
     "apply_products_csv",
     "check_products_csv",
     "export_products_csv",
+    "version_text",
 ]

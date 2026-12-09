@@ -125,7 +125,7 @@ describe("Import / Export: export", () => {
 });
 
 describe("Import / Export: choosing a file", () => {
-  it("shows the three steps with the current one marked, and the five instructions", async () => {
+  it("shows the three steps with the current one marked, and the instructions", async () => {
     serve();
     await open();
     const current = document.querySelector("[aria-current='step']");
@@ -133,6 +133,8 @@ describe("Import / Export: choosing a file", () => {
     expect(screen.getByText("Check file", { selector: "li" })).toBeInTheDocument();
     expect(screen.getByText("If any row has a problem, nothing is imported.")).toBeInTheDocument();
     expect(screen.getByText(/Start from the exported file so the column names match/)).toBeInTheDocument();
+    expect(screen.getByText(/Leave the version column as it is/)).toBeInTheDocument();
+    expect(screen.getByText(/The columns are: sku, .*is_active, version\./)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Check file" })).not.toBeInTheDocument();
   });
 
@@ -353,6 +355,66 @@ describe("Import / Export: checking", () => {
     expect(screen.getByText("Row 20: Something small.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Import 3 products" })).toBeEnabled();
     expect(document.querySelector("[aria-current='step']")).toHaveTextContent("Import");
+  });
+
+  it("lists every price and stock change, old to new, before the import", async () => {
+    serve({
+      check: () =>
+        result({
+          summary: { create: 1, update: 1, unchanged: 3 },
+          changes: [
+            {
+              row: 2,
+              sku: "RIC-BAS",
+              action: "update",
+              fields: [
+                { field: "price", old: "95.00", new: "99.00" },
+                { field: "stock_qty", old: "40", new: "50" },
+              ],
+            },
+            {
+              row: 9,
+              sku: "NEW-001",
+              action: "create",
+              fields: [
+                { field: "price", old: null, new: "50.00" },
+                { field: "stock_qty", old: null, new: "24" },
+              ],
+            },
+          ],
+          changes_truncated: true,
+        }),
+    });
+    await open();
+    const user = setup();
+    await choose(user, csv());
+    await user.click(await screen.findByRole("button", { name: "Check file" }));
+
+    expect(await screen.findByText("Check these changes before you import")).toBeInTheDocument();
+    const table = screen.getByRole("table");
+    expect(within(table).getByText("RIC-BAS")).toBeInTheDocument();
+    expect(within(table).getByText("price 95.00 → 99.00; stock_qty 40 → 50")).toBeInTheDocument();
+    expect(within(table).getByText("New product: price 50.00, stock_qty 24")).toBeInTheDocument();
+    expect(screen.getByText("Showing the first 200 changes.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Import 2 products" })).toBeEnabled();
+  });
+
+  it("shows the changed-since-download problem in the problem list", async () => {
+    const message =
+      "This product was changed in the app after you downloaded the file. Download a fresh file and re-apply your edits.";
+    serve({
+      check: () =>
+        result({
+          valid: false,
+          errors: [problem(4, { column: "version", code: "changed_since_export", message })],
+        }),
+    });
+    await open();
+    const user = setup();
+    await choose(user, csv());
+    await user.click(await screen.findByRole("button", { name: "Check file" }));
+    expect(await screen.findByText(message)).toBeInTheDocument();
+    expect(screen.queryByText("Check these changes before you import")).not.toBeInTheDocument();
   });
 
   it("disables Import when nothing would change", async () => {

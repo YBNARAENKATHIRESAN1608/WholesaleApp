@@ -11,8 +11,11 @@ import { genericMessage, SAVE_FAILED } from "../../lib/formErrors";
 import { productKeys } from "../products/api";
 import {
   checkCsv,
+  CSV_COLUMNS,
+  describeChange,
   downloadProductsCsv,
   importCsv,
+  type CsvChange,
   type CsvCheckResult,
   type CsvProblem,
 } from "./api";
@@ -39,8 +42,10 @@ const INSTRUCTIONS = [
   "In Excel choose Save As, then CSV UTF-8 (Comma delimited).",
   "A SKU that already exists updates that product. A new SKU adds a new product.",
   "If you fill in stock_qty, stock changes and is recorded as a CSV import. Leave it blank to keep the stock as it is.",
+  "Leave the version column as it is. If a product was changed in the app after you downloaded the file, download a fresh file and re-apply your edits.",
   "If any row has a problem, nothing is imported.",
-] as const;
+  `The columns are: ${CSV_COLUMNS.join(", ")}.`,
+];
 
 type Stage = "empty" | "reading" | "ready" | "checking" | "checked" | "importing" | "done";
 
@@ -90,6 +95,16 @@ const PROBLEM_COLUMNS: Column<ProblemRow>[] = [
   { key: "row", header: "Row", render: (problem) => String(problem.row) },
   { key: "column", header: "Column" },
   { key: "message", header: "Problem", render: (problem) => <span className="import-problem">{problem.message}</span> },
+];
+
+interface ChangeRow extends CsvChange {
+  id: string;
+}
+
+const CHANGE_COLUMNS: Column<ChangeRow>[] = [
+  { key: "row", header: "Row", render: (change) => String(change.row) },
+  { key: "sku", header: "SKU" },
+  { key: "fields", header: "Change", render: (change) => <span className="import-problem">{describeChange(change)}</span> },
 ];
 
 /** Export every product, and import a CSV in three steps: choose, check (changes nothing), import. */
@@ -230,6 +245,9 @@ export function ImportExportPage() {
     .map((problem, index) => ({ ...problem, id: `${problem.row}-${problem.column ?? ""}-${index}` }));
   const wholeFile = result && !result.valid ? wholeFileMessage(result) : null;
   const toImport = result ? result.summary.create + result.summary.update : 0;
+  const changes: ChangeRow[] = (result?.changes ?? [])
+    .slice(0, MAX_SHOWN)
+    .map((change) => ({ ...change, id: `${change.row}-${change.sku}` }));
 
   return (
     <div className="page-content import-page">
@@ -391,6 +409,22 @@ export function ImportExportPage() {
                   {plural(result.summary.create, "product", "products")}, update {result.summary.update} and leave{" "}
                   {result.summary.unchanged} unchanged.
                 </Callout>
+                {changes.length > 0 ? (
+                  <div className="import-errors import-changes">
+                    <p className="import-warnings-title">Check these changes before you import</p>
+                    <DataTable
+                      columns={CHANGE_COLUMNS}
+                      rows={changes}
+                      getRowKey={(change) => change.id}
+                      sort=""
+                      onSortChange={() => {}}
+                      caption="Changes the import will make"
+                    />
+                    {result.changes_truncated || (result.changes?.length ?? 0) > MAX_SHOWN ? (
+                      <p className="text-muted">Showing the first 200 changes.</p>
+                    ) : null}
+                  </div>
+                ) : null}
                 {result.warnings.length > 0 ? (
                   <Callout tone="warning" role="note">
                     <p className="import-warnings-title">Warnings (these do not stop the import)</p>
