@@ -7,6 +7,7 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     css: false,
+    setupFiles: ["src/test/setup.ts"],
     // Public values only; the real ones come from admin/.env.local (never committed).
     env: {
       VITE_SUPABASE_URL: "http://localhost:54321",

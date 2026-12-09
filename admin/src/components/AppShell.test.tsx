@@ -1,0 +1,187 @@
+import { act, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { usePageTitle } from "../hooks/usePageTitle";
+import {
+  adminSession,
+  mockApi,
+  renderRoutes,
+  resetSupabase,
+  setViewport,
+} from "../test/utils";
+
+vi.mock("../lib/supabase", async () => (await import("../test/supabaseFake")).mockSupabase());
+
+function MembersStub() {
+  usePageTitle("Members");
+  return <h1>Members</h1>;
+}
+
+const extraRoutes = [{ path: "members", element: <MembersStub /> }];
+
+beforeEach(() => {
+  resetSupabase(true);
+  mockApi({ "GET /admin/session": adminSession });
+  document.title = "";
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+async function renderShell(path = "/members") {
+  const view = renderRoutes(path, { extraRoutes });
+  await screen.findByText("Signed in as owner");
+  return view;
+}
+
+const sidebar = () => screen.getByRole("navigation", { name: "Main" }).closest("aside")!;
+const menuButton = () => screen.getByRole("button", { name: "Open menu" });
+
+describe("office shell (wide)", () => {
+  it("puts the skip link first, lists the five sections in order and marks the current one", async () => {
+    await renderShell("/members");
+    const user = userEvent.setup();
+
+    await user.tab();
+    const skip = screen.getByRole("link", { name: "Skip to main content" });
+    expect(skip).toHaveFocus();
+    expect(skip).toHaveAttribute("href", "#main");
+
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    const links = within(nav).getAllByRole("link");
+    expect(links.map((a) => a.textContent)).toEqual([
+      "Products",
+      "Categories",
+      "Members",
+      "Import / Export",
+      "Settings",
+    ]);
+    expect(links.filter((a) => a.getAttribute("aria-current") === "page")).toEqual([links[2]]);
+    expect(screen.getByText("Wholesale Admin", { selector: ".sidebar-brand span" })).toBeVisible();
+  });
+
+  it("moves focus to the main region when the skip link is used", async () => {
+    await renderShell();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("link", { name: "Skip to main content" }));
+    expect(screen.getByRole("main")).toHaveFocus();
+    expect(screen.getByRole("main")).toHaveAttribute("id", "main");
+  });
+
+  it("shows who is signed in with the full text in the title, and a log out button", async () => {
+    await renderShell();
+    expect(screen.getByText("Signed in as owner")).toHaveAttribute("title", "Signed in as owner");
+    expect(screen.getByRole("button", { name: "Log out of admin" })).toBeInTheDocument();
+  });
+
+  it("keeps the sidebar permanent and has no drawer scrim", async () => {
+    await renderShell();
+    expect(sidebar()).not.toHaveAttribute("inert");
+    expect(screen.queryByTestId("scrim")).not.toBeInTheDocument();
+  });
+
+  it("sets the page title and the breadcrumb from usePageTitle", async () => {
+    await renderShell("/members");
+    expect(await screen.findByRole("heading", { name: "Members" })).toBeInTheDocument();
+    expect(document.title).toBe("Members · Wholesale Admin");
+    const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(within(crumbs).getByText("Members")).toHaveAttribute("aria-current", "page");
+  });
+
+  it("shows the not found message with a link to the list for an unknown path", async () => {
+    await renderShell("/does-not-exist");
+    const main = screen.getByRole("main");
+    expect(await within(main).findByText(/That item no longer exists/)).toHaveTextContent(
+      "That item no longer exists. It may have been removed. Go back to the list.",
+    );
+    expect(within(main).getByRole("link", { name: "Go back to the list" })).toHaveAttribute(
+      "href",
+      "/products",
+    );
+    expect(document.title).toBe("Page not found · Wholesale Admin");
+  });
+});
+
+describe("office shell (narrow drawer)", () => {
+  beforeEach(() => setViewport("narrow"));
+
+  it("starts closed: sidebar inert, menu button collapsed", async () => {
+    await renderShell();
+    expect(sidebar()).toHaveAttribute("inert");
+    expect(menuButton()).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("scrim")).not.toBeInTheDocument();
+  });
+
+  it("opens over a scrim and focuses the first link", async () => {
+    await renderShell();
+    const user = userEvent.setup();
+    await user.click(menuButton());
+
+    expect(menuButton()).toHaveAttribute("aria-expanded", "true");
+    expect(sidebar()).not.toHaveAttribute("inert");
+    expect(screen.getByTestId("scrim")).toBeInTheDocument();
+    expect(within(sidebar()).getByRole("link", { name: "Products" })).toHaveFocus();
+  });
+
+  it("traps Tab and Shift+Tab inside the drawer", async () => {
+    await renderShell();
+    const user = userEvent.setup();
+    await user.click(menuButton());
+    const links = within(sidebar()).getAllByRole("link");
+
+    links[links.length - 1].focus();
+    await user.tab();
+    expect(links[0]).toHaveFocus();
+
+    await user.tab({ shift: true });
+    expect(links[links.length - 1]).toHaveFocus();
+  });
+
+  it("closes on Esc and returns focus to the menu button", async () => {
+    await renderShell();
+    const user = userEvent.setup();
+    await user.click(menuButton());
+    await user.keyboard("{Escape}");
+
+    expect(menuButton()).toHaveAttribute("aria-expanded", "false");
+    expect(sidebar()).toHaveAttribute("inert");
+    expect(menuButton()).toHaveFocus();
+  });
+
+  it("closes on a scrim click and returns focus to the menu button", async () => {
+    await renderShell();
+    const user = userEvent.setup();
+    await user.click(menuButton());
+    await user.click(screen.getByTestId("scrim"));
+
+    expect(screen.queryByTestId("scrim")).not.toBeInTheDocument();
+    expect(menuButton()).toHaveFocus();
+  });
+
+  it("closes when a nav item is clicked, goes there, and returns focus to the menu button", async () => {
+    const { router } = await renderShell("/members");
+    const user = userEvent.setup();
+    await user.click(menuButton());
+    await user.click(within(sidebar()).getByRole("link", { name: "Settings" }));
+
+    expect(router.state.location.pathname).toBe("/settings");
+    expect(menuButton()).toHaveAttribute("aria-expanded", "false");
+    expect(menuButton()).toHaveFocus();
+  });
+
+  it("closes on a route change that did not come from the drawer", async () => {
+    const { router } = await renderShell("/members");
+    const user = userEvent.setup();
+    await user.click(menuButton());
+    expect(menuButton()).toHaveAttribute("aria-expanded", "true");
+
+    await act(async () => {
+      await router.navigate("/categories");
+    });
+
+    expect(menuButton()).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTestId("scrim")).not.toBeInTheDocument();
+    expect(menuButton()).toHaveFocus();
+  });
+});

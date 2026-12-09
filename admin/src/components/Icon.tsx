@@ -22,6 +22,16 @@ const PATHS = {
   plus: ["M12 5v14", "M5 12h14"],
   edit: ["M4 20l1-4L16.5 4.5a2 2 0 0 1 3 3L8 19l-4 1z"],
   copy: ["M9 9h11v11H9z", "M5 15V4h11"],
+  box: ["M12 3l8 4v10l-8 4-8-4V7l8-4z", "M4 7l8 4 8-4", "M12 11v10"],
+  folder: ["M3 6h6l2 2h10v11H3V6z"],
+  users: [
+    "M9 4a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7z",
+    "M2.5 20c0-3.5 3-6 6.5-6s6.5 2.5 6.5 6",
+    "M16 4.5a3.5 3.5 0 0 1 0 6.5",
+    "M18 14.5c2 .7 3.5 2.6 3.5 5.5",
+  ],
+  swap: ["M4 8h14", "M14 4l4 4-4 4", "M20 16H6", "M10 12l-4 4 4 4"],
+  sliders: ["M4 7h9", "M17 7h3", "M13 4.5v5", "M4 17h3", "M11 17h9", "M7 14.5v5"],
 } as const;
 
 export type IconName = keyof typeof PATHS;
