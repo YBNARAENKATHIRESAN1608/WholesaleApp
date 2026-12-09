@@ -23,7 +23,7 @@ from app.core.ratelimit import (
     rate_limit_exceeded_handler,
 )
 from app.core.tokens import TokenVerifier, build_token_verifier
-from app.routers import admin, admin_settings, health, me, webhooks
+from app.routers import admin, admin_members, admin_settings, health, me, webhooks
 from app.services.auth_admin import AuthAdmin, build_auth_admin
 
 # The only routes that answer without a login. A test pins this set; adding to it is a
@@ -76,6 +76,7 @@ def create_app(
     protected.include_router(me.router)
     protected.include_router(admin.router, dependencies=[Depends(require_admin)])
     protected.include_router(admin_settings.router, dependencies=[Depends(require_admin)])
+    protected.include_router(admin_members.router, dependencies=[Depends(require_admin)])
     app.include_router(protected)
 
     # Authenticated, but allowed while a temporary password is still in place.
