@@ -1,0 +1,484 @@
+"""Product CSV export and import (CAT-07; D-10, D-11, D-12).
+
+The export and the import use the same columns, so an exported file can be edited in a
+spreadsheet and imported back. Text cells that a spreadsheet could run as a formula are written
+with one extra leading apostrophe (OWASP CSV injection) and import strips exactly that one
+apostrophe, so the round trip is lossless.
+
+``check_products_csv`` never writes. ``apply_products_csv`` always re-checks the uploaded bytes
+(an earlier dry run is never trusted) and then applies the whole file in one transaction.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import re
+from dataclasses import dataclass, field
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.core.errors import ApiError
+from app.models import Category, Product, StockMovement
+from app.services import audit
+from app.services.catalogue import normalise_sku, now_utc
+
+COLUMNS = (
+    "sku",
+    "name",
+    "category_slug",
+    "description",
+    "unit",
+    "pack_size",
+    "hsn_code",
+    "moq",
+    "qty_step",
+    "price",
+    "mrp",
+    "gst_rate",
+    "stock_qty",
+    "is_active",
+)
+TEXT_COLUMNS = ("sku", "name", "category_slug", "description", "unit", "pack_size")
+# OWASP: a cell starting with one of these can be run as a formula by a spreadsheet. The
+# full-width forms are included because some spreadsheet programs fold them to the ASCII ones.
+DANGEROUS_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n", "＝", "＋", "－", "＠")
+
+MAX_NUMBER = 1_000_000
+_WHOLE_RE = re.compile(r"^[0-9]+$")
+_MONEY_RE = re.compile(r"^[0-9]{1,10}(\.[0-9]{1,2})?$")
+_GST_RE = re.compile(r"^[0-9]{1,2}(\.[0-9]{1,2})?$")
+_BOOLS = {"true": True, "yes": True, "1": True, "false": False, "no": False, "0": False}
+
+
+def _safe(text: str) -> str:
+    """Write a text cell so a spreadsheet shows it as text: one extra leading apostrophe."""
+    if text.startswith(DANGEROUS_PREFIXES) or text.startswith("'"):
+        return "'" + text
+    return text
+
+
+def _unsafe(text: str) -> str:
+    """Undo ``_safe``: strip exactly one leading apostrophe it could have added."""
+    if len(text) > 1 and text[0] == "'" and (text[1] == "'" or text[1] in DANGEROUS_PREFIXES):
+        return text[1:]
+    return text
+
+
+# ---- export ---------------------------------------------------------------------------------
+
+
+def export_products_csv(db: Session) -> bytes:
+    """Every product (hidden ones too), by SKU, as UTF-8 with a BOM so Excel reads it right."""
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer)
+    writer.writerow(COLUMNS)
+    rows = db.execute(
+        select(Product, Category.slug)
+        .join(Category, Category.id == Product.category_id)
+        .order_by(Product.sku)
+    )
+    for product, slug in rows:
+        writer.writerow(
+            [
+                _safe(product.sku),
+                _safe(product.name),
+                _safe(slug),
+                _safe(product.description or ""),
+                _safe(product.unit or ""),
+                _safe(product.pack_size or ""),
+                product.hsn_code or "",
+                product.moq,
+                product.qty_step,
+                str(product.price),
+                "" if product.mrp is None else str(product.mrp),
+                str(product.gst_rate),
+                product.stock_qty,
+                "true" if product.is_active else "false",
+            ]
+        )
+    return buffer.getvalue().encode("utf-8-sig")
+
+
+# ---- check ----------------------------------------------------------------------------------
+
+
+@dataclass
+class ParsedRow:
+    row: int
+    values: dict[str, Any]
+    is_new: bool = False
+    changed: bool = False
+
+
+@dataclass
+class CheckResult:
+    valid: bool
+    errors: list[dict[str, Any]]
+    warnings: list[dict[str, Any]]
+    summary: dict[str, int]
+    truncated: bool
+    rows: list[ParsedRow] = field(default_factory=list)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "valid": self.valid,
+            "errors": self.errors,
+            "warnings": self.warnings,
+            "summary": self.summary,
+            "truncated": self.truncated,
+        }
+
+
+class _Bad(Exception):
+    """One cell that cannot be accepted: a machine code and a plain message for the owner."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+class _Problems:
+    def __init__(self) -> None:
+        self.errors: list[dict[str, Any]] = []
+        self.warnings: list[dict[str, Any]] = []
+        self.truncated = False
+
+    def error(self, row: int, column: str | None, code: str, message: str, **extra: Any) -> None:
+        self.errors.append(
+            {"row": row, "column": column, "code": code, "message": message, **extra}
+        )
+
+    def warning(self, row: int, column: str, message: str) -> None:
+        self.warnings.append({"row": row, "column": column, "message": message})
+
+
+def _whole(column: str, cell: str, low: int, high: int) -> int:
+    if not _WHOLE_RE.match(cell) or not low <= int(cell) <= high:
+        raise _Bad(
+            "invalid_number",
+            f"{column}: enter a whole number from {low:,} to {high:,}.",
+        )
+    return int(cell)
+
+
+def _money(column: str, cell: str) -> Decimal:
+    cleaned = cell.replace(" ", "").replace("₹", "").replace(",", "")
+    if not _MONEY_RE.match(cleaned):
+        raise _Bad(
+            "invalid_money",
+            f"{column}: enter an amount such as 95 or 95.50, with at most 2 decimals.",
+        )
+    return Decimal(cleaned)
+
+
+def _empty_cell(column: str) -> _Bad:
+    return _Bad("required", f"{column}: this cannot be empty.")
+
+
+def _parse_cell(column: str, cell: str, row: int, problems: _Problems) -> Any:
+    """Parse one cell to its stored value. Raises ``_Bad`` for a cell that cannot be accepted."""
+    if column in TEXT_COLUMNS:
+        cell = _unsafe(cell)
+    if column == "sku":
+        if not cell:
+            raise _empty_cell(column)
+        try:
+            return normalise_sku(cell)
+        except ValueError as exc:
+            raise _Bad("invalid_sku", f"sku: {exc}") from None
+    if column == "name":
+        if not cell:
+            raise _empty_cell(column)
+        return cell
+    if column == "category_slug":
+        if not cell:
+            raise _empty_cell(column)
+        return cell.lower()
+    if column in ("description", "pack_size"):
+        return cell or None
+    if column == "unit":
+        if not cell:
+            raise _empty_cell(column)
+        return cell
+    if column == "hsn_code":
+        return cell or None
+    if column in ("moq", "qty_step"):
+        if not cell:
+            raise _empty_cell(column)
+        return _whole(column, cell, 1, MAX_NUMBER)
+    if column == "price":
+        if not cell:
+            raise _empty_cell(column)
+        return _money(column, cell)
+    if column == "mrp":
+        return _money(column, cell) if cell else None
+    if column == "gst_rate":
+        if not cell:
+            raise _empty_cell(column)
+        if not _GST_RE.match(cell) or Decimal(cell) > 40:
+            raise _Bad("invalid_gst", "gst_rate: enter a GST percentage from 0 to 40, such as 5.")
+        return Decimal(cell)
+    if column == "stock_qty":
+        return _whole(column, cell, 0, MAX_NUMBER) if cell else None
+    if column == "is_active":
+        if not cell:
+            raise _empty_cell(column)
+        if cell.lower() not in _BOOLS:
+            raise _Bad("invalid_bool", "is_active: write true or false.")
+        return _BOOLS[cell.lower()]
+    raise AssertionError(column)  # pragma: no cover - COLUMNS is closed
+
+
+def check_products_csv(db: Session, data: bytes, settings: Any) -> CheckResult:
+    """Check the whole file and say what an import would do. Writes nothing."""
+    problems = _Problems()
+    text = data.decode("utf-8-sig")
+    records = list(csv.reader(io.StringIO(text, newline="")))
+    header = [cell.strip().lower() for cell in records[0]]
+    missing = [name for name in COLUMNS if name not in header]
+    unknown = [name for name in dict.fromkeys(header) if name not in COLUMNS]
+    if missing or unknown or len(set(header)) != len(header):
+        problems.error(
+            1,
+            None,
+            "header_mismatch",
+            "The column names do not match. Missing: "
+            f"{', '.join(missing) or 'none'}. Not recognised: {', '.join(unknown) or 'none'}. "
+            "Start from the exported file.",
+            missing=missing,
+            unknown=unknown,
+        )
+        return _finish(problems, [])
+
+    categories = {c.slug: c for c in db.scalars(select(Category))}
+    parents = set(db.scalars(select(Category.parent_id).where(Category.parent_id.is_not(None))))
+
+    parsed: list[ParsedRow] = []
+    seen: dict[str, int] = {}
+    for number, cells in enumerate(records[1:], start=2):
+        if not any(cell.strip() for cell in cells):
+            continue
+        by_name = dict(zip(header, cells, strict=False))
+        values: dict[str, Any] = {}
+        ok = True
+        for column in COLUMNS:
+            raw = by_name.get(column, "")
+            cell = raw if column == "description" else raw.strip()
+            try:
+                values[column] = _parse_cell(column, cell, number, problems)
+            except _Bad as bad:
+                problems.error(number, column, bad.code, bad.message)
+                ok = False
+        if ok:
+            slug = values["category_slug"]
+            category = categories.get(slug)
+            if category is None:
+                problems.error(
+                    number,
+                    "category_slug",
+                    "unknown_category",
+                    f"category_slug: there is no category '{slug}'. "
+                    "Use a category_slug from the exported file.",
+                )
+                ok = False
+            elif category.id in parents:
+                problems.error(
+                    number,
+                    "category_slug",
+                    "category_not_leaf",
+                    f"category_slug: '{slug}' has sub-categories. Use one of its sub-categories.",
+                )
+                ok = False
+            else:
+                values["category_id"] = category.id
+        if ok:
+            sku = values["sku"]
+            if sku in seen:
+                problems.error(
+                    number,
+                    "sku",
+                    "duplicate_sku",
+                    f"sku: {sku} is already on row {seen[sku]}. Each SKU can appear once.",
+                )
+                ok = False
+            else:
+                seen[sku] = number
+        if ok:
+            parsed.append(ParsedRow(number, values))
+
+    wanted_skus = [r.values["sku"] for r in parsed]
+    existing = {p.sku: p for p in db.scalars(select(Product).where(Product.sku.in_(wanted_skus)))}
+    summary = {"create": 0, "update": 0, "unchanged": 0}
+    for item in parsed:
+        product = existing.get(item.values["sku"])
+        if product is None:
+            if item.values["stock_qty"] is None:
+                problems.error(
+                    item.row,
+                    "stock_qty",
+                    "stock_required",
+                    "stock_qty: a new product needs its starting stock (0 or more).",
+                )
+                continue
+            item.is_new = True
+            summary["create"] += 1
+        else:
+            item.changed = _differs(product, item.values)
+            summary["update" if item.changed else "unchanged"] += 1
+    problems.errors.sort(key=lambda e: e["row"])
+    return _finish(problems, parsed, summary)
+
+
+def _finish(
+    problems: _Problems, rows: list[ParsedRow], summary: dict[str, int] | None = None
+) -> CheckResult:
+    return CheckResult(
+        valid=not problems.errors,
+        errors=problems.errors,
+        warnings=problems.warnings,
+        summary=summary or {"create": 0, "update": 0, "unchanged": 0},
+        truncated=problems.truncated,
+        rows=rows,
+    )
+
+
+_COMPARED = (
+    "category_id", "name", "description", "unit", "pack_size", "hsn_code", "moq", "qty_step",
+    "price", "mrp", "gst_rate", "is_active",
+)
+
+
+def _stored(product: Product, name: str) -> Any:
+    value = getattr(product, name)
+    return (value or None) if isinstance(value, str) else value  # "" and NULL are the same
+
+
+def _differs(product: Product, values: dict[str, Any]) -> bool:
+    if any(_stored(product, name) != values[name] for name in _COMPARED):
+        return True
+    return values["stock_qty"] is not None and values["stock_qty"] != product.stock_qty
+
+
+# ---- apply ----------------------------------------------------------------------------------
+
+
+def apply_products_csv(
+    db: Session, actor_id: UUID, data: bytes, settings: Any
+) -> tuple[CheckResult, dict[str, int]]:
+    """Import the file: all of it or nothing. The bytes are re-checked, never trusted."""
+    result = check_products_csv(db, data, settings)
+    if not result.valid:
+        raise ApiError(
+            422,
+            "Nothing was imported. Fix the problems listed and try again.",
+            "csv_invalid",
+            extra=result.as_dict(),
+        )
+
+    skus = [item.values["sku"] for item in result.rows]
+    # Stable lock order (by id), so two overlapping imports cannot deadlock.
+    locked = {
+        p.sku: p
+        for p in db.scalars(
+            select(Product)
+            .where(Product.sku.in_(skus))
+            .order_by(Product.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    }
+    created = updated = unchanged = stock_changes = 0
+    try:
+        with db.begin_nested():
+            for item in result.rows:
+                values = item.values
+                product = locked.get(values["sku"])
+                if product is None:
+                    product = Product(
+                        **{name: values[name] for name in ("sku", *_COMPARED)},
+                        stock_qty=values["stock_qty"] or 0,
+                    )
+                    db.add(product)
+                    db.flush()
+                    created += 1
+                    if product.stock_qty > 0:
+                        _movement(db, actor_id, product, product.stock_qty)
+                        stock_changes += 1
+                    continue
+                changed = False
+                for name in _COMPARED:
+                    if _stored(product, name) != values[name]:
+                        setattr(product, name, values[name])
+                        changed = True
+                wanted = values["stock_qty"]
+                if wanted is not None and wanted != product.stock_qty:
+                    change = wanted - product.stock_qty
+                    product.stock_qty = wanted
+                    _movement(db, actor_id, product, change)
+                    stock_changes += 1
+                    changed = True
+                if changed:
+                    updated += 1
+                else:
+                    unchanged += 1
+            audit.record(
+                db,
+                actor_id,
+                "product.import",
+                "product",
+                None,
+                {
+                    "created": created,
+                    "updated": updated,
+                    "unchanged": unchanged,
+                    "stock_changes": stock_changes,
+                },
+            )
+            db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise ApiError(
+            409,
+            "Products were changed by someone else while importing. Nothing was imported; "
+            "check the file again.",
+            "changed_elsewhere",
+        ) from None
+    db.commit()
+    result.summary = {"create": created, "update": updated, "unchanged": unchanged}
+    return result, {
+        "created": created,
+        "updated": updated,
+        "unchanged": unchanged,
+        "stock_changes": stock_changes,
+    }
+
+
+def _movement(db: Session, actor_id: UUID, product: Product, change: int) -> None:
+    db.add(
+        StockMovement(
+            product_id=product.id,
+            change=change,
+            stock_after=product.stock_qty,
+            reason="csv_import",
+            actor_id=actor_id,
+            created_at=now_utc(),
+        )
+    )
+
+
+__all__ = [
+    "COLUMNS",
+    "DANGEROUS_PREFIXES",
+    "TEXT_COLUMNS",
+    "CheckResult",
+    "apply_products_csv",
+    "check_products_csv",
+    "export_products_csv",
+]

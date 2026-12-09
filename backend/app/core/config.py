@@ -112,6 +112,11 @@ class Settings(BaseSettings):
     MEDIA_ROOT: Path = Path("media")
     MEDIA_MAX_IMAGE_BYTES: int = 8 * 1024 * 1024
 
+    # Product CSV import limits (CAT-07).
+    CSV_MAX_BYTES: int = 2 * 1024 * 1024
+    CSV_MAX_ROWS: int = 5000
+    CSV_MAX_ERRORS: int = 200
+
     RAZORPAY_WEBHOOK_SECRET: SecretStr | None = None
     LOG_LEVEL: str = "INFO"
 

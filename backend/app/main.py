@@ -27,6 +27,7 @@ from app.core.tokens import TokenVerifier, build_token_verifier
 from app.routers import (
     admin,
     admin_catalogue,
+    admin_csv,
     admin_images,
     admin_members,
     admin_settings,
@@ -90,6 +91,8 @@ def create_app(
     protected.include_router(admin.router, dependencies=[Depends(require_admin)])
     protected.include_router(admin_settings.router, dependencies=[Depends(require_admin)])
     protected.include_router(admin_members.router, dependencies=[Depends(require_admin)])
+    # Before admin_catalogue: /admin/products/export.csv must win over /admin/products/{id}.
+    protected.include_router(admin_csv.router, dependencies=[Depends(require_admin)])
     protected.include_router(admin_catalogue.router, dependencies=[Depends(require_admin)])
     protected.include_router(admin_images.router, dependencies=[Depends(require_admin)])
     protected.include_router(catalogue.router)  # member routes: get_current_user only
