@@ -1455,3 +1455,116 @@ textarea.input {
   gap: var(--space-sm);
   margin-top: var(--space-sm);
 }
+
+/* ---------- Stock card, Adjust stock dialog, stock history ---------- */
+
+.button-small {
+  min-height: 32px;
+  padding: 0 var(--space-sm);
+  font-size: var(--size-small);
+  white-space: nowrap;
+}
+
+@media (max-width: 640px) {
+  .button-small {
+    min-height: 44px;
+  }
+}
+
+.side-card > * + * {
+  margin-top: var(--space-sm);
+}
+
+.side-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+  margin-top: var(--space-md);
+}
+
+.stock-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+}
+
+.stock-summary-text {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-xs);
+}
+
+.stock-number {
+  font-size: 28px;
+  font-weight: 600;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.adjust-dialog {
+  width: 480px;
+}
+
+.adjust-body {
+  display: grid;
+  gap: var(--space-md);
+}
+
+.radio-group {
+  display: grid;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.radio-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  min-height: var(--control-height);
+}
+
+.radio-option input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent);
+}
+
+.stock-preview {
+  min-height: 1.5em;
+  font-weight: var(--weight-strong);
+}
+
+.stock-preview-bad {
+  color: var(--danger-text);
+}
+
+.change-up {
+  color: var(--success-text);
+  font-weight: var(--weight-strong);
+}
+
+.change-down {
+  color: var(--danger-text);
+  font-weight: var(--weight-strong);
+}
+
+/* A note wraps to three lines, then ends in an ellipsis; the full text is in the title. */
+.cell-note {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  min-width: 140px;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.history-card .state-box {
+  padding: var(--space-md);
+}
+
+.history-card .table-region {
+  border: 0;
+}

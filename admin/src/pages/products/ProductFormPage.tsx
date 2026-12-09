@@ -19,6 +19,7 @@ import { applyServerErrors, genericMessage, uppercased } from "../../lib/formErr
 import { parseGstInput, parseMoneyInput } from "../../lib/format";
 import { categoriesKey, listCategories } from "../categories/api";
 import { CategoryOptions } from "../categories/CategoryOptions";
+import { StockCard } from "./StockCard";
 import {
   createProduct,
   getProduct,
@@ -598,15 +599,16 @@ function ProductForm({ product: existing, onReload }: ProductFormProps) {
           </div>
         </form>
 
-        {/* Photos, Stock and Stock history join the edit page in Plan 02-13. */}
-        {editing ? null : (
-          <aside className="product-side">
+        <aside className="product-side">
+          {existing ? (
+            <StockCard product={existing} />
+          ) : (
             <section className="card side-card" aria-disabled="true" aria-labelledby="photos-card-title">
               <h2 id="photos-card-title">Photos</h2>
               <p>Save the product first, then add photos.</p>
             </section>
-          </aside>
-        )}
+          )}
+        </aside>
       </div>
     </div>
   );

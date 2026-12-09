@@ -24,8 +24,10 @@ interface DataTableProps<T> {
   /** The current sort: "username" is ascending and "-username" is descending. */
   sort: string;
   onSortChange: (sort: string) => void;
-  /** First load, nothing to show yet: five skeleton rows. */
+  /** First load, nothing to show yet: skeleton rows (five unless `skeletonRows` says otherwise). */
   loading?: boolean;
+  /** How many skeleton rows the first load shows. A small card uses 3. */
+  skeletonRows?: number;
   /** Reloading while rows are already on screen (paging): the rows stay at 60% opacity. */
   fetching?: boolean;
   /** The load failed: the table is replaced by an ErrorState with a retry button. */
@@ -43,7 +45,7 @@ interface DataTableProps<T> {
   captionId?: string;
 }
 
-const SKELETON_ROWS = 5;
+const DEFAULT_SKELETON_ROWS = 5;
 
 /** The next sort when a header is pressed: ascending first, then flip. */
 function nextSort(key: string, current: string): string {
@@ -91,6 +93,7 @@ export function DataTable<T>({
   sort,
   onSortChange,
   loading = false,
+  skeletonRows = DEFAULT_SKELETON_ROWS,
   fetching = false,
   error = false,
   onRetry,
@@ -144,7 +147,7 @@ export function DataTable<T>({
         </thead>
         <tbody>
           {loading
-            ? Array.from({ length: SKELETON_ROWS }, (_, index) => (
+            ? Array.from({ length: skeletonRows }, (_, index) => (
                 <tr key={index} className="skeleton-row">
                   {columns.map((column) => (
                     <td key={column.key} className={cellClass(column)}>

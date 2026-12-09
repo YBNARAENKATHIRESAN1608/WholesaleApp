@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { AuthImage } from "../../components/AuthImage";
 import { Badge } from "../../components/Badge";
@@ -23,6 +23,7 @@ import {
   type ProductSort,
   type StockFilter,
 } from "./api";
+import { AdjustStockDialog, type StockTarget } from "./AdjustStockDialog";
 import { StockBadge } from "./StockBadge";
 
 const PAGE_SIZE = 25;
@@ -80,6 +81,7 @@ export function ProductsListPage() {
   usePageTitle("Products");
   const [searchParams, setSearchParams] = useSearchParams();
   const params = readParams(searchParams);
+  const [adjusting, setAdjusting] = useState<StockTarget | null>(null);
 
   const query = useQuery({
     queryKey: productKeys.list(params),
@@ -210,6 +212,20 @@ export function ProductsListPage() {
       hideBelow: 1024,
       render: (row) => <CellText>{formatDateTime(row.updated_at)}</CellText>,
     },
+    {
+      key: "actions",
+      header: "Actions",
+      render: (row) => (
+        <Button
+          variant="secondary"
+          className="button-small"
+          aria-label={`Adjust stock for ${row.name}`}
+          onClick={() => setAdjusting({ id: row.id, name: row.name, stock_qty: row.stock_qty })}
+        >
+          Adjust stock
+        </Button>
+      ),
+    },
   ];
 
   const stockHelper =
@@ -307,6 +323,7 @@ export function ProductsListPage() {
         noun={{ one: "product", many: "products" }}
         onPageChange={(next) => update({ page: next === 1 ? null : String(next) })}
       />
+      {adjusting ? <AdjustStockDialog product={adjusting} onClose={() => setAdjusting(null)} /> : null}
     </div>
   );
 }

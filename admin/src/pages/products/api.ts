@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { apiJson } from "../../lib/api";
+import { apiFetch, apiJson } from "../../lib/api";
 import type { Page } from "../members/api";
 
 /*
@@ -89,6 +89,8 @@ export const productKeys = {
   all: ["products"] as const,
   list: (params: ProductListParams) => ["products", params] as const,
   detail: (id: string) => ["product", id] as const,
+  /** Starts with the detail key, so refreshing a product's detail refreshes its history too. */
+  movements: (id: string, page: number) => ["product", id, "movements", page] as const,
 };
 
 const MEDIA_URL = /^\/media\/([0-9a-fA-F-]{8,64})\/(?:thumb|full)$/;
@@ -154,4 +156,87 @@ export function invalidateProducts(client: QueryClient, id?: string): Promise<un
     client.invalidateQueries({ queryKey: productKeys.all }),
     id ? client.invalidateQueries({ queryKey: productKeys.detail(id) }) : Promise.resolve(),
   ]);
+}
+
+// ---------- Stock adjustments and history (Plan 02-13) ----------
+
+export type StockMode = "add" | "remove" | "set";
+export type StockReason = "new_delivery" | "damaged" | "returned" | "count_correction" | "other";
+
+export interface StockAdjustBody {
+  mode: StockMode;
+  quantity: number;
+  reason: StockReason;
+  note?: string;
+}
+
+export interface StockMovementOut {
+  id: string;
+  created_at: string;
+  /** Signed: +50 added, -5 removed. */
+  change: number;
+  stock_after: number;
+  /** One of the five admin reasons, or a system reason such as "seed" or "order_placed". */
+  reason: string;
+  note: string | null;
+  actor_username: string | null;
+}
+
+export interface StockAdjustOut {
+  stock_qty: number;
+  stock_status: StockStatus;
+  movement: StockMovementOut;
+}
+
+export const MOVEMENTS_PAGE_SIZE = 10;
+
+/** The server computes the new count under a row lock; the browser only sends the request (T-02-54). */
+export function adjustStock(id: string, body: StockAdjustBody): Promise<StockAdjustOut> {
+  return apiJson<StockAdjustOut>(`/admin/products/${encodeURIComponent(id)}/stock-adjustments`, send("POST", body));
+}
+
+export function listMovements(id: string, page: number): Promise<Page<StockMovementOut>> {
+  const search = new URLSearchParams({ page: String(page), page_size: String(MOVEMENTS_PAGE_SIZE) });
+  return apiJson<Page<StockMovementOut>>(
+    `/admin/products/${encodeURIComponent(id)}/stock-movements?${search.toString()}`,
+  );
+}
+
+// ---------- Photos (Plan 02-13) ----------
+
+/** The raw file is the request body and the file's own type is the Content-Type (the server checks it again). */
+export async function uploadImage(productId: string, file: File): Promise<ProductImageOut> {
+  const res = await apiFetch(`/admin/products/${encodeURIComponent(productId)}/images`, {
+    method: "POST",
+    headers: { "Content-Type": file.type },
+    body: file,
+  });
+  return (await res.json()) as ProductImageOut;
+}
+
+export async function deleteImage(productId: string, imageId: string): Promise<void> {
+  await apiFetch(`/admin/products/${encodeURIComponent(productId)}/images/${encodeURIComponent(imageId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function reorderImages(productId: string, imageIds: string[]): Promise<ProductImageOut[]> {
+  return apiJson<ProductImageOut[]>(`/admin/products/${encodeURIComponent(productId)}/images/order`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ image_ids: imageIds }),
+  });
+}
+
+/**
+ * Show a changed photo list on the open product without fetching it again. A photo change does not
+ * touch the product's own `updated_at`, so the "changed by someone else" check stays as it was
+ * (T-02-43); the lists are refreshed because they show the first photo.
+ */
+export function setProductImages(client: QueryClient, id: string, images: ProductImageOut[]): Promise<unknown> {
+  const sorted = [...images].sort((a, b) => a.sort_order - b.sort_order);
+  client.setQueryData<ProductDetailAdminOut>(productKeys.detail(id), (old) =>
+    old ? { ...old, images: sorted, thumb_url: sorted[0]?.thumb_url ?? null } : old,
+  );
+  return client.invalidateQueries({ queryKey: productKeys.all });
 }
