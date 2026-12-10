@@ -258,7 +258,7 @@ def write_in_thread(engine, write, results: dict) -> None:
 def test_a_cart_change_during_a_placement_waits_and_is_not_lost(race_engine):
     world = seed_world(race_engine, members=1, stock=120)
     member_id = world.member_ids[0]
-    holder = Session(race_engine)  # stands in for place_order between reading and deleting the lines
+    holder = Session(race_engine)  # place_order between reading the lines and deleting them
     results: dict = {}
     thread = threading.Thread(
         target=write_in_thread,
