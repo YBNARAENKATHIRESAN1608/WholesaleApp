@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 3
 current_phase_name: Member App, Cart, Checkout & Orders
 status: executing
-stopped_at: Completed 03-04-PLAN.md
-last_updated: "2026-12-10T04:21:37.056Z"
+stopped_at: Completed 03-09-PLAN.md
+last_updated: "2026-12-10T04:48:57.912Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 3 execution started
-state_head: c6b79a88bd1c6a1f927c38c4b917e19ceb84e2ed
+state_head: 8cdf9e9eca224dc5032fbcaee6ab720e934f6ff8
 progress:
   total_phases: 5
   completed_phases: 2
   total_plans: 34
-  completed_plans: 25
+  completed_plans: 26
   percent: 40
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-08)
 ## Current Position
 
 Phase: 3 (Member App, Cart, Checkout & Orders) — EXECUTING
-Plan: 9 of 17
+Plan: 10 of 17
 Status: Ready to execute
 Last activity: 2026-12-10 — Phase 3 execution started
 
@@ -82,6 +82,7 @@ Progress: [████░░░░░░] 40%
 | Phase 3 P03 | 40min | 3 tasks | 7 files |
 | Phase 3 P12 | 1 session | 3 tasks | 15 files |
 | Phase 3 P04 | 75min | 3 tasks | 12 files |
+| Phase 3 P09 | 55min | 3 tasks | 15 files |
 
 ## Accumulated Context
 
@@ -143,6 +144,7 @@ Recent decisions affecting current work:
 - [Phase 3]: Root Stack.Protected order is (auth), (app), change-password so members open the app and only needs-password-change lands on the forced screen
 - [Phase 3]: 03-04: a member cancelling their own order sends no push; an admin cancel does
 - [Phase 3]: 03-04: every queued notification runs through run_safely, so nothing a notification raises can surface after a finished order or status change
+- [Phase 3]: 03-09: a 409 invalid_transition locks the status buttons until Reload order succeeds; sign-out clears the query cache a second time once the shell has unmounted
 
 ### Pending Todos
 
@@ -167,6 +169,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-10T04:21:36.116Z
-Stopped at: Completed 03-04-PLAN.md
+Last session: 2026-12-10T04:48:56.865Z
+Stopped at: Completed 03-09-PLAN.md
 Resume file: None

@@ -63,8 +63,8 @@
 - [x] **ORD-02**: A member can see their order history and order details with status and payment status.
 - [x] **ORD-03**: A member can cancel an order while it is still `placed`.
 - [x] **ORD-04**: A member can reorder: the items of a past order are copied into the cart.
-- [ ] **ORD-05**: Admin can list all orders, filter them by status, member and date, open the details, and export them to CSV.
-- [ ] **ORD-06**: Admin can move an order through `placed → confirmed → packed → dispatched → delivered`, or to `cancelled`. Only valid transitions are allowed.
+- [x] **ORD-05**: Admin can list all orders, filter them by status, member and date, open the details, and export them to CSV.
+- [x] **ORD-06**: Admin can move an order through `placed → confirmed → packed → dispatched → delivered`, or to `cancelled`. Only valid transitions are allowed.
 
 ### Payments
 
@@ -90,7 +90,7 @@
 ### Notifications
 
 - [ ] **NTF-01**: A member gets a push notification (through the Expo push service) when their order status changes.
-- [ ] **NTF-02**: The admin gets an email for each new order, and the admin dashboard shows a new-orders counter.
+- [x] **NTF-02**: The admin gets an email for each new order, and the admin dashboard shows a new-orders counter.
 
 ### Admin Panel
 
@@ -186,8 +186,8 @@
 | ORD-02 | Phase 3 | Complete |
 | ORD-03 | Phase 3 | Complete |
 | ORD-04 | Phase 3 | Complete |
-| ORD-05 | Phase 3 | Pending |
-| ORD-06 | Phase 3 | Pending |
+| ORD-05 | Phase 3 | Complete |
+| ORD-06 | Phase 3 | Complete |
 | PAY-01 | Phase 4 | Pending |
 | PAY-02 | Phase 4 | Pending |
 | PAY-03 | Phase 4 | Pending |
@@ -201,7 +201,7 @@
 | PRM-02 | Phase 4 | Pending |
 | PRM-03 | Phase 4 | Pending |
 | NTF-01 | Phase 3 | Pending |
-| NTF-02 | Phase 3 | Pending |
+| NTF-02 | Phase 3 | Complete |
 | ADM-01 | Phase 4 | Pending |
 | ADM-02 | Phase 2 | Complete |
 | ADM-03 | Phase 4 | Pending |
