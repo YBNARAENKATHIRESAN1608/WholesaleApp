@@ -375,6 +375,35 @@ describe("Edit member", () => {
     expect(patch?.body).not.toHaveProperty("username");
   });
 
+  it("saves an account whose stored GSTIN has an old wrong check letter when the GSTIN is unchanged (IN-10)", async () => {
+    const oldBad = "33ABCDE1234F1Z5";
+    const saved = member({ gstin: oldBad, phone: "9840000002", updated_at: "2026-12-09T12:00:00Z" });
+    serve(member({ gstin: oldBad }), { "PATCH /admin/members/m9": () => saved });
+    const user = userEvent.setup();
+    renderRoutes("/members/m9");
+    const phone = await screen.findByLabelText(/^Phone/);
+    await user.clear(phone);
+    await user.type(phone, "9840000002");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(await screen.findByText("Changes saved.")).toBeInTheDocument();
+    expect(screen.queryByText(GSTIN_CHECK_MESSAGE)).not.toBeInTheDocument();
+    expect(calls.find((call) => call.method === "PATCH")?.body).toMatchObject({ gstin: oldBad });
+  });
+
+  it("still checks the check letter when the stored GSTIN is changed", async () => {
+    serve(member({ gstin: "33ABCDE1234F1Z5" }), { "PATCH /admin/members/m9": () => current });
+    const user = userEvent.setup();
+    renderRoutes("/members/m9");
+    const gstin = await screen.findByLabelText(/^GSTIN/);
+    await user.clear(gstin);
+    await user.type(gstin, "33ABCDE1234F1Z6");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(await screen.findByText(GSTIN_CHECK_MESSAGE)).toBeInTheDocument();
+    expect(calls.some((call) => call.method === "PATCH")).toBe(false);
+  });
+
   it("asks before making a member an admin, and does nothing when declined", async () => {
     serve(member(), { "PATCH /admin/members/m9": () => member({ role: "admin" }) });
     const user = userEvent.setup();

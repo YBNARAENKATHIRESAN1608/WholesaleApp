@@ -135,6 +135,15 @@ class MemberUpdateIn(_AccountFields):
     role: Role | None = None
     expected_updated_at: datetime | None = None
 
+    @field_validator("gstin")
+    @classmethod
+    def _gstin_valid(cls, value: str | None, info: ValidationInfo) -> str | None:
+        # The format and the state prefix only. The check digit needs the stored value, so
+        # accounts.update_account checks it, and only for a changed GSTIN (IN-10).
+        if value is None:
+            return None
+        return accounts.normalise_gstin(value, info.data.get("state_code"), check_digit=False)
+
 
 class MemberCreatedOut(BaseModel):
     member: MemberOut

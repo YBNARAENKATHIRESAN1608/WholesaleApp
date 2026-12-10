@@ -138,6 +138,67 @@ def test_update_with_a_wrong_gstin_check_letter_is_refused_with_the_message(
     assert _gstin_messages(response) == [accounts.GSTIN_CHECK_MESSAGE]
 
 
+OLD_BAD_GSTIN = "33ABCDE1234F1Z5"  # saved before the check-digit rule (the right letter is 7)
+
+
+def _member_with_an_old_bad_gstin(make_member, db_session) -> Profile:
+    member = make_member(username="older.member")
+    member.gstin = OLD_BAD_GSTIN
+    member.state_code = "33"
+    db_session.flush()
+    return member
+
+
+def test_a_member_with_an_old_bad_gstin_can_still_be_edited(
+    db_client, admin_headers, make_member, db_session
+):
+    member = _member_with_an_old_bad_gstin(make_member, db_session)
+    # The edit form sends every field, the unchanged GSTIN included (IN-10).
+    response = db_client.patch(
+        f"/admin/members/{member.id}",
+        headers=admin_headers,
+        json={"phone": "9876500000", "state_code": "33", "gstin": OLD_BAD_GSTIN.lower()},
+    )
+    assert response.status_code == 200, response.json()
+    assert response.json()["phone"] == "9876500000"
+    assert response.json()["gstin"] == OLD_BAD_GSTIN
+
+
+def test_an_edit_that_leaves_out_the_gstin_does_not_check_the_stored_one(
+    db_client, admin_headers, make_member, db_session
+):
+    member = _member_with_an_old_bad_gstin(make_member, db_session)
+    response = db_client.patch(
+        f"/admin/members/{member.id}", headers=admin_headers, json={"phone": "9876500001"}
+    )
+    assert response.status_code == 200, response.json()
+
+
+def test_changing_an_old_bad_gstin_to_another_bad_one_is_refused_on_the_field(
+    db_client, admin_headers, make_member, db_session
+):
+    member = _member_with_an_old_bad_gstin(make_member, db_session)
+    response = db_client.patch(
+        f"/admin/members/{member.id}", headers=admin_headers, json={"gstin": "33ABCDE1234F1Z6"}
+    )
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"
+    assert _gstin_messages(response) == [accounts.GSTIN_CHECK_MESSAGE]
+
+
+def test_a_state_change_still_checks_the_stored_gstins_state_digits(
+    db_client, admin_headers, make_member, db_session
+):
+    member = _member_with_an_old_bad_gstin(make_member, db_session)
+    response = db_client.patch(
+        f"/admin/members/{member.id}", headers=admin_headers, json={"state_code": "29"}
+    )
+    assert response.status_code == 422
+    assert _gstin_messages(response) == [
+        "The first two digits of the GSTIN must match the state code"
+    ]
+
+
 def test_only_the_right_last_character_of_a_gstin_is_accepted():
     valid = "33ABCDE1234F1Z7"
     assert accounts.normalise_gstin(valid, "33") == valid

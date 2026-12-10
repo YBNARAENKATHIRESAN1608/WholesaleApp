@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
+from fastapi.exceptions import RequestValidationError
 from sqlalchemy import delete, exists, or_, select, text
 from sqlalchemy.orm import Session
 
@@ -72,19 +73,29 @@ def normalise_phone(value: str) -> str:
     return digits
 
 
-def normalise_gstin(value: str, state_code: str | None = None) -> str:
+def normalise_gstin(value: str, state_code: str | None = None, *, check_digit: bool = True) -> str:
+    """Upper-case and check a GSTIN. ``check_digit=False`` skips only the last-character check,
+    for a stored value nobody changed (IN-10); the format and the state prefix are always checked.
+    """
     gstin = value.strip().upper()
     if not GSTIN_RE.match(gstin):
         raise ValueError("GSTIN must be 15 characters in the standard format")
     if state_code is not None and gstin[:2] != state_code:
         raise ValueError("The first two digits of the GSTIN must match the state code")
-    if not gstin_checksum_ok(gstin):
+    if check_digit and not gstin_checksum_ok(gstin):
         raise ValueError(GSTIN_CHECK_MESSAGE)
     return gstin
 
 
 def _invalid(exc: ValueError) -> ApiError:
     return ApiError(422, str(exc), "validation_error")
+
+
+def _invalid_gstin(exc: ValueError) -> RequestValidationError:
+    """The same field-shaped 422 the request models give, so the edit form marks the GSTIN field."""
+    return RequestValidationError(
+        [{"loc": ("body", "gstin"), "msg": f"Value error, {exc}", "type": "value_error"}]
+    )
 
 
 # ---- pending account requests (Pitfall 8) -----------------------------------------------------
@@ -445,10 +456,19 @@ def update_account(db: Session, actor: Principal, member_id: UUID, data: Any) ->
         state_code = values.get("state_code", target.state_code)
         if "state_code" in values:
             values["state"] = state_name(state_code) if state_code else None
-        gstin = values.get("gstin", target.gstin)
-        if gstin:
-            values["gstin"] = normalise_gstin(gstin, state_code)
-        required = REQUIRED_FOR_MEMBER if role == "member" else ("contact_name",)
+        if "gstin" in values or "state_code" in values:
+            gstin = values.get("gstin", target.gstin)
+            if gstin:
+                # IN-10: the check digit is checked only for a GSTIN that is new or changed, so a
+                # member saved before that rule can still be edited (the phone, say) unchanged.
+                unchanged = gstin.strip().upper() == (target.gstin or "")
+                try:
+                    values["gstin"] = normalise_gstin(
+                        gstin, state_code, check_digit=not unchanged
+                    )
+                except ValueError as exc:
+                    raise _invalid_gstin(exc) from None
+        required =REQUIRED_FOR_MEMBER if role == "member" else ("contact_name",)
         cleared = [name for name in required if name in values and values[name] is None]
         if cleared:
             raise ValueError("Required for this role: " + ", ".join(cleared))
