@@ -20,6 +20,7 @@ import {
 
 import { ApiError, apiJson, onSessionEnded, type SessionEndReason } from "../lib/api";
 import { supabase, toEmail } from "../lib/supabase";
+import { registerForPush, unregisterPush } from "../notifications/register";
 
 export type AuthStatus = "checking" | "signed-out" | "needs-password-change" | "member";
 
@@ -80,6 +81,10 @@ export function registerSessionEndHook(hook: SessionEndHook): () => void {
     endHooks.delete(hook);
   };
 }
+
+// Every session end removes this phone's push token before the local sign-out (D-12, T-03-87).
+// Registered once at module setup; a failure is swallowed by endSession, so it never blocks logging out.
+registerSessionEndHook(unregisterPush);
 
 /** What the server said about the stored session. */
 type Outcome =
@@ -219,6 +224,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       cancelled = true;
     };
   }, [applyOutcome, update]);
+
+  // Push registration (NTF-01): once each time the member is signed in. Fire and forget; it does
+  // nothing in Expo Go and never throws.
+  useEffect(() => {
+    if (state.status === "member") void registerForPush();
+  }, [state.status]);
 
   // Revocation or a failed token refresh inside supabase-js. Scheduled on the next tick because
   // supabase-js must not be called from inside its own event callback.

@@ -15,6 +15,14 @@
     "ios": {
       "bundleIdentifier": "com.wholesaleapp.member"
     },
-    "plugins": ["expo-router"]
+    "plugins": [
+      "expo-router",
+      [
+        "expo-notifications",
+        {
+          "color": "#f26a1b"
+        }
+      ]
+    ]
   }
 }
