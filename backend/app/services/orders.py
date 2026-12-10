@@ -1,0 +1,304 @@
+"""Member orders: placement, history, detail and cancel (ORD-01..ORD-03, STK-03).
+
+Placement is one transaction (D-06). Locks are always taken in the same order, so two requests
+can never deadlock: the member's cart row, then the products in id order, then the number
+counter row. Cancel locks the order row, then the products in id order. Prices, totals and the
+delivery snapshot come only from rows read under those locks, never from the client (SEC-04).
+"""
+
+from __future__ import annotations
+
+import re
+from decimal import Decimal
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import delete, select, text
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import Session
+
+from app.core.errors import ApiError
+from app.models import Cart, CartItem, Order, OrderItem, Product, Profile, StockMovement
+from app.services import audit, cart, catalogue, money, numbering, order_states
+from app.services.catalogue import now_utc
+from app.services.profiles import Principal
+
+LOCK_TIMEOUT = "5s"
+LOCK_NOT_AVAILABLE = "55P03"  # Postgres: lock_not_available (lock_timeout reached)
+IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9-]{8,64}$")
+
+
+def _busy() -> ApiError:
+    return ApiError(503, "The shop is busy, try again", "busy_try_again")
+
+
+def _set_lock_timeout(db: Session) -> None:
+    db.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'"))
+
+
+def _is_lock_timeout(exc: OperationalError) -> bool:
+    return getattr(exc.orig, "sqlstate", None) == LOCK_NOT_AVAILABLE
+
+
+def _lock_products(db: Session, product_ids: list[UUID]) -> dict[UUID, Product]:
+    """The products, locked ``FOR UPDATE`` in id order and re-read fresh after any wait."""
+    rows = db.scalars(
+        select(Product)
+        .where(Product.id.in_(product_ids))
+        .order_by(Product.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return {product.id: product for product in rows}
+
+
+# ---- placement ----------------------------------------------------------------------------------
+
+
+def place_order(
+    db: Session,
+    principal: Principal,
+    *,
+    delivery_address: str | None,
+    notes: str | None,
+    idempotency_key: str | None,
+) -> tuple[Order, bool]:
+    """Turn the member's cart into an order. Returns ``(order, created)``.
+
+    ``created`` is False when ``idempotency_key`` already placed an order for this member: that
+    order is returned unchanged (a retry after a lost response).
+    """
+    try:
+        return _place_order(
+            db,
+            principal,
+            delivery_address=delivery_address,
+            notes=notes,
+            idempotency_key=idempotency_key,
+        )
+    except OperationalError as exc:
+        if not _is_lock_timeout(exc):
+            raise
+        db.rollback()
+        raise _busy() from None
+
+
+def _place_order(
+    db: Session,
+    principal: Principal,
+    *,
+    delivery_address: str | None,
+    notes: str | None,
+    idempotency_key: str | None,
+) -> tuple[Order, bool]:
+    member_id = principal.user_id
+    _set_lock_timeout(db)
+
+    # 1. The cart row serialises a double tap: the second request finds the order (same key) or an
+    #    empty cart.
+    cart.get_or_create_cart(db, member_id)
+    cart_row = db.execute(
+        select(Cart)
+        .where(Cart.member_id == member_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one()
+
+    if idempotency_key:
+        existing = db.execute(
+            select(Order).where(
+                Order.member_id == member_id, Order.idempotency_key == idempotency_key
+            )
+        ).scalar_one_or_none()
+        if existing is not None:
+            return existing, False
+
+    lines = list(
+        db.execute(
+            select(CartItem.product_id, CartItem.quantity).where(CartItem.cart_id == cart_row.id)
+        )
+    )
+    if not lines:
+        raise ApiError(409, "Your cart is empty", "cart_empty")
+
+    profile = db.get(Profile, member_id)
+    profile_address = (profile.address if profile else None) or ""
+    address = (delivery_address or "").strip() or profile_address.strip()
+    if not address:
+        raise ApiError(422, "Enter a delivery address", "address_required")
+
+    # 2. Products locked in id order; every value below is read after the lock.
+    quantities = {product_id: quantity for product_id, quantity in lines}
+    products = _lock_products(db, sorted(quantities))
+    visible = {
+        row[0].id
+        for row in db.execute(
+            catalogue.member_visible_products().where(Product.id.in_(list(quantities)))
+        )
+    }
+
+    problems: list[dict[str, str]] = []
+    for product_id in sorted(quantities):
+        reason = _line_problem(
+            products.get(product_id), product_id in visible, quantities[product_id]
+        )
+        if reason is not None:
+            problems.append({"product_id": str(product_id), "reason": reason})
+    if problems:
+        # Reasons are codes only: the exact stock number never leaves the server (T-03-13).
+        raise ApiError(
+            409,
+            "Some items in your cart can no longer be ordered",
+            "cart_invalid",
+            extra={"items": problems},
+        )
+
+    # 3. Stock down, one ledger row per line.
+    placed_at = now_utc()
+    start_year, _ = numbering.financial_year(placed_at)
+    seq = numbering.next_number(db, "order", placed_at)
+
+    amounts: dict[UUID, tuple[Decimal, Decimal, Decimal]] = {}
+    for product_id, quantity in quantities.items():
+        product = products[product_id]
+        amounts[product_id] = money.line_amounts(product.price, quantity, product.gst_rate)
+    zero = Decimal("0.00")
+    order = Order(
+        order_no=numbering.format_order_no(start_year, seq),
+        member_id=member_id,
+        status="placed",
+        payment_method="online",
+        payment_status="pending",
+        subtotal=sum((a[0] for a in amounts.values()), zero),
+        gst_total=sum((a[1] for a in amounts.values()), zero),
+        total=sum((a[2] for a in amounts.values()), zero),
+        delivery_address=address,
+        buyer_state_code=profile.state_code if profile else None,
+        notes=(notes or "").strip() or None,
+        placed_at=placed_at,
+        idempotency_key=idempotency_key or None,
+    )
+    db.add(order)
+    db.flush()  # the order id, for the lines and the ledger rows
+
+    for product_id in sorted(quantities):
+        product = products[product_id]
+        quantity = quantities[product_id]
+        subtotal, gst, total = amounts[product_id]
+        product.stock_qty = product.stock_qty - quantity
+        db.add(
+            StockMovement(
+                product_id=product.id,
+                change=-quantity,
+                stock_after=product.stock_qty,
+                reason="order_placed",
+                order_id=order.id,
+                actor_id=member_id,
+                created_at=placed_at,
+            )
+        )
+        db.add(
+            OrderItem(
+                order_id=order.id,
+                product_id=product.id,
+                sku=product.sku,
+                product_name=product.name,
+                unit=product.unit,
+                hsn_code=product.hsn_code,
+                unit_price=product.price,
+                quantity=quantity,
+                gst_rate=product.gst_rate,
+                line_subtotal=subtotal,
+                line_gst=gst,
+                line_total=total,
+            )
+        )
+
+    # 4. The cart is spent; one commit makes everything (and the audit row) atomic.
+    db.execute(delete(CartItem).where(CartItem.cart_id == cart_row.id))
+    audit.record(
+        db,
+        member_id,
+        "order.place",
+        "order",
+        str(order.id),
+        {"order_no": order.order_no, "total": order.total, "items": len(quantities)},
+    )
+    db.commit()
+    db.refresh(order)
+    return order, True
+
+
+def _line_problem(product: Product | None, visible: bool, quantity: int) -> str | None:
+    """The first reason this cart line cannot be ordered, in the same order the cart reports."""
+    if product is None or not visible:
+        return "unavailable"
+    if product.stock_qty < product.moq:
+        return "out_of_stock"
+    problem = cart.valid_quantity(quantity, product.moq, product.qty_step)
+    if problem is not None:
+        return problem
+    if quantity > product.stock_qty:
+        return "insufficient_stock"
+    return None
+
+
+# ---- reading ------------------------------------------------------------------------------------
+
+
+def get_member_order(db: Session, member_id: UUID, order_id: UUID) -> Order:
+    """The caller's own order; someone else's, or an unknown id, is a plain 404 (D-10)."""
+    order = db.execute(
+        select(Order).where(Order.id == order_id, Order.member_id == member_id)
+    ).scalar_one_or_none()
+    if order is None:
+        raise ApiError(404, "Not found", "not_found")
+    return order
+
+
+def order_out(db: Session, order: Order) -> dict[str, Any]:
+    """The order and its snapshot lines as one plain dict, for the response model."""
+    items = list(
+        db.scalars(
+            select(OrderItem)
+            .where(OrderItem.order_id == order.id)
+            .order_by(OrderItem.product_name, OrderItem.id)
+        )
+    )
+    return {
+        "id": order.id,
+        "order_no": order.order_no,
+        "status": order.status,
+        "payment_method": order.payment_method,
+        "payment_status": order.payment_status,
+        "subtotal": order.subtotal,
+        "gst_total": order.gst_total,
+        "total": order.total,
+        "delivery_address": order.delivery_address,
+        "notes": order.notes,
+        "buyer_state_code": order.buyer_state_code,
+        "item_count": len(items),
+        "placed_at": order.placed_at,
+        "confirmed_at": order.confirmed_at,
+        "packed_at": order.packed_at,
+        "dispatched_at": order.dispatched_at,
+        "delivered_at": order.delivered_at,
+        "cancelled_at": order.cancelled_at,
+        "can_cancel": bool(order_states.allowed_next(order.status, as_admin=False)),
+        "items": [
+            {
+                "product_id": item.product_id,
+                "sku": item.sku,
+                "product_name": item.product_name,
+                "unit": item.unit,
+                "hsn_code": item.hsn_code,
+                "unit_price": item.unit_price,
+                "quantity": item.quantity,
+                "gst_rate": item.gst_rate,
+                "line_subtotal": item.line_subtotal,
+                "line_gst": item.line_gst,
+                "line_total": item.line_total,
+            }
+            for item in items
+        ],
+    }

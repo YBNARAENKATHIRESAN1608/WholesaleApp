@@ -36,6 +36,7 @@ from app.routers import (
     health,
     me,
     media,
+    orders,
     webhooks,
 )
 from app.services.auth_admin import AuthAdmin, build_auth_admin
@@ -105,6 +106,7 @@ def create_app(
     protected.include_router(catalogue.router)  # member routes: get_current_user only
     protected.include_router(media.router)  # any signed-in user; members see visible products only
     protected.include_router(cart.router, dependencies=[Depends(require_member)])  # members only
+    protected.include_router(orders.router, dependencies=[Depends(require_member)])  # members only
     app.include_router(protected)
 
     # Authenticated, but allowed while a temporary password is still in place.
