@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import uuid
+from decimal import Decimal
 
 import jwt
 import pytest
@@ -19,7 +20,7 @@ from app.core.config import Settings
 from app.core.db import get_db, make_engine
 from app.core.tokens import StaticJWKSProvider, TokenVerifier, mint_local_token
 from app.main import create_app
-from app.models import Profile
+from app.models import Category, Product, Profile
 from app.services.auth_admin import LocalAuthAdmin
 from tests import dbutil
 
@@ -185,5 +186,68 @@ def make_profile(db_session):
         db_session.add(profile)
         db_session.flush()
         return profile
+
+    return _make
+
+
+@pytest.fixture
+def make_member(make_profile):
+    """A member profile with valid business fields (Tamil Nadu, state code 33)."""
+
+    def _make(**fields) -> Profile:
+        fields.setdefault("role", "member")
+        fields.setdefault("business_name", "Test Traders")
+        fields.setdefault("contact_name", "Test Owner")
+        fields.setdefault("phone", "9876543210")
+        fields.setdefault("address", "1 Test Street, Chennai")
+        fields.setdefault("state", "Tamil Nadu")
+        fields.setdefault("state_code", "33")
+        return make_profile(**fields)
+
+    return _make
+
+
+@pytest.fixture
+def member_headers(make_token):
+    """Authorization headers for a profile (a fresh token each call)."""
+
+    def _headers(profile: Profile) -> dict:
+        return {"Authorization": f"Bearer {make_token(profile.id)}"}
+
+    return _headers
+
+
+@pytest.fixture
+def make_product(db_session):
+    """A product in an active leaf category (one active parent + leaf pair per test)."""
+    leaf: list[Category] = []
+
+    def _leaf() -> Category:
+        if not leaf:
+            suffix = uuid.uuid4().hex[:8]
+            parent = Category(slug=f"parent-{suffix}", name=f"Parent {suffix}")
+            db_session.add(parent)
+            db_session.flush()
+            child = Category(slug=f"leaf-{suffix}", name=f"Leaf {suffix}", parent_id=parent.id)
+            db_session.add(child)
+            db_session.flush()
+            leaf.append(child)
+        return leaf[0]
+
+    def _make(**fields) -> Product:
+        suffix = uuid.uuid4().hex[:8].upper()
+        fields.setdefault("category_id", _leaf().id)
+        fields.setdefault("sku", f"SKU-{suffix}")
+        fields.setdefault("name", f"Product {suffix}")
+        fields.setdefault("price", Decimal("100.00"))
+        fields.setdefault("gst_rate", Decimal("5.00"))
+        fields.setdefault("moq", 12)
+        fields.setdefault("qty_step", 12)
+        fields.setdefault("stock_qty", 120)
+        product = Product(**fields)
+        db_session.add(product)
+        db_session.flush()
+        db_session.refresh(product)  # the values exactly as the database stores them
+        return product
 
     return _make

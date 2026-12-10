@@ -68,8 +68,21 @@ class Order(TimestampMixin, Base):
         CheckConstraint("subtotal >= 0", name="ck_orders_subtotal_non_negative"),
         CheckConstraint("gst_total >= 0", name="ck_orders_gst_total_non_negative"),
         CheckConstraint("total >= 0", name="ck_orders_total_non_negative"),
+        CheckConstraint(
+            "idempotency_key IS NULL OR length(idempotency_key) BETWEEN 8 AND 64",
+            name="ck_orders_idempotency_key_length",
+        ),
         Index("ix_orders_member_created", "member_id", "created_at"),
         Index("ix_orders_status", "status"),
+        Index("ix_orders_placed_at", "placed_at"),
+        # One order per (member, key): a retried "place order" finds the first one (D-21).
+        Index(
+            "uq_orders_member_idempotency_key",
+            "member_id",
+            "idempotency_key",
+            unique=True,
+            postgresql_where=text("idempotency_key IS NOT NULL"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -90,6 +103,11 @@ class Order(TimestampMixin, Base):
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    packed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    idempotency_key: Mapped[str | None] = mapped_column(Text)
 
 
 class OrderItem(TimestampMixin, Base):
@@ -204,3 +222,19 @@ class StockMovement(TimestampMixin, Base):
         Uuid, ForeignKey("profiles.id", ondelete="SET NULL")
     )
     note: Mapped[str | None] = mapped_column(Text)
+
+
+class NumberCounter(TimestampMixin, Base):
+    """The last number issued per (kind, financial year): order and invoice numbers (D-24)."""
+
+    __tablename__ = "number_counters"
+    __table_args__ = (
+        CheckConstraint("kind IN ('order', 'invoice')", name="ck_number_counters_kind"),
+        CheckConstraint("last_seq > 0", name="ck_number_counters_last_seq_positive"),
+        UniqueConstraint("kind", "financial_year", name="uq_number_counters_kind_financial_year"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    financial_year: Mapped[str] = mapped_column(String(7), nullable=False)  # e.g. 2026-27
+    last_seq: Mapped[int] = mapped_column(Integer, nullable=False)

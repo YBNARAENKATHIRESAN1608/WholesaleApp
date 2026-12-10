@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from slowapi.errors import RateLimitExceeded
 from sqlalchemy.orm import sessionmaker
 
-from app.core.auth import get_current_user, require_admin
+from app.core.auth import get_current_user, require_admin, require_member
 from app.core.config import Settings, get_settings
 from app.core.db import make_engine
 from app.core.errors import UnhandledErrorMiddleware, register_error_handlers
@@ -31,6 +31,7 @@ from app.routers import (
     admin_images,
     admin_members,
     admin_settings,
+    cart,
     catalogue,
     health,
     me,
@@ -103,6 +104,7 @@ def create_app(
     protected.include_router(me.router)
     protected.include_router(catalogue.router)  # member routes: get_current_user only
     protected.include_router(media.router)  # any signed-in user; members see visible products only
+    protected.include_router(cart.router, dependencies=[Depends(require_member)])  # members only
     app.include_router(protected)
 
     # Authenticated, but allowed while a temporary password is still in place.
