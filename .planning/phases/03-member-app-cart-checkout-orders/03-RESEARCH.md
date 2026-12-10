@@ -641,19 +641,29 @@ Reuse `is_public_key` (move it to a shared module so both scripts import it), re
 | A11 | Edge-to-edge insets behave as described for SDK 58 | Pattern 11 | Header/bars overlap on some phones; fix with insets |
 | A12 | Gmail app password and Brevo free limits are as third-party guides state | Pattern 7 | Owner picks the other provider; code is provider-agnostic |
 
-## Open Questions
+## Open Questions (RESOLVED)
+
+All eight questions were resolved by the orchestrator under the owner-approved autonomy rules on 2026-12-10 (03-CONTEXT.md D-16..D-24); each item ends with its RESOLVED line.
 
 1. **Which SDK does the owner's Expo Go support?**
    - Known: SDK 58 is `latest` on npm and listed as "SDK 58 (latest)" on expo.dev/go; Play/App Store release was "next few weeks" as of 2026-10-21.
    - Unclear: whether the Play Store version is 58 today.
    - Recommendation: Wave 0 check; default to SDK 58, switch to the 57 fallback pins if it fails. Move to a dev build before SDK 59.
+   - RESOLVED: D-16 — target Expo SDK 57 with the fallback pins (SDK 58 Expo Go was not yet in the Play Store); the SDK upgrade with the dev build is a Phase 4 task.
 2. **Does Android Expo Go now require an Expo login?** Docs say Android is unaffected "currently". Recommendation: proceed without; ask the owner for a free account only if the app refuses to open.
+   - RESOLVED: D-17 — all push code is guarded with isRunningInExpoGo() and a lazy import; an Android Expo Go login, if it is ever required, becomes an owner action (free Expo account), not a blocker.
 3. **Quantity rule when MOQ is not a multiple of the step.** Recommendation: the prototype rule (A3); optionally add an admin product-form warning in a later phase.
+   - RESOLVED: D-20 — a valid quantity is moq + k x qty_step (k >= 0), never above the available stock.
 4. **Android package id and app name.** Needed in `app.json` now and not changeable after the first store upload. Recommendation: provisional `in.wholesale.retailer`-style id chosen by the owner before Phase 5; use a placeholder in Phase 3 and list it in Owner Actions.
+   - RESOLVED: D-24 — placeholder name "Wholesale" and Android package id `com.wholesaleapp.member`; the owner chooses the real name and logo later.
 5. **Order timeline source:** columns (recommended) versus an events table.
+   - RESOLVED: D-21 — `confirmed_at`, `packed_at`, `dispatched_at`, `delivered_at` columns on `orders` (plus the existing `cancelled_at`), numbers from a `number_counters` table, `orders.idempotency_key`; all in migration 0004.
 6. **Live `ramesh` GSTIN fix:** guarded script (recommended, audited, refuses unless the old value matches) versus manual admin edit.
+   - RESOLVED: D-23 — a guarded, idempotent one-off script with an audit row, run once between check_supabase runs.
 7. **Who is the e-mail "From"?** Gmail forces the Gmail address; Brevo needs a verified sender. Owner decision.
+   - RESOLVED: D-24 — the From address is the SMTP account's own address, set in backend/.env when the owner provides it.
 8. **`profiles.email`:** not stored anywhere after approval (the acceptance e-mail uses the request row). Optional nullable column in 0004 if future order e-mails to retailers are wanted; not required for Phase 3.
+   - RESOLVED: D-24 — a nullable `profiles.email` column in 0004, filled from the request, so the acceptance e-mail can be sent.
 
 ## Environment Availability
 

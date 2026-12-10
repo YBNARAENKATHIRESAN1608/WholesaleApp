@@ -26,7 +26,7 @@ All analog paths below were verified as git-tracked (`git ls-files`). No gitigno
 | `backend/app/services/cart.py` | service | CRUD | `services/stock.py` + `services/catalogue.py` (`member_visible_products`) | role-match |
 | `backend/app/services/orders.py` (place, cancel, transition, numbering) | service | CRUD, transactional | `services/stock.py::adjust_stock` | exact (lock + ledger + audit + commit) |
 | `backend/app/services/account_requests.py` | service | CRUD + external call | `services/accounts.py::create_account` | exact |
-| `backend/app/services/notify.py` (Expo push, SMTP e-mail, no-op) | service | event-driven | none (see No Analog); error style from `auth_admin.py` | none |
+| `backend/app/services/notifications.py` (Expo push, SMTP e-mail, no-op) | service | event-driven | none (see No Analog); error style from `auth_admin.py` | none |
 | `backend/app/services/orders_csv.py` | service | file-I/O | `services/csv_products.py::_safe` / `export_products_csv` | exact |
 | `backend/app/core/ratelimit.py` (add AccountRequestRateLimiter) | middleware | request-response | same file (`PasswordRateLimiter`, `enforce_password_rate_limit`) | exact |
 | `backend/scripts/write_mobile_env.py` | utility script | file-I/O | `backend/scripts/write_admin_env.py` | exact |
@@ -145,7 +145,7 @@ Use `reason="order_placed"` / `"order_cancelled"` (allowed in `ck_stock_movement
 
 **Order number:** `ORD/YY-YY/NNNNN` from `number_counters` upsert (`INSERT ... ON CONFLICT (key) DO UPDATE SET value = number_counters.value + 1 RETURNING value`), financial year from `Asia/Kolkata` (IST constant exists in `routers/admin_csv.py` line 28: `timezone(timedelta(hours=5, minutes=30))`).
 
-**Post-commit side effects** (D-11, D-12): call `notify.*` after `db.commit()` inside try/except that logs the exception class only (matches `accounts.create_account` line 184 logging style and `ratelimit.py` line 176 "class name only").
+**Post-commit side effects** (D-11, D-12): call `notifications.*` after `db.commit()` inside try/except that logs the exception class only (matches `accounts.create_account` line 184 logging style and `ratelimit.py` line 176 "class name only").
 
 ---
 
@@ -428,7 +428,7 @@ Backend: `tests/conftest.py` fixtures, `@pytest.mark.db`, test_ schema. Admin: `
 
 | File | Role | Data Flow | Reason |
 |---|---|---|---|
-| `backend/app/services/notify.py` (Expo push HTTP, SMTP e-mail) | service | event-driven | No outbound notification code exists. Use `httpx.Client` as in `services/auth_admin.py::SupabaseAuthAdmin` (timeouts, `_safe_message`, never include secrets in errors) and `smtplib` from stdlib (no new package). Build a `Protocol` + `build_*` factory like `AuthAdmin`/`build_auth_admin` (auth_admin.py 52, 452) with a no-op implementation and a fake in `tests/fakes.py`. |
+| `backend/app/services/notifications.py` (Expo push HTTP, SMTP e-mail) | service | event-driven | No outbound notification code exists. Use `httpx.Client` as in `services/auth_admin.py::SupabaseAuthAdmin` (timeouts, `_safe_message`, never include secrets in errors) and `smtplib` from stdlib (no new package). Build a `Protocol` + `build_*` factory like `AuthAdmin`/`build_auth_admin` (auth_admin.py 52, 452) with a no-op implementation and a fake in `tests/fakes.py`. |
 | `mobile/app/(tabs)/*` screens, cart bar, product detail | screen | CRUD | No React Native code exists. Visual source: `docs/prototypes/WholesaleApp_Prototype_v5.html` and `03-UI-SPEC.md`; data shapes from `backend/app/routers/catalogue.py` (`ProductCard`, `ProductDetail`, `CategoryNode`). |
 | `mobile/` Expo Router layout, SecureStore chunk adapter, push-token registration | config/provider | event-driven | New stack; follow `03-RESEARCH.md`. |
 | `mobile` test setup (jest-expo, RN Testing Library) | test | - | Admin uses Vitest/jsdom; only the `mockApi` idea ports. |
