@@ -347,7 +347,9 @@ export default function RequestAccountScreen() {
         } else {
           setFormError(MESSAGES.checkFields);
         }
-      } else if (error instanceof ApiError && error.status === 503) {
+      } else if (error instanceof ApiError && error.status === 503 && error.code === "requests_closed") {
+        // Only the queue being full is "requests closed"; any other 503 (a busy database, the rate
+        // limiter's store, a proxy) falls through to the generic server message below (IN-09).
         setFormError(MESSAGES.closed);
       } else if (error instanceof ApiError && error.status === 429) {
         setFormError(MESSAGES.tooMany);

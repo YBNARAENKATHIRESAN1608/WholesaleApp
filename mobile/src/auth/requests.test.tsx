@@ -368,7 +368,7 @@ describe("Request an account: what the server refuses", () => {
     const message = "Choose a stronger password: at least 10 characters, not easy to guess.";
     await submitWith(422, { detail: message, code: "weak_password", fields: { password: message } });
     expect(screen.getByText(message)).toBeTruthy();
-    expect(screen.queryByText("Something went wrong on our side. Nothing was changed.")).toBeNull();
+    expect(screen.queryByText(/Something went wrong on our side/)).toBeNull();
     expect(screen.queryByTestId("callout")).toBeNull();
     expectValuesKept();
   });
@@ -377,6 +377,17 @@ describe("Request an account: what the server refuses", () => {
     await submitWith(503, { detail: "Requests are closed", code: "requests_closed" });
     expect(screen.getByText("We cannot take new requests right now. Please call the shop.")).toBeTruthy();
     expect(screen.getByTestId("callout")).toBeTruthy();
+    expectValuesKept();
+  });
+
+  it.each([
+    [{ detail: "Database not configured", code: "db_unavailable" }],
+    [{ detail: "Rate limiting unavailable", code: "rate_limit_unavailable" }],
+    ["<html>proxy error</html>"],
+  ])("any other 503 shows the server message, not requests-closed (IN-09): %j", async (body) => {
+    await submitWith(503, body);
+    expect(screen.queryByText("We cannot take new requests right now. Please call the shop.")).toBeNull();
+    expect(screen.getByText("Something went wrong on our side. Nothing was changed. Try again in a moment.")).toBeTruthy();
     expectValuesKept();
   });
 
