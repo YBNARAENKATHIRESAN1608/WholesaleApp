@@ -33,6 +33,8 @@ export interface AccountRequestOut extends AccountRequestRow {
   state_code: string;
   reject_reason: string | null;
   decided_by_username: string | null;
+  /** Plain warnings: the same mobile, e-mail or GSTIN is already used by a member or another request. */
+  possible_duplicates: string[];
 }
 
 export interface ApproveOut {

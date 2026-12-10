@@ -26,7 +26,13 @@ def valid_body(**overrides) -> dict:
         "phone": "+91 98765 43210",
         "email": "lakshmi@gmail.com",
         "gstin": GSTIN,
-        "address": "12 Market Street, Chennai 600001",
+        "gst_registered": True,
+        "address_line1": "12 Market Street",
+        "area": "T Nagar",
+        "city": "Chennai",
+        "district": "Chennai",
+        "pincode": "600017",
+        "privacy_accepted": True,
         "state_code": "33",
         "username": "lakshmi.stores",
         "password": PASSWORD,
@@ -356,7 +362,7 @@ def three_requests(client, admin_headers, db_session):
     """oldest: approved, middle: rejected, newest: pending (plus a second pending, newer)."""
     submit(client, username="first.shop", business_name="Alpha Traders", contact_name="Asha",
            email="asha@gmail.com")
-    submit(client, username="second.shop", business_name="Beta 100% Stores", contact_name="Bala",
+    submit(client, username="second.shop", business_name="Beta Stores", contact_name="Bala",
            email="bala@gmail.com")
     submit(client, username="third.shop", business_name="Gamma Mart", contact_name="Gita",
            email="gita@gmail.com")
@@ -366,6 +372,9 @@ def three_requests(client, admin_headers, db_session):
         name: request_id_for(db_session, f"{name}.shop")
         for name in ("first", "second", "third", "fourth")
     }
+    # A name with a literal percent sign (kept from older data) for the search-escaping test.
+    db_session.get(AccountRequest, ids["second"]).business_name = "Beta 100% Stores"
+    db_session.flush()
     for minutes_ago, name in ((40, "first"), (30, "second"), (20, "third"), (10, "fourth")):
         _backdate(db_session, ids[name], minutes_ago)
     assert approve(client, admin_headers, ids["first"]).status_code == 200
@@ -457,7 +466,7 @@ def test_the_detail_has_every_field_and_no_secret(
     assert response.status_code == 200
     body = response.json()
     assert body["gstin"] == GSTIN
-    assert body["address"] == "12 Market Street, Chennai 600001"
+    assert body["address"] == "12 Market Street, T Nagar, Chennai, Tamil Nadu - 600017"
     assert body["state"] == "Tamil Nadu"
     assert body["state_code"] == "33"
     assert body["reject_reason"] == REASON
@@ -511,3 +520,27 @@ def test_the_not_pending_answer_has_a_plain_message(client, admin_headers, db_se
         "detail": "This request has already been decided",
         "code": "not_pending",
     }
+
+
+def test_the_detail_warns_about_a_mobile_email_or_gstin_already_in_use(
+    client, admin_headers, three_requests
+):
+    # All four fixture requests share one mobile and GSTIN; first.shop was accepted (a member),
+    # third.shop is still waiting. Different e-mails, so no e-mail warning.
+    body = client.get(
+        f"/admin/account-requests/{three_requests['fourth']}", headers=admin_headers
+    ).json()
+
+    assert body["possible_duplicates"] == [
+        "Same mobile number as member first.shop.",
+        "Same mobile number as another waiting request (third.shop).",
+        "Same GSTIN as member first.shop.",
+        "Same GSTIN as another waiting request (third.shop).",
+    ]
+
+
+def test_a_request_with_nothing_in_common_has_no_warning(client, admin_headers, db_session):
+    submit(client)
+    request_id = request_id_for(db_session, "lakshmi.stores")
+    body = client.get(f"/admin/account-requests/{request_id}", headers=admin_headers).json()
+    assert body["possible_duplicates"] == []

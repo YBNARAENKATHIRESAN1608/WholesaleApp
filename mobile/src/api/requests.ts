@@ -20,15 +20,23 @@ export interface SavedRequestForm {
   contact_name: string;
   phone: string;
   email: string;
+  gst_registered: boolean;
   gstin: string | null;
-  address: string;
+  address_line1: string;
+  address_line2: string | null;
+  area: string;
+  city: string;
+  district: string;
   state_code: string;
+  pincode: string;
   username: string;
 }
 
-/** The body of POST /account-requests: the saved fields, the password, and the honeypot. */
+/** The body of POST /account-requests: the saved fields, the password, the privacy tick, and the honeypot. */
 export interface RequestSubmission extends SavedRequestForm {
   password: string;
+  /** Always true: the form will not send until the privacy box is ticked. */
+  privacy_accepted: true;
   /** Honeypot. People never fill it in, so the app always sends "". */
   website: string;
 }
@@ -79,16 +87,26 @@ export async function getSavedForm(): Promise<SavedRequestForm | null> {
   try {
     const raw = await chunkedSecureStorage.getItem(FORM_KEY);
     if (!raw) return null;
-    const value = JSON.parse(raw) as Partial<Record<keyof SavedRequestForm, unknown>>;
-    const text = (field: keyof SavedRequestForm): string => (typeof value[field] === "string" ? (value[field] as string) : "");
+    // "address" is the one-line address an older app version saved; it seeds the first line.
+    const value = JSON.parse(raw) as Partial<Record<keyof SavedRequestForm | "address", unknown>>;
+    const text = (field: keyof SavedRequestForm | "address"): string =>
+      typeof value[field] === "string" ? (value[field] as string) : "";
+    const gstin = typeof value.gstin === "string" && value.gstin !== "" ? value.gstin : null;
+    const line2 = text("address_line2");
     return {
       business_name: text("business_name"),
       contact_name: text("contact_name"),
       phone: text("phone"),
       email: text("email"),
-      gstin: typeof value.gstin === "string" && value.gstin !== "" ? value.gstin : null,
-      address: text("address"),
+      gst_registered: typeof value.gst_registered === "boolean" ? value.gst_registered : gstin !== null,
+      gstin,
+      address_line1: text("address_line1") || text("address").slice(0, 150),
+      address_line2: line2 === "" ? null : line2,
+      area: text("area"),
+      city: text("city"),
+      district: text("district"),
       state_code: text("state_code"),
+      pincode: text("pincode"),
       username: text("username"),
     };
   } catch {
@@ -125,11 +143,18 @@ export async function submitRequest(form: RequestSubmission, idempotencyKey: str
         contact_name: form.contact_name,
         phone: form.phone,
         email: form.email,
+        gst_registered: form.gst_registered,
         gstin: form.gstin,
-        address: form.address,
+        address_line1: form.address_line1,
+        address_line2: form.address_line2,
+        area: form.area,
+        city: form.city,
+        district: form.district,
         state_code: form.state_code,
+        pincode: form.pincode,
         username: form.username,
         password: form.password,
+        privacy_accepted: form.privacy_accepted,
         website: form.website,
       }),
     },
@@ -145,9 +170,15 @@ export async function submitRequest(form: RequestSubmission, idempotencyKey: str
     contact_name: form.contact_name,
     phone: form.phone,
     email: form.email,
+    gst_registered: form.gst_registered,
     gstin: form.gstin,
-    address: form.address,
+    address_line1: form.address_line1,
+    address_line2: form.address_line2,
+    area: form.area,
+    city: form.city,
+    district: form.district,
     state_code: form.state_code,
+    pincode: form.pincode,
     username: form.username,
   };
   await chunkedSecureStorage.setItem(FORM_KEY, JSON.stringify(saved));

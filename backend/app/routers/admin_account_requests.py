@@ -13,6 +13,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.auth import require_admin
@@ -48,6 +49,8 @@ class AccountRequestOut(AccountRequestRow):
     state_code: str
     reject_reason: str | None
     decided_by_username: str | None
+    # Plain sentences for the owner: the same mobile, e-mail or GSTIN already used elsewhere.
+    possible_duplicates: list[str]
 
 
 class ApproveOut(BaseModel):
@@ -83,6 +86,50 @@ def _row(row: AccountRequest) -> AccountRequestRow:
     )
 
 
+_DUPLICATE_FIELDS = (("phone", "mobile number"), ("email", "e-mail"), ("gstin", "GSTIN"))
+
+
+def _possible_duplicates(db: Session, row: AccountRequest) -> list[str]:
+    """Members and other pending requests that share this request's mobile, e-mail or GSTIN.
+
+    A warning only: one shop can have two branches, so the owner decides.
+    """
+    # Profiles that only exist because of an undecided request are not members yet.
+    request_users = select(AccountRequest.user_id).where(
+        AccountRequest.status != "approved", AccountRequest.user_id.is_not(None)
+    )
+    found: list[str] = []
+    for field, label in _DUPLICATE_FIELDS:
+        value = getattr(row, field)
+        if not value:
+            continue
+        members = db.scalars(
+            select(Profile.username)
+            .where(
+                getattr(Profile, field) == value,
+                Profile.role == "member",
+                Profile.id.not_in(request_users),
+            )
+            .order_by(Profile.username)
+            .limit(5)
+        ).all()
+        found.extend(f"Same {label} as member {username}." for username in members)
+        others = db.scalars(
+            select(AccountRequest.username)
+            .where(
+                getattr(AccountRequest, field) == value,
+                AccountRequest.status == "pending",
+                AccountRequest.id != row.id,
+            )
+            .order_by(AccountRequest.username)
+            .limit(5)
+        ).all()
+        found.extend(
+            f"Same {label} as another waiting request ({username})." for username in others
+        )
+    return found
+
+
 def _out(db: Session, row: AccountRequest) -> AccountRequestOut:
     decider = db.get(Profile, row.decided_by) if row.decided_by is not None else None
     return AccountRequestOut(
@@ -93,6 +140,7 @@ def _out(db: Session, row: AccountRequest) -> AccountRequestOut:
         state_code=row.state_code,
         reject_reason=row.reject_reason,
         decided_by_username=decider.username if decider is not None else None,
+        possible_duplicates=_possible_duplicates(db, row),
     )
 
 

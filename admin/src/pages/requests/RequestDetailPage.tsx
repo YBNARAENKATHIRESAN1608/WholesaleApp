@@ -49,13 +49,13 @@ function RequestCard({ request }: { request: AccountRequestOut }) {
     ["Username", request.username, false],
     ["Business name", request.business_name, false],
     ["Contact person", request.contact_name, false],
-    ["Phone", tel ? <a href={tel}>{request.phone}</a> : request.phone, false],
+    ["Mobile number", tel ? <a href={tel}>{request.phone}</a> : request.phone, false],
     [
       "E-mail",
       SAFE_EMAIL.test(request.email) ? <a href={`mailto:${request.email}`}>{request.email}</a> : request.email,
       false,
     ],
-    ["GSTIN", request.gstin?.trim() ? request.gstin : "Not provided", false],
+    ["GSTIN", request.gstin?.trim() ? request.gstin : "Not GST registered", false],
     ["Address", request.address, true],
     ["State", request.state, false],
     ["Requested", formatDateTime(request.requested_at), false],
@@ -185,6 +185,17 @@ function RequestDetail({
 
       <div className="order-layout">
         <div className="order-main">
+          {pending && (request.possible_duplicates ?? []).length > 0 ? (
+            <Callout tone="warning" role="note">
+              <p className="text-strong">Check before accepting: these details are already in use.</p>
+              <ul>
+                {request.possible_duplicates.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
+              <p className="text-small">It may be a second branch of the same shop, or a repeat request.</p>
+            </Callout>
+          ) : null}
           <RequestCard request={request} />
         </div>
         <div className="order-side">

@@ -5,37 +5,57 @@ import { GSTIN_PATTERN, gstinChecksumOk, stateName } from "./gstStates";
 
 // ---- names ---------------------------------------------------------------------------------------
 
-/** Digits and symbols that never appear in a shop or person's name. */
-const NAME_FORBIDDEN = /[0-9@#$%^*_+=[\]{}<>\\|/~`"!?;:]/;
-/** True when the text has a Latin letter or a character from an Indian script (Devanagari to Sinhala). */
+/** A letter: Latin (with accents) or an Indian script, whose vowel signs are part of the word. */
+function isLetter(char: string): boolean {
+  const code = char.codePointAt(0) ?? 0;
+  return (
+    (code >= 0x41 && code <= 0x5a) ||
+    (code >= 0x61 && code <= 0x7a) ||
+    (code >= 0xc0 && code <= 0x24f && code !== 0xd7 && code !== 0xf7) ||
+    (code >= 0x900 && code <= 0xdff)
+  );
+}
+
 function hasLetter(value: string): boolean {
-  for (const char of value) {
-    const code = char.codePointAt(0) ?? 0;
-    if ((code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a) || (code >= 0x900 && code <= 0xdff)) return true;
-  }
+  for (const char of value) if (isLetter(char)) return true;
   return false;
+}
+
+/** Every character is a letter, an allowed extra, or (when allowed) a digit 0-9. */
+function only(value: string, extra: string, digits: boolean): boolean {
+  for (const char of value) {
+    if (isLetter(char) || extra.includes(char) || (digits && char >= "0" && char <= "9")) continue;
+    return false;
+  }
+  return true;
 }
 
 export const NAME_COPY = {
   businessEmpty: "Enter business name.",
-  businessShort: "Enter the shop's full name: at least 3 characters, with letters.",
+  businessShort: "Enter the business name: at least 2 characters, with letters.",
+  businessLong: "A business name can have at most 150 characters.",
+  businessCharacters: "Use letters, numbers, spaces and & . - ' / , ( ) only.",
   contactEmpty: "Enter contact person.",
-  contactShape: "Enter the person's name using letters only. No numbers or symbols.",
-  contactShort: "Enter the person's full name: at least 2 letters.",
+  contactShape: "Use letters only. Spaces, dots ( . ), apostrophes and hyphens are fine.",
+  contactShort: "Enter the full name: at least 3 characters.",
+  contactLong: "A name can have at most 100 characters.",
 } as const;
 
 export function businessNameProblem(raw: string): string | null {
   const value = raw.trim();
   if (value === "") return NAME_COPY.businessEmpty;
-  if (value.length < 3 || !hasLetter(value)) return NAME_COPY.businessShort;
+  if (value.length < 2 || !hasLetter(value)) return NAME_COPY.businessShort;
+  if (value.length > 150) return NAME_COPY.businessLong;
+  if (!only(value, " &.-'/,()", true)) return NAME_COPY.businessCharacters;
   return null;
 }
 
 export function contactNameProblem(raw: string): string | null {
   const value = raw.trim();
   if (value === "") return NAME_COPY.contactEmpty;
-  if (NAME_FORBIDDEN.test(value) || !hasLetter(value)) return NAME_COPY.contactShape;
-  if (value.replace(/[\s.'-]/g, "").length < 2) return NAME_COPY.contactShort;
+  if (!only(value, " .'-", false) || !hasLetter(value)) return NAME_COPY.contactShape;
+  if (value.length < 3) return NAME_COPY.contactShort;
+  if (value.length > 100) return NAME_COPY.contactLong;
   return null;
 }
 
@@ -44,7 +64,7 @@ export function contactNameProblem(raw: string): string | null {
 export const PHONE_COPY = {
   empty: "Enter mobile number.",
   letters: "A mobile number has digits only.",
-  length: (n: number) => `A mobile number has 10 digits. You typed ${n}.`,
+  length: (n: number) => `A mobile number has exactly 10 digits. You typed ${n}.`,
   start: "A mobile number starts with 6, 7, 8 or 9.",
 } as const;
 
@@ -134,7 +154,7 @@ function likelyProviderTypo(rawDomain: string): string | null {
 export function emailProblem(raw: string): string | null {
   const email = raw.trim();
   if (email === "") return EMAIL_COPY.empty;
-  if (email.length > 254 || email.split("@").length !== 2) return EMAIL_COPY.shape;
+  if (email.length < 5 || email.length > 254 || email.split("@").length !== 2) return EMAIL_COPY.shape;
   const [local, domain] = email.split("@");
   if (local === "" || !EMAIL_LOCAL_PATTERN.test(local) || local.includes("..") || local.startsWith(".") || local.endsWith(".")) {
     return EMAIL_COPY.shape;
@@ -148,18 +168,21 @@ export function emailProblem(raw: string): string | null {
 // ---- GSTIN ---------------------------------------------------------------------------------------
 
 export const GSTIN_COPY = {
+  registeredEmpty: "Choose Yes or No.",
+  required: "Enter your GSTIN, or choose No for GST registered.",
   length: (n: number) => `A GSTIN has exactly 15 letters and numbers. You typed ${n}.`,
-  format: "This is not in the GSTIN format. Example: 33ABCDE1234F1Z7 (state code, PAN, then 3 more).",
+  format: "This is not in the GSTIN format: 2-digit state code, 10-character PAN, then 3 more.",
   unknownState: (code: string) => `A GSTIN starts with a 2-digit state code. "${code}" is not a state code.`,
   wrongState: (gstinState: string, chosen: string) =>
     `This GSTIN is registered in ${gstinState}, but you chose ${chosen}. Choose the right state or check the GSTIN.`,
   checksum: "This GSTIN's last character does not match the rest. Check each character for a typo.",
 } as const;
 
-/** Problems with an optional GSTIN; blank is fine. `stateCode` is the chosen state, or "". */
-export function gstinProblem(raw: string, stateCode: string): string | null {
+/** `registered` is "yes", "no" or "" (not chosen). A GSTIN is needed only for "yes". */
+export function gstinProblem(raw: string, stateCode: string, registered: string): string | null {
+  if (registered !== "yes") return null;
   const gstin = raw.trim().toUpperCase().replace(/\s/g, "");
-  if (gstin === "") return null;
+  if (gstin === "") return GSTIN_COPY.required;
   if (gstin.length !== 15) return GSTIN_COPY.length(gstin.length);
   if (!GSTIN_PATTERN.test(gstin)) return GSTIN_COPY.format;
   const prefix = gstin.slice(0, 2);
@@ -172,41 +195,73 @@ export function gstinProblem(raw: string, stateCode: string): string | null {
 
 // ---- address -------------------------------------------------------------------------------------
 
-export const ADDRESS_MIN = 15;
-/** A 6-digit Indian PIN code, the same pattern the server uses. */
-const PIN_CODE_PATTERN = /\b[1-9][0-9]{5}\b/;
-
 export const ADDRESS_COPY = {
-  empty: "Enter address.",
-  short: "Enter the full address: shop number, street, area and city.",
-  pin: "Add the 6-digit PIN code to the address, for example 600001.",
+  line1Empty: "Enter door number and street.",
+  line1Short: "Enter the door number and street: at least 5 characters.",
+  lineLong: (n: number) => `This line can have at most ${n} characters.`,
+  areaEmpty: "Enter area or locality.",
+  cityEmpty: "Enter city or town.",
+  districtEmpty: "Enter district.",
+  place: (what: string) => `Enter the ${what}: at least 2 characters, with letters.`,
+  pinEmpty: "Enter PIN code.",
+  pin: "A PIN code has exactly 6 digits and does not start with 0.",
 } as const;
 
-export function addressProblem(raw: string): string | null {
+export function line1Problem(raw: string): string | null {
   const value = raw.trim();
-  if (value === "") return ADDRESS_COPY.empty;
-  if (value.length < ADDRESS_MIN || !hasLetter(value)) return ADDRESS_COPY.short;
-  if (!PIN_CODE_PATTERN.test(value)) return ADDRESS_COPY.pin;
+  if (value === "") return ADDRESS_COPY.line1Empty;
+  if (value.length < 5) return ADDRESS_COPY.line1Short;
+  if (value.length > 150) return ADDRESS_COPY.lineLong(150);
   return null;
+}
+
+export function line2Problem(raw: string): string | null {
+  return raw.trim().length > 150 ? ADDRESS_COPY.lineLong(150) : null;
+}
+
+/** Area, city or district: 2 to 100 characters with a letter. */
+export function placeProblem(raw: string, what: "area or locality" | "city or town" | "district"): string | null {
+  const value = raw.trim();
+  if (value === "") {
+    return what === "district" ? ADDRESS_COPY.districtEmpty : what === "city or town" ? ADDRESS_COPY.cityEmpty : ADDRESS_COPY.areaEmpty;
+  }
+  if (value.length < 2 || !hasLetter(value)) return ADDRESS_COPY.place(what);
+  if (value.length > 100) return ADDRESS_COPY.lineLong(100);
+  return null;
+}
+
+export function pincodeProblem(raw: string): string | null {
+  const value = raw.replace(/ /g, "");
+  if (value === "") return ADDRESS_COPY.pinEmpty;
+  return /^[1-9][0-9]{5}$/.test(value) ? null : ADDRESS_COPY.pin;
 }
 
 // ---- username ------------------------------------------------------------------------------------
 
+/** Names that would look like the shop itself or its staff (backend RESERVED_USERNAMES). */
+const RESERVED_USERNAMES = new Set([
+  "admin", "administrator", "owner", "staff", "support", "help", "helpdesk", "shop", "seller",
+  "wholesale", "wholesaler", "manager", "root", "system", "test", "null", "account", "accounts",
+  "billing", "info", "contact", "service", "official",
+]);
+
 export const USERNAME_COPY = {
-  hint: "The name you will type to log in, for example lakshmi.stores. Use small letters and numbers, at least 3. No spaces. You may also use . - or _",
+  hint: "4 to 30 characters. Start with a letter, then letters, numbers, dot ( . ) or underscore ( _ ). No spaces. Capital letters are fine: you can log in with small or capital letters.",
   empty: "Enter username.",
-  short: "A username needs at least 3 characters.",
-  long: "A username can have at most 32 characters.",
-  spaces: "A username cannot have spaces. Use a dot or _ instead, for example lakshmi.stores",
-  characters: "Use only letters a to z, numbers 0 to 9, and . - or _ in a username.",
+  length: (n: number) => `A username has 4 to 30 characters. You typed ${n}.`,
+  start: "A username must start with a letter.",
+  spaces: "A username cannot have spaces.",
+  characters: "Use only letters, numbers, dot ( . ) or underscore ( _ ).",
+  reserved: "That username is kept for the shop. Choose another.",
 } as const;
 
 export function usernameProblem(raw: string): string | null {
   const value = raw.trim().toLowerCase();
   if (value === "") return USERNAME_COPY.empty;
   if (/\s/.test(value)) return USERNAME_COPY.spaces;
-  if (!/^[a-z0-9_.-]*$/.test(value)) return USERNAME_COPY.characters;
-  if (value.length < 3) return USERNAME_COPY.short;
-  if (value.length > 32) return USERNAME_COPY.long;
+  if (!/^[a-z0-9._]*$/.test(value)) return USERNAME_COPY.characters;
+  if (!/^[a-z]/.test(value)) return USERNAME_COPY.start;
+  if (value.length < 4 || value.length > 30) return USERNAME_COPY.length(value.length);
+  if (RESERVED_USERNAMES.has(value)) return USERNAME_COPY.reserved;
   return null;
 }

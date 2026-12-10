@@ -137,10 +137,30 @@ describe("Request detail: cards", () => {
     expect(screen.queryByRole("link", { name: "a?cc=x@evil.example" })).not.toBeInTheDocument();
   });
 
-  it("says Not provided for an empty GSTIN", async () => {
+  it("says Not GST registered for an empty GSTIN", async () => {
     serveRequest(requestOut({ gstin: null }));
     renderRoutes("/requests/r1");
-    expect(await screen.findByText("Not provided")).toBeInTheDocument();
+    expect(await screen.findByText("Not GST registered")).toBeInTheDocument();
+  });
+
+  it("warns when the mobile, e-mail or GSTIN is already in use, only while pending", async () => {
+    serveRequest(requestOut({ possible_duplicates: ["Same mobile number as member ramesh."] }));
+    renderRoutes("/requests/r1");
+    expect(await screen.findByText("Same mobile number as member ramesh.")).toBeInTheDocument();
+    expect(screen.getByText("Check before accepting: these details are already in use.")).toBeInTheDocument();
+  });
+
+  it("shows no duplicate warning once decided", async () => {
+    serveRequest(
+      requestOut({
+        status: "approved",
+        decided_at: "2026-12-10T05:00:00Z",
+        possible_duplicates: ["Same mobile number as member ramesh."],
+      }),
+    );
+    renderRoutes("/requests/r1");
+    expect((await screen.findAllByText(/Accepted/)).length).toBeGreaterThan(0);
+    expect(screen.queryByText("Same mobile number as member ramesh.")).not.toBeInTheDocument();
   });
 
   it("renders request text as text, never as markup (T-03-55)", async () => {

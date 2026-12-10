@@ -25,6 +25,7 @@ export function requestOut(overrides: Partial<AccountRequestOut> = {}): AccountR
     state_code: "33",
     reject_reason: null,
     decided_by_username: null,
+    possible_duplicates: [],
     ...overrides,
   };
 }

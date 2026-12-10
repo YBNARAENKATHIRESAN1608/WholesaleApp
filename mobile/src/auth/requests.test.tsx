@@ -130,29 +130,48 @@ const FIELDS = {
   contact_name: "Contact person, required",
   phone: "Mobile number, required",
   email: "E-mail, required",
-  gstin: "GSTIN",
-  address: "Address, required",
+  gstin: "GSTIN, required",
+  address_line1: "Door number and street, required",
+  area: "Area or locality, required",
+  city: "City or town, required",
+  district: "District, required",
+  pincode: "PIN code, required",
   username: "Username, required",
   password: "Password, required",
   confirm: "Confirm password, required",
 } as const;
 
-function fillForm(over: Partial<Record<keyof typeof FIELDS, string>> = {}) {
+const PRIVACY_BOX = "I agree to share these details with the shop.";
+
+async function chooseOption(select: string, option: string) {
+  fireEvent.press(screen.getByRole("button", { name: select }));
+  fireEvent.press(await screen.findByRole("radio", { name: option }));
+}
+
+/** Fills every field. A GSTIN in `over` answers "Yes" to GST registered, otherwise "No". */
+async function fillForm(over: Partial<Record<keyof typeof FIELDS, string>> = {}, { tick = true } = {}) {
   const values: Record<keyof typeof FIELDS, string> = {
     business_name: "Sri Lakshmi Stores",
     contact_name: "Lakshmi",
     phone: "+91 98400 00001",
     email: "lakshmi@example.com",
     gstin: "",
-    address: "12 Market Road, Chennai 600001",
+    address_line1: "12 Market Road",
+    area: "T Nagar",
+    city: "Chennai",
+    district: "Chennai",
+    pincode: "600017",
     username: "NewShop",
     password: PASSWORD,
     confirm: PASSWORD,
     ...over,
   };
+  await chooseOption("GST registered?, required", values.gstin ? "Yes, GST registered" : "No, not GST registered");
   for (const key of Object.keys(FIELDS) as (keyof typeof FIELDS)[]) {
+    if (key === "gstin" && !values.gstin) continue;
     fireEvent.changeText(screen.getByLabelText(FIELDS[key]), values[key]);
   }
+  if (tick) fireEvent.press(screen.getByRole("checkbox", { name: PRIVACY_BOX }));
 }
 
 async function chooseState(name: string) {
@@ -172,7 +191,7 @@ describe("Request an account: the tracer", () => {
       init.method === "POST" ? reply(201, { status: "pending", token: TOKEN }) : reply(200, { status: "pending", reason: null }),
     );
     renderWithToasts(<RequestAccountScreen />);
-    fillForm();
+    await fillForm();
     await chooseState("Tamil Nadu");
     await send();
 
@@ -181,13 +200,36 @@ describe("Request an account: the tracer", () => {
     const [url, init] = postCalls()[0];
     expect(url).toBe("http://api.test/account-requests");
     expect(Object.keys(sentBody()).sort()).toEqual(
-      ["address", "business_name", "contact_name", "email", "gstin", "password", "phone", "state_code", "username", "website"].sort(),
+      [
+        "address_line1",
+        "address_line2",
+        "area",
+        "business_name",
+        "city",
+        "contact_name",
+        "district",
+        "email",
+        "gst_registered",
+        "gstin",
+        "password",
+        "phone",
+        "pincode",
+        "privacy_accepted",
+        "state_code",
+        "username",
+        "website",
+      ].sort(),
     );
     expect(sentBody()).toMatchObject({
       business_name: "Sri Lakshmi Stores",
       phone: "9840000001",
       state_code: "33",
+      gst_registered: false,
       gstin: null,
+      address_line1: "12 Market Road",
+      address_line2: null,
+      pincode: "600017",
+      privacy_accepted: true,
       username: "newshop",
       password: PASSWORD,
       website: "",
@@ -247,10 +289,16 @@ describe("Request an account: checks before sending", () => {
       "Enter contact person.",
       "Enter mobile number.",
       "Enter e-mail.",
-      "Enter address.",
+      "Choose Yes or No.",
+      "Enter door number and street.",
+      "Enter area or locality.",
+      "Enter city or town.",
+      "Enter district.",
       "Choose state.",
+      "Enter PIN code.",
       "Enter username.",
       "Enter password.",
+      "Tick the box to agree before sending.",
     ]) {
       expect(screen.getByText(text)).toBeTruthy();
     }
@@ -259,11 +307,11 @@ describe("Request an account: checks before sending", () => {
 
   it("phone: 12345 is refused, +91 98400 00001 is accepted", async () => {
     renderWithToasts(<RequestAccountScreen />);
-    fillForm({ phone: "12345" });
+    await fillForm({ phone: "12345" });
     await send();
-    expect(screen.getByText("A mobile number has 10 digits. You typed 5.")).toBeTruthy();
+    expect(screen.getByText("A mobile number has exactly 10 digits. You typed 5.")).toBeTruthy();
     fireEvent.changeText(screen.getByLabelText(FIELDS.phone), "+91 98400 00001");
-    expect(screen.queryByText(/A mobile number has 10 digits/)).toBeNull(); // cleared while typing
+    expect(screen.queryByText(/A mobile number has exactly 10 digits/)).toBeNull(); // cleared while typing
   });
 
   it("a field is checked as soon as the person leaves it", () => {
@@ -271,28 +319,65 @@ describe("Request an account: checks before sending", () => {
     const phone = screen.getByLabelText(FIELDS.phone);
     fireEvent.changeText(phone, "98400");
     fireEvent(phone, "blur");
-    expect(screen.getByText("A mobile number has 10 digits. You typed 5.")).toBeTruthy();
+    expect(screen.getByText("A mobile number has exactly 10 digits. You typed 5.")).toBeTruthy();
     const contact = screen.getByLabelText(FIELDS.contact_name);
     fireEvent.changeText(contact, "9840012345");
     fireEvent(contact, "blur");
-    expect(screen.getByText("Enter the person's name using letters only. No numbers or symbols.")).toBeTruthy();
-    const address = screen.getByLabelText(FIELDS.address);
-    fireEvent.changeText(address, "12 Market Road, Chennai");
-    fireEvent(address, "blur");
-    expect(screen.getByText("Add the 6-digit PIN code to the address, for example 600001.")).toBeTruthy();
+    expect(screen.getByText("Use letters only. Spaces, dots ( . ), apostrophes and hyphens are fine.")).toBeTruthy();
+    const pincode = screen.getByLabelText(FIELDS.pincode);
+    fireEvent.changeText(pincode, "60001");
+    fireEvent(pincode, "blur");
+    expect(screen.getByText("A PIN code has exactly 6 digits and does not start with 0.")).toBeTruthy();
     const username = screen.getByLabelText(FIELDS.username);
     fireEvent.changeText(username, "my shop");
     fireEvent(username, "blur");
-    expect(screen.getByText(/A username cannot have spaces/)).toBeTruthy();
+    expect(screen.getByText("A username cannot have spaces.")).toBeTruthy();
+    fireEvent.changeText(username, "9shop");
+    expect(screen.getByText("A username must start with a letter.")).toBeTruthy();
+    fireEvent.changeText(username, "abc");
+    expect(screen.getByText("A username has 4 to 30 characters. You typed 3.")).toBeTruthy();
+    fireEvent.changeText(username, "Kumar_Store");
+    expect(screen.queryByText(/A username/)).toBeNull(); // capitals are fine
     const email = screen.getByLabelText(FIELDS.email);
     fireEvent.changeText(email, "rebuild6774@gmail.comHHHHHH");
     fireEvent(email, "blur");
     expect(screen.getByText("Did you mean rebuild6774@gmail.com?")).toBeTruthy();
   });
 
+  it("GST registered Yes without a GSTIN asks for it; No hides the field", async () => {
+    renderWithToasts(<RequestAccountScreen />);
+    await fillForm();
+    await chooseState("Tamil Nadu");
+    await chooseOption("GST registered?, required", "Yes, GST registered");
+    await send();
+    expect(screen.getByText("Enter your GSTIN, or choose No for GST registered.")).toBeTruthy();
+    expect(mockFetch).not.toHaveBeenCalled();
+    await chooseOption("GST registered?, required", "No, not GST registered");
+    expect(screen.queryByLabelText(FIELDS.gstin)).toBeNull();
+  });
+
+  it("nothing is sent until the privacy box is ticked", async () => {
+    renderWithToasts(<RequestAccountScreen />);
+    await fillForm({}, { tick: false });
+    await chooseState("Tamil Nadu");
+    await send();
+    expect(screen.getByText("Tick the box to agree before sending.")).toBeTruthy();
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it("a business name with symbols like @ is refused, & and . are fine", () => {
+    renderWithToasts(<RequestAccountScreen />);
+    const name = screen.getByLabelText(FIELDS.business_name);
+    fireEvent.changeText(name, "Shop@Home");
+    fireEvent(name, "blur");
+    expect(screen.getByText("Use letters, numbers, spaces and & . - ' / , ( ) only.")).toBeTruthy();
+    fireEvent.changeText(name, "S.K. Wholesale & Distributors");
+    expect(screen.queryByText(/Use letters, numbers, spaces/)).toBeNull();
+  });
+
   it("a number that does not start with 6 to 9 is refused", async () => {
     renderWithToasts(<RequestAccountScreen />);
-    fillForm({ phone: "1234567890" });
+    await fillForm({ phone: "1234567890" });
     await send();
     expect(screen.getByText("A mobile number starts with 6, 7, 8 or 9.")).toBeTruthy();
     expect(mockFetch).not.toHaveBeenCalled();
@@ -300,6 +385,7 @@ describe("Request an account: checks before sending", () => {
 
   it("a random GSTIN gets a clear message and a valid one fills in the state", async () => {
     renderWithToasts(<RequestAccountScreen />);
+    await chooseOption("GST registered?, required", "Yes, GST registered");
     const gstin = screen.getByLabelText(FIELDS.gstin);
     fireEvent.changeText(gstin, "64368368763875");
     fireEvent(gstin, "blur");
@@ -311,7 +397,7 @@ describe("Request an account: checks before sending", () => {
 
   it("e-mail: name@ shows the e-mail message", async () => {
     renderWithToasts(<RequestAccountScreen />);
-    fillForm({ email: "name@" });
+    await fillForm({ email: "name@" });
     await send();
     expect(screen.getByText("Enter an e-mail address like name@example.com.")).toBeTruthy();
   });
@@ -319,7 +405,7 @@ describe("Request an account: checks before sending", () => {
   it("GSTIN: a wrong check letter shows the check-letter message, a right one passes", async () => {
     mockFetch.mockImplementation(() => reply(201, { status: "pending", token: TOKEN }));
     renderWithToasts(<RequestAccountScreen />);
-    fillForm({ gstin: "33ABCDE1234F1Z5" });
+    await fillForm({ gstin: "33ABCDE1234F1Z5" });
     await chooseState("Tamil Nadu");
     await send();
     expect(screen.getByText("This GSTIN's last character does not match the rest. Check each character for a typo.")).toBeTruthy();
@@ -333,7 +419,7 @@ describe("Request an account: checks before sending", () => {
 
   it("GSTIN whose first two digits are not the chosen state is refused", async () => {
     renderWithToasts(<RequestAccountScreen />);
-    fillForm({ gstin: VALID_GSTIN });
+    await fillForm({ gstin: VALID_GSTIN });
     await chooseState("Karnataka");
     await send();
     expect(
@@ -346,7 +432,7 @@ describe("Request an account: checks before sending", () => {
 
   it("passwords: a mismatch and a 9-character password get their own messages", async () => {
     renderWithToasts(<RequestAccountScreen />);
-    fillForm({ password: "abcdefghi", confirm: "abcdefghi" });
+    await fillForm({ password: "abcdefghi", confirm: "abcdefghi" });
     await send();
     expect(screen.getByText("At least 10 characters.")).toBeTruthy();
     fireEvent.changeText(screen.getByLabelText(FIELDS.password), PASSWORD);
@@ -366,7 +452,7 @@ describe("Request an account: checks before sending", () => {
 
   it("offline: Send request is blocked with the offline toast and nothing is sent", async () => {
     renderWithToasts(<RequestAccountScreen />);
-    fillForm();
+    await fillForm();
     await chooseState("Tamil Nadu");
     await act(async () => {
       markOffline();
@@ -382,7 +468,7 @@ describe("Request an account: what the server refuses", () => {
   async function submitWith(status: number, body: unknown) {
     mockFetch.mockImplementation(() => reply(status, body));
     renderWithToasts(<RequestAccountScreen />);
-    fillForm();
+    await fillForm();
     await chooseState("Tamil Nadu");
     await send();
   }
@@ -447,7 +533,7 @@ describe("Request an account: what the server refuses", () => {
     mockFetch.mockImplementationOnce(() => Promise.reject(new TypeError("Network request failed")));
     mockFetch.mockImplementation(() => reply(201, { status: "pending", token: TOKEN }));
     renderWithToasts(<RequestAccountScreen />);
-    fillForm();
+    await fillForm();
     await chooseState("Tamil Nadu");
     await send();
     expect(mockRouter.replace).not.toHaveBeenCalled();
@@ -465,7 +551,7 @@ describe("Request an account: what the server refuses", () => {
   it("a network failure shows the network sentence and keeps the form", async () => {
     mockFetch.mockRejectedValue(new TypeError("Network request failed"));
     renderWithToasts(<RequestAccountScreen />);
-    fillForm();
+    await fillForm();
     await chooseState("Tamil Nadu");
     await send();
     expect(screen.getByText("Cannot reach the server. Check your internet connection and try again.")).toBeTruthy();
@@ -484,9 +570,15 @@ async function saveRequest() {
       contact_name: "Lakshmi",
       phone: "9840000001",
       email: "lakshmi@example.com",
+      gst_registered: true,
       gstin: VALID_GSTIN,
-      address: "12 Market Road, Chennai 600001",
+      address_line1: "12 Market Road",
+      address_line2: null,
+      area: "T Nagar",
+      city: "Chennai",
+      district: "Chennai",
       state_code: "33",
+      pincode: "600017",
       username: "newshop",
     }),
   );
@@ -522,7 +614,9 @@ describe("Request status", () => {
     expect(screen.getByLabelText(FIELDS.phone).props.value).toBe("9840000001");
     expect(screen.getByLabelText(FIELDS.email).props.value).toBe("lakshmi@example.com");
     expect(screen.getByLabelText(FIELDS.gstin).props.value).toBe(VALID_GSTIN);
-    expect(screen.getByLabelText(FIELDS.address).props.value).toBe("12 Market Road, Chennai 600001");
+    expect(screen.getByLabelText(FIELDS.address_line1).props.value).toBe("12 Market Road");
+    expect(screen.getByLabelText(FIELDS.pincode).props.value).toBe("600017");
+    expect(screen.getByRole("checkbox", { name: PRIVACY_BOX }).props.accessibilityState.checked).toBe(false);
     expect(screen.getByLabelText(FIELDS.username).props.value).toBe("newshop");
     expect(screen.getByRole("button", { name: "State, required" }).props.accessibilityValue.text).toBe("Tamil Nadu");
     expect(screen.getByLabelText(FIELDS.password).props.value).toBe("");

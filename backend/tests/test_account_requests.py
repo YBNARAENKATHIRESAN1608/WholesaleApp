@@ -35,7 +35,13 @@ def valid_body(**overrides) -> dict:
         "phone": "+91 98765 43210",
         "email": "lakshmi@gmail.com",
         "gstin": GSTIN,
-        "address": "12 Market Street, Chennai 600001",
+        "gst_registered": True,
+        "address_line1": "12 Market Street",
+        "area": "T Nagar",
+        "city": "Chennai",
+        "district": "Chennai",
+        "pincode": "600017",
+        "privacy_accepted": True,
         "state_code": "33",
         "username": "lakshmi.stores",
         "password": PASSWORD,
@@ -204,7 +210,7 @@ def test_a_failing_limit_store_fails_closed(make_client):
 def test_a_body_over_16_kib_is_413_and_creates_nothing(client, db_session):
     before = counts(db_session)
     response = client.post(
-        "/account-requests", content=json.dumps(valid_body(address="x" * (17 * 1024))),
+        "/account-requests", content=json.dumps(valid_body(address_line1="x" * (17 * 1024))),
         headers={"Content-Type": "application/json"},
     )
     assert response.status_code == 413
@@ -281,8 +287,8 @@ def test_a_provider_typo_gets_a_suggestion(client, db_session):
     assert counts(db_session) == before
 
 
-def test_gstin_is_optional(client, db_session):
-    assert submit(client, gstin=None).status_code == 201
+def test_gstin_is_optional_for_a_shop_that_is_not_gst_registered(client, db_session):
+    assert submit(client, gst_registered=False, gstin=None).status_code == 201
     assert db_session.scalars(select(AccountRequest)).one().gstin is None
 
 
@@ -299,7 +305,7 @@ def test_a_valid_gstin_for_another_state_is_accepted(client):
 
 
 def test_an_unknown_state_code_is_422(client):
-    assert submit(client, state_code="98", gstin=None).status_code == 422
+    assert submit(client, state_code="98", gst_registered=False, gstin=None).status_code == 422
 
 
 @pytest.mark.parametrize(
@@ -313,7 +319,7 @@ def test_a_password_of_exactly_72_bytes_is_accepted(client):
     assert submit(client, password="x" * 72).status_code == 201
 
 
-@pytest.mark.parametrize("username", ["Ab", "a" * 33, "has space", "bad/char"])
+@pytest.mark.parametrize("username", ["Abc", "a" * 31, "has space", "bad/char", "1shop", "a-b-c-d"])
 def test_a_badly_formed_username_is_422(client, username):
     assert submit(client, username=username).status_code == 422
 
@@ -328,7 +334,9 @@ def test_a_bad_phone_is_422(client, phone):
     assert submit(client, phone=phone).status_code == 422
 
 
-@pytest.mark.parametrize("field", ["business_name", "contact_name", "address"])
+@pytest.mark.parametrize(
+    "field", ["business_name", "contact_name", "address_line1", "area", "city", "district"]
+)
 def test_blank_required_text_is_422(client, field):
     assert submit(client, **{field: "   "}).status_code == 422
 
@@ -344,7 +352,7 @@ def _field_message(response, field: str) -> str:
     raise AssertionError(f"no error for {field}: {response.json()}")
 
 
-@pytest.mark.parametrize("name", ["98400 12345", "Ravi123", "@@@", "R"])
+@pytest.mark.parametrize("name", ["98400 12345", "Ravi123", "@@@", "Ra"])
 def test_a_contact_name_with_numbers_or_symbols_is_422(client, name):
     assert submit(client, contact_name=name).status_code == 422
 
@@ -354,7 +362,7 @@ def test_a_real_contact_name_is_accepted(client, name):
     assert submit(client, contact_name=name, username=f"shop{len(name)}").status_code == 201
 
 
-@pytest.mark.parametrize("name", ["AB", "123", "12 34"])
+@pytest.mark.parametrize("name", ["A", "123", "12 34", "Shop@Home", "A" * 151])
 def test_a_business_name_without_three_characters_and_letters_is_422(client, name):
     assert submit(client, business_name=name).status_code == 422
 
@@ -368,9 +376,57 @@ def test_a_ten_digit_number_not_starting_6_to_9_is_422(client):
     assert _field_message(response, "phone") == "A mobile number starts with 6, 7, 8 or 9."
 
 
-@pytest.mark.parametrize("address", ["Chennai", "12 Market Street, Chennai", "600001"])
-def test_an_address_without_a_pin_code_or_too_short_is_422(client, address):
-    assert submit(client, address=address).status_code == 422
+@pytest.mark.parametrize("pincode", ["60001", "6000171", "060017", "60001A", ""])
+def test_a_pin_code_that_is_not_six_digits_from_1_is_422(client, pincode):
+    response = submit(client, pincode=pincode)
+    assert _field_message(response, "pincode") == (
+        "A PIN code has exactly 6 digits and does not start with 0."
+    )
+
+
+def test_the_address_is_stored_as_one_printable_line(client, db_session):
+    assert submit(client, address_line2="Near Bus Stand").status_code == 201
+    assert db_session.scalars(select(AccountRequest)).one().address == (
+        "12 Market Street, Near Bus Stand, T Nagar, Chennai, Tamil Nadu - 600017"
+    )
+
+
+def test_a_door_number_line_under_5_characters_is_422(client):
+    assert submit(client, address_line1="12").status_code == 422
+
+
+def test_registered_without_a_gstin_asks_for_it(client):
+    response = submit(client, gst_registered=True, gstin=None)
+    assert _field_message(response, "gstin") == (
+        "Enter your GSTIN, or choose No for GST registered."
+    )
+
+
+def test_not_registered_ignores_any_gstin_sent(client, db_session):
+    assert submit(client, gst_registered=False, gstin="junk").status_code == 201
+    assert db_session.scalars(select(AccountRequest)).one().gstin is None
+
+
+def test_privacy_must_be_accepted(client):
+    response = submit(client, privacy_accepted=False)
+    assert _field_message(response, "privacy_accepted") == "Tick the box to agree before sending."
+
+
+@pytest.mark.parametrize("username", ["admin", "Support", "owner"])
+def test_a_reserved_username_is_422(client, username):
+    assert _field_message(submit(client, username=username), "username") == (
+        "That username is kept for the shop. Choose another."
+    )
+
+
+def test_capitals_in_a_username_are_fine_and_saved_small(client, db_session):
+    assert submit(client, username="Kumar_Store").status_code == 201
+    assert db_session.scalars(select(AccountRequest)).one().username == "kumar_store"
+
+
+def test_the_e_mail_domain_is_saved_in_small_letters(client, db_session):
+    assert submit(client, email="Lakshmi@GMAIL.COM").status_code == 201
+    assert db_session.scalars(select(AccountRequest)).one().email == "Lakshmi@gmail.com"
 
 
 def test_a_gstin_from_another_state_names_both_states(client):
@@ -397,8 +453,9 @@ def test_a_random_gstin_gets_a_clear_message(client, gstin, starts):
     ("username", "message"),
     [
         ("my shop", "A username cannot have spaces."),
-        ("shop#1", "Use only letters a to z"),
-        ("ab", "A username needs at least 3 characters."),
+        ("shop#1", "Use only letters, numbers, dot"),
+        ("abc", "A username has 4 to 30 characters. You typed 3."),
+        ("9shop", "A username must start with a letter."),
     ],
 )
 def test_a_bad_username_gets_a_clear_message(client, username, message):

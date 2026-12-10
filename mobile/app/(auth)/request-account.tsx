@@ -1,10 +1,12 @@
 // Request an account (UI-SPEC A3, AUTH-08, D-13). A new shop tells us about itself and chooses its own
 // username and password. Sending it grants NOTHING: the owner must accept the request first. The client
 // rules below only save a round trip; the server checks everything again and stays the authority.
+// Field rules follow the owner's retailer-onboarding checklist (Phase 3 testing): src/lib/formChecks.ts.
+import { Ionicons } from "@expo/vector-icons";
 import { randomUUID } from "expo-crypto";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, View, type TextInput } from "react-native";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View, type TextInput } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { getSavedForm, submitRequest, type RequestSubmission } from "../../src/api/requests";
@@ -13,20 +15,19 @@ import { useToast } from "../../src/components/Toast";
 import { Button, Callout, PasswordField, ScreenHeader, Text, TextField } from "../../src/components/ui";
 import { ApiError, COPY as API_COPY, errorMessage } from "../../src/lib/api";
 import {
-  addressProblem,
   businessNameProblem,
   contactNameProblem,
   emailProblem,
-  EMAIL_COPY,
-  gstinProblem,
   GSTIN_COPY,
+  gstinProblem,
+  line1Problem,
+  line2Problem,
   phoneDigits,
   phoneProblem,
-  PHONE_COPY,
+  pincodeProblem,
+  placeProblem,
   usernameProblem,
   USERNAME_COPY,
-  ADDRESS_COPY,
-  NAME_COPY,
 } from "../../src/lib/formChecks";
 import { GSTIN_PATTERN, GST_STATES, stateName } from "../../src/lib/gstStates";
 import { OFFLINE_CODE } from "../../src/lib/online";
@@ -37,12 +38,19 @@ type FieldKey =
   | "contact_name"
   | "phone"
   | "email"
+  | "gst_registered"
   | "gstin"
-  | "address"
+  | "address_line1"
+  | "address_line2"
+  | "area"
+  | "city"
+  | "district"
   | "state_code"
+  | "pincode"
   | "username"
   | "password"
-  | "confirm";
+  | "confirm"
+  | "privacy";
 
 /** Top to bottom, as on screen: the first invalid one gets focus. */
 const FIELD_ORDER: readonly FieldKey[] = [
@@ -50,12 +58,19 @@ const FIELD_ORDER: readonly FieldKey[] = [
   "contact_name",
   "phone",
   "email",
+  "gst_registered",
   "gstin",
-  "address",
+  "address_line1",
+  "address_line2",
+  "area",
+  "city",
+  "district",
   "state_code",
+  "pincode",
   "username",
   "password",
   "confirm",
+  "privacy",
 ];
 
 /** Every value on the form, plus the honeypot, which is state only and never drawn. */
@@ -67,19 +82,24 @@ const EMPTY: Values = {
   contact_name: "",
   phone: "",
   email: "",
+  gst_registered: "",
   gstin: "",
-  address: "",
+  address_line1: "",
+  address_line2: "",
+  area: "",
+  city: "",
+  district: "",
   state_code: "",
+  pincode: "",
   username: "",
   password: "",
   confirm: "",
+  privacy: "",
   website: "",
 };
 
 const MIN_PASSWORD = 10;
 const MAX_PASSWORD_BYTES = 72; // the API limit (bcrypt)
-const ADDRESS_MAX = 500;
-const ADDRESS_COUNTER_FROM = 400;
 
 const MESSAGES = {
   state: "Choose state.",
@@ -89,13 +109,24 @@ const MESSAGES = {
   passwordWeak: "Choose a stronger password: at least 10 characters, not easy to guess.",
   confirmEmpty: "Enter your password again.",
   mismatch: "The two passwords do not match.",
+  privacy: "Tick the box to agree before sending.",
   usernameTaken: "That username is already taken. Choose another.",
   closed: "We cannot take new requests right now. Please call the shop.",
   tooMany: "You have sent too many requests. Try again in an hour.",
   checkFields: "Some details were not accepted. Check the marked fields and send again.",
+  checkField: "Check this field.",
 } as const;
 
+const PRIVACY_NOTICE =
+  "We use these details only to review your request and to run your account: orders, invoices and delivery. " +
+  "Only the shop owner and staff can see them. They are never sold or shared for advertising. " +
+  "To see, correct or remove your details, contact the shop.";
+
 const STATE_OPTIONS = GST_STATES.map((state) => ({ value: state.code, label: state.name }));
+const GST_OPTIONS = [
+  { value: "yes", label: "Yes, GST registered" },
+  { value: "no", label: "No, not GST registered" },
+] as const;
 
 /** Length in UTF-8 bytes, as the API counts it (Hermes has no guaranteed TextEncoder). */
 function byteLength(value: string): number {
@@ -109,32 +140,49 @@ function byteLength(value: string): number {
 
 /** The message for one field, or undefined when it is fine. Used on leaving a field and on Send. */
 function fieldProblem(key: FieldKey, values: Values): string | undefined {
-  switch (key) {
-    case "business_name":
-      return businessNameProblem(values.business_name) ?? undefined;
-    case "contact_name":
-      return contactNameProblem(values.contact_name) ?? undefined;
-    case "phone":
-      return phoneProblem(values.phone) ?? undefined;
-    case "email":
-      return emailProblem(values.email) ?? undefined;
-    case "gstin":
-      return gstinProblem(values.gstin, values.state_code) ?? undefined;
-    case "address":
-      return addressProblem(values.address) ?? undefined;
-    case "state_code":
-      return values.state_code === "" ? MESSAGES.state : undefined;
-    case "username":
-      return usernameProblem(values.username) ?? undefined;
-    case "password":
-      if (values.password === "") return MESSAGES.passwordEmpty;
-      if (values.password.length < MIN_PASSWORD) return MESSAGES.passwordShort;
-      if (byteLength(values.password) > MAX_PASSWORD_BYTES) return MESSAGES.passwordLong;
-      return undefined;
-    case "confirm":
-      if (values.confirm === "") return values.password === "" ? MESSAGES.confirmEmpty : MESSAGES.mismatch;
-      return values.confirm !== values.password ? MESSAGES.mismatch : undefined;
-  }
+  const problem = (() => {
+    switch (key) {
+      case "business_name":
+        return businessNameProblem(values.business_name);
+      case "contact_name":
+        return contactNameProblem(values.contact_name);
+      case "phone":
+        return phoneProblem(values.phone);
+      case "email":
+        return emailProblem(values.email);
+      case "gst_registered":
+        return values.gst_registered === "" ? GSTIN_COPY.registeredEmpty : null;
+      case "gstin":
+        return gstinProblem(values.gstin, values.state_code, values.gst_registered);
+      case "address_line1":
+        return line1Problem(values.address_line1);
+      case "address_line2":
+        return line2Problem(values.address_line2);
+      case "area":
+        return placeProblem(values.area, "area or locality");
+      case "city":
+        return placeProblem(values.city, "city or town");
+      case "district":
+        return placeProblem(values.district, "district");
+      case "state_code":
+        return values.state_code === "" ? MESSAGES.state : null;
+      case "pincode":
+        return pincodeProblem(values.pincode);
+      case "username":
+        return usernameProblem(values.username);
+      case "password":
+        if (values.password === "") return MESSAGES.passwordEmpty;
+        if (values.password.length < MIN_PASSWORD) return MESSAGES.passwordShort;
+        if (byteLength(values.password) > MAX_PASSWORD_BYTES) return MESSAGES.passwordLong;
+        return null;
+      case "confirm":
+        if (values.confirm === "") return values.password === "" ? MESSAGES.confirmEmpty : MESSAGES.mismatch;
+        return values.confirm !== values.password ? MESSAGES.mismatch : null;
+      case "privacy":
+        return values.privacy === "yes" ? null : MESSAGES.privacy;
+    }
+  })();
+  return problem ?? undefined;
 }
 
 interface Validation {
@@ -150,25 +198,28 @@ function validate(values: Values): Validation {
     if (problem) errors[key] = problem;
   }
   if (Object.keys(errors).length > 0) return { errors, clean: null };
+  const registered = values.gst_registered === "yes";
   const gstin = values.gstin.trim().toUpperCase().replace(/\s/g, "");
-  const businessName = values.business_name.trim();
-  const contactName = values.contact_name.trim();
-  const email = values.email.trim();
-  const address = values.address.trim();
-  const username = values.username.trim().toLowerCase();
-  const phone = phoneDigits(values.phone);
+  const line2 = values.address_line2.trim();
   return {
     errors,
     clean: {
-      business_name: businessName,
-      contact_name: contactName,
-      phone,
-      email,
-      gstin: gstin === "" ? null : gstin,
-      address,
+      business_name: values.business_name.trim(),
+      contact_name: values.contact_name.trim(),
+      phone: phoneDigits(values.phone),
+      email: values.email.trim(),
+      gst_registered: registered,
+      gstin: registered ? gstin : null,
+      address_line1: values.address_line1.trim(),
+      address_line2: line2 === "" ? null : line2,
+      area: values.area.trim(),
+      city: values.city.trim(),
+      district: values.district.trim(),
       state_code: values.state_code,
-      username,
+      pincode: values.pincode.replace(/ /g, ""),
+      username: values.username.trim().toLowerCase(),
       password: values.password,
+      privacy_accepted: true,
       website: values.website,
     },
   };
@@ -179,36 +230,30 @@ const SERVER_FIELD: Record<string, FieldKey> = {
   contact_name: "contact_name",
   phone: "phone",
   email: "email",
+  gst_registered: "gst_registered",
   gstin: "gstin",
-  address: "address",
+  address_line1: "address_line1",
+  address_line2: "address_line2",
+  area: "area",
+  city: "city",
+  district: "district",
   state_code: "state_code",
+  pincode: "pincode",
   username: "username",
   password: "password",
+  privacy_accepted: "privacy",
 };
 
-/** The shop's wording for one field the server refused; the e-mail typo suggestion is kept as sent. */
+/**
+ * The server writes its own field messages in the same plain words as the app ("Value error, ..."),
+ * so those are shown as sent. Anything else (a type or length error from the framework) gets a
+ * plain fallback; the password keeps the app's wording.
+ */
 function serverFieldMessage(field: FieldKey, serverText: string): string {
-  const text = serverText.replace(/^Value error, /, "");
-  switch (field) {
-    case "email":
-      return text.startsWith("Did you mean") ? text : EMAIL_COPY.shape;
-    case "phone":
-      return /starts with/.test(text) ? PHONE_COPY.start : "Enter a 10-digit mobile number.";
-    case "gstin":
-      return /registered in|state code|15 letters|GSTIN format|last character/.test(text) ? text : GSTIN_COPY.checksum;
-    case "username":
-      return USERNAME_COPY.characters;
-    case "password":
-      return /at most/i.test(text) ? MESSAGES.passwordLong : MESSAGES.passwordShort;
-    case "state_code":
-      return MESSAGES.state;
-    case "business_name":
-      return NAME_COPY.businessShort;
-    case "contact_name":
-      return NAME_COPY.contactShape;
-    default:
-      return ADDRESS_COPY.pin;
-  }
+  if (field === "password") return /at most/i.test(serverText) ? MESSAGES.passwordLong : MESSAGES.passwordShort;
+  if (field === "state_code") return MESSAGES.state;
+  if (serverText.startsWith("Value error, ")) return serverText.slice("Value error, ".length);
+  return MESSAGES.checkField;
 }
 
 /** The fields a 422 names, mapped from the end of each error's `loc` (for example ["body", "email"]). */
@@ -222,6 +267,56 @@ function fieldErrorsFrom(error: ApiError): Errors {
     if (field && !found[field]) found[field] = serverFieldMessage(field, typeof item.msg === "string" ? item.msg : "");
   }
   return found;
+}
+
+/** A section title, so the long form reads as four short parts. */
+function Section({ title }: { title: string }) {
+  return (
+    <Text role="heading" accessibilityRole="header" style={{ marginTop: space.sm }}>
+      {title}
+    </Text>
+  );
+}
+
+function Checkbox({
+  checked,
+  onToggle,
+  label,
+  error,
+}: {
+  checked: boolean;
+  onToggle: () => void;
+  label: string;
+  error?: string;
+}) {
+  return (
+    <View style={{ gap: space.xs }}>
+      <Pressable
+        onPress={onToggle}
+        accessibilityRole="checkbox"
+        accessibilityState={{ checked }}
+        accessibilityLabel={label}
+        hitSlop={8}
+        style={{ flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 48 }}
+      >
+        <Ionicons
+          name={checked ? "checkbox" : "square-outline"}
+          size={28}
+          color={error ? colors.destructive : colors.accent}
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+        />
+        <Text role="bodyStrong" style={{ flex: 1 }}>
+          {label}
+        </Text>
+      </Pressable>
+      {error ? (
+        <Text role="small" color={colors.destructive} accessibilityLiveRegion="polite">
+          {error}
+        </Text>
+      ) : null}
+    </View>
+  );
 }
 
 export default function RequestAccountScreen() {
@@ -242,7 +337,8 @@ export default function RequestAccountScreen() {
   const inputs = useRef<Partial<Record<FieldKey, TextInput | null>>>({});
   const positions = useRef<Partial<Record<FieldKey, number>>>({});
 
-  // "Apply again": fill the form from the phone. The passwords are never saved, so they stay blank.
+  // "Apply again": fill the form from the phone. The passwords and the privacy tick are never
+  // saved, so they start blank. A form saved by an older app version may lack the newer fields.
   useEffect(() => {
     if (prefill !== "1") return;
     let active = true;
@@ -250,16 +346,23 @@ export default function RequestAccountScreen() {
       if (!active || !saved) return;
       setValues((current) => ({
         ...current,
-        business_name: saved.business_name,
-        contact_name: saved.contact_name,
-        phone: saved.phone,
-        email: saved.email,
+        business_name: saved.business_name ?? "",
+        contact_name: saved.contact_name ?? "",
+        phone: saved.phone ?? "",
+        email: saved.email ?? "",
+        gst_registered: saved.gst_registered === true ? "yes" : saved.gst_registered === false ? "no" : saved.gstin ? "yes" : "",
         gstin: saved.gstin ?? "",
-        address: saved.address,
-        state_code: saved.state_code,
-        username: saved.username,
+        address_line1: saved.address_line1 ?? "",
+        address_line2: saved.address_line2 ?? "",
+        area: saved.area ?? "",
+        city: saved.city ?? "",
+        district: saved.district ?? "",
+        state_code: saved.state_code ?? "",
+        pincode: saved.pincode ?? "",
+        username: saved.username ?? "",
         password: "",
         confirm: "",
+        privacy: "",
       }));
     });
     return () => {
@@ -271,8 +374,13 @@ export default function RequestAccountScreen() {
   // as they type, so a fixed mistake clears at once. Empty required fields are named on Send.
   const touched = useRef<Set<FieldKey>>(new Set());
 
-  /** Fields whose answer depends on this one: the confirm on the password, the GSTIN on the state. */
-  const DEPENDENTS: Partial<Record<FieldKey, FieldKey>> = { password: "confirm", state_code: "gstin" };
+  /** Fields whose answer depends on this one. */
+  const DEPENDENTS: Partial<Record<FieldKey, FieldKey[]>> = {
+    password: ["confirm"],
+    state_code: ["gstin"],
+    gst_registered: ["gstin"],
+    gstin: ["state_code"],
+  };
 
   const recheck = (next: Values, keys: FieldKey[]) => {
     setErrors((current) => {
@@ -289,7 +397,7 @@ export default function RequestAccountScreen() {
 
   const set = (key: FieldKey) => (text: string) => {
     let next = { ...values, [key]: text };
-    // A full, valid GSTIN fills in its state when none is chosen yet.
+    // A full, valid GSTIN fills in its state when none is chosen yet; a chosen state is never changed.
     if (key === "gstin" && next.state_code === "") {
       const gstin = text.trim().toUpperCase();
       if (GSTIN_PATTERN.test(gstin) && stateName(gstin.slice(0, 2)) !== "") {
@@ -297,8 +405,13 @@ export default function RequestAccountScreen() {
       }
     }
     setValues(next);
-    const dependent = DEPENDENTS[key];
-    recheck(next, dependent ? [key, dependent] : [key]);
+    recheck(next, [key, ...(DEPENDENTS[key] ?? [])]);
+  };
+
+  /** A choice (a select or the tick box) counts as left at once. */
+  const choose = (key: FieldKey) => (value: string) => {
+    touched.current.add(key);
+    set(key)(value);
   };
 
   const leave = (key: FieldKey) => {
@@ -340,9 +453,7 @@ export default function RequestAccountScreen() {
     },
     onFocus: () => scrollTo(key),
     onBlur: () => leave(key),
-    ...(next
-      ? { returnKeyType: "next" as const, onSubmitEditing: () => focusField(next) }
-      : {}),
+    ...(next ? { returnKeyType: "next" as const, onSubmitEditing: () => focusField(next) } : {}),
   });
 
   const place = (key: FieldKey, node: ReactNode) => (
@@ -404,7 +515,7 @@ export default function RequestAccountScreen() {
     }
   }
 
-  const addressLength = values.address.length;
+  const registered = values.gst_registered === "yes";
 
   return (
     <KeyboardAvoidingView
@@ -431,14 +542,16 @@ export default function RequestAccountScreen() {
           </Text>
         </View>
 
+        <Section title="Business" />
         {place(
           "business_name",
           <TextField
             label="Business name"
             required
+            hint="Your shop or business name."
             autoCapitalize="words"
             autoComplete="organization"
-            maxLength={200}
+            maxLength={150}
             {...bind("business_name", "contact_name")}
           />,
         )}
@@ -450,7 +563,7 @@ export default function RequestAccountScreen() {
             hint="The name of the person we can call."
             autoCapitalize="words"
             autoComplete="name"
-            maxLength={120}
+            maxLength={100}
             {...bind("contact_name", "phone")}
           />,
         )}
@@ -459,7 +572,7 @@ export default function RequestAccountScreen() {
           <TextField
             label="Mobile number"
             required
-            hint="10 digits, for example 98400 12345."
+            hint="Exactly 10 digits."
             keyboardType="phone-pad"
             autoComplete="tel"
             maxLength={16}
@@ -476,36 +589,79 @@ export default function RequestAccountScreen() {
             autoCapitalize="none"
             autoCorrect={false}
             autoComplete="email"
-            {...bind("email", "gstin")}
+            maxLength={254}
+            {...bind("email")}
           />,
         )}
+
+        <Section title="GST" />
         {place(
-          "gstin",
-          <TextField
-            label="GSTIN"
-            hint="15 letters and numbers, for example 33ABCDE1234F1Z7. Leave blank if your shop is not GST registered."
-            autoCapitalize="characters"
-            autoCorrect={false}
-            maxLength={15}
-            {...bind("gstin", "address")}
-            onChangeText={(text) => set("gstin")(text.toUpperCase())}
-          />,
-        )}
-        {place(
-          "address",
-          <TextField
-            label="Address"
+          "gst_registered",
+          <SelectField
+            label="GST registered?"
             required
-            multiline
-            maxLength={ADDRESS_MAX}
-            hint={
-              addressLength >= ADDRESS_COUNTER_FROM
-                ? `${addressLength} / ${ADDRESS_MAX}`
-                : "Shop number, street, area, city and the 6-digit PIN code."
-            }
-            autoComplete="street-address"
-            {...bind("address")}
+            placeholder="Choose Yes or No"
+            options={GST_OPTIONS}
+            value={values.gst_registered}
+            error={errors.gst_registered}
+            onChange={choose("gst_registered")}
+            onChosen={() => (registered ? inputs.current.gstin?.focus?.() : undefined)}
           />,
+        )}
+        {registered
+          ? place(
+              "gstin",
+              <TextField
+                label="GSTIN"
+                required
+                hint="15 letters and numbers, as on your GST certificate."
+                autoCapitalize="characters"
+                autoCorrect={false}
+                maxLength={15}
+                {...bind("gstin", "address_line1")}
+                onChangeText={(text) => set("gstin")(text.toUpperCase())}
+              />,
+            )
+          : null}
+
+        <Section title="Address" />
+        {place(
+          "address_line1",
+          <TextField
+            label="Door number and street"
+            required
+            autoComplete="address-line1"
+            maxLength={150}
+            {...bind("address_line1", "address_line2")}
+          />,
+        )}
+        {place(
+          "address_line2",
+          <TextField
+            label="Landmark or building"
+            hint="Optional."
+            autoComplete="address-line2"
+            maxLength={150}
+            {...bind("address_line2", "area")}
+          />,
+        )}
+        {place(
+          "area",
+          <TextField label="Area or locality" required autoCapitalize="words" maxLength={100} {...bind("area", "city")} />,
+        )}
+        {place(
+          "city",
+          <TextField
+            label="City or town"
+            required
+            autoCapitalize="words"
+            maxLength={100}
+            {...bind("city", "district")}
+          />,
+        )}
+        {place(
+          "district",
+          <TextField label="District" required autoCapitalize="words" maxLength={100} {...bind("district")} />,
         )}
         {place(
           "state_code",
@@ -517,13 +673,24 @@ export default function RequestAccountScreen() {
             options={STATE_OPTIONS}
             value={values.state_code}
             error={errors.state_code}
-            onChange={(code) => {
-              touched.current.add("state_code");
-              set("state_code")(code);
-            }}
-            onChosen={() => inputs.current.username?.focus?.()}
+            onChange={choose("state_code")}
+            onChosen={() => inputs.current.pincode?.focus?.()}
           />,
         )}
+        {place(
+          "pincode",
+          <TextField
+            label="PIN code"
+            required
+            hint="6 digits."
+            keyboardType="number-pad"
+            autoComplete="postal-code"
+            maxLength={7}
+            {...bind("pincode", "username")}
+          />,
+        )}
+
+        <Section title="Login" />
         {place(
           "username",
           <TextField
@@ -533,7 +700,7 @@ export default function RequestAccountScreen() {
             autoCapitalize="none"
             autoCorrect={false}
             autoComplete="username-new"
-            maxLength={64}
+            maxLength={30}
             {...bind("username", "password")}
           />,
         )}
@@ -549,13 +716,20 @@ export default function RequestAccountScreen() {
         )}
         {place(
           "confirm",
-          <PasswordField
-            label="Confirm password"
-            required
-            autoComplete="new-password"
-            {...bind("confirm")}
-            returnKeyType="go"
-            onSubmitEditing={() => void send()}
+          <PasswordField label="Confirm password" required autoComplete="new-password" {...bind("confirm")} />,
+        )}
+
+        <Section title="Your privacy" />
+        <Text role="small" muted>
+          {PRIVACY_NOTICE}
+        </Text>
+        {place(
+          "privacy",
+          <Checkbox
+            checked={values.privacy === "yes"}
+            onToggle={() => choose("privacy")(values.privacy === "yes" ? "" : "yes")}
+            label="I agree to share these details with the shop."
+            error={errors.privacy}
           />,
         )}
 
