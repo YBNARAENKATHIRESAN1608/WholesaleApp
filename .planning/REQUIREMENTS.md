@@ -21,8 +21,8 @@
 
 - [x] **SEC-01**: Every API route requires a valid Supabase JWT (signature, expiry, issuer and audience checked) except `GET /health` and the signature-verified Razorpay webhook. This is enforced at the router level, and a test fails if any route is reachable without a token.
 - [x] **SEC-02**: Every `/admin/*` route returns 403 for non-admin users.
-- [ ] **SEC-03**: A member can read or modify only their own cart, orders, payments and invoices. Requests for another member's records return 404.
-- [ ] **SEC-04**: Prices, totals, GST, stock and payment status are always computed on the server. Values sent by the client are ignored.
+- [x] **SEC-03**: A member can read or modify only their own cart, orders, payments and invoices. Requests for another member's records return 404.
+- [x] **SEC-04**: Prices, totals, GST, stock and payment status are always computed on the server. Values sent by the client are ignored.
 - [x] **SEC-05**: Login attempts and the API are rate-limited. `/docs` and `/openapi.json` are disabled in production. Errors never leak internals, and logs never contain passwords or tokens.
 - [ ] **SEC-06**: No secret (Supabase service key, Razorpay secret, DB password) appears in the mobile or admin bundles. Secrets live only in the server environment.
 - [ ] **SEC-07**: The Android release build has cleartext traffic disabled, app backup disabled, and is not debuggable.
@@ -47,14 +47,14 @@
 ### Stock
 
 - [x] **STK-01**: Admin can set each product's stock quantity, and every change is recorded as a stock movement.
-- [ ] **STK-02**: A member sees "out of stock" and cannot add or order more than the available stock.
+- [x] **STK-02**: A member sees "out of stock" and cannot add or order more than the available stock.
 - [ ] **STK-03**: Placing an order reserves (decrements) stock atomically under a row lock, so two members can't both buy the last units. Cancelling an order restores the stock.
 
 ### Cart & Checkout
 
-- [ ] **CART-01**: A member can add a product to a server-side cart. The quantity must be at least the MOQ and in multiples of the quantity step.
-- [ ] **CART-02**: A member can change quantities, remove items and clear the cart. The cart survives logout and reinstall.
-- [ ] **CART-03**: The cart and checkout show server-calculated subtotal, GST and total. Example: 24 Premium Tea + 24 Basmati Rice = ₹4,680 + ₹234 GST = ₹4,914.
+- [x] **CART-01**: A member can add a product to a server-side cart. The quantity must be at least the MOQ and in multiples of the quantity step.
+- [x] **CART-02**: A member can change quantities, remove items and clear the cart. The cart survives logout and reinstall.
+- [x] **CART-03**: The cart and checkout show server-calculated subtotal, GST and total. Example: 24 Premium Tea + 24 Basmati Rice = ₹4,680 + ₹234 GST = ₹4,914.
 - [ ] **CART-04**: At checkout a member confirms the delivery address (pre-filled from the profile, editable per order) and can add notes.
 
 ### Orders
@@ -161,8 +161,8 @@
 | AUTH-07 | Phase 2 | Complete |
 | SEC-01 | Phase 1 | Complete |
 | SEC-02 | Phase 1 | Complete |
-| SEC-03 | Phase 3 | Pending |
-| SEC-04 | Phase 3 | Pending |
+| SEC-03 | Phase 3 | Complete |
+| SEC-04 | Phase 3 | Complete |
 | SEC-05 | Phase 1 | Complete |
 | SEC-06 | Phase 5 | Pending |
 | SEC-07 | Phase 5 | Pending |
@@ -175,11 +175,11 @@
 | CAT-06 | Phase 2 | Complete |
 | CAT-07 | Phase 2 | Complete |
 | STK-01 | Phase 2 | Complete |
-| STK-02 | Phase 3 | Pending |
+| STK-02 | Phase 3 | Complete |
 | STK-03 | Phase 3 | Pending |
-| CART-01 | Phase 3 | Pending |
-| CART-02 | Phase 3 | Pending |
-| CART-03 | Phase 3 | Pending |
+| CART-01 | Phase 3 | Complete |
+| CART-02 | Phase 3 | Complete |
+| CART-03 | Phase 3 | Complete |
 | CART-04 | Phase 3 | Pending |
 | AUTH-08 | Phase 3 | Pending |
 | ORD-01 | Phase 3 | Pending |

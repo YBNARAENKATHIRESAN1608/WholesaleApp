@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 3
 current_phase_name: Member App, Cart, Checkout & Orders
 status: executing
-stopped_at: Phase 2 complete, ready to plan Phase 3
-last_updated: "2026-12-10T01:02:49.124Z"
+stopped_at: Completed 03-01-PLAN.md
+last_updated: "2026-12-10T01:28:22.356Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 3 execution started
-state_head: eced2b045249cc83c6d21878208e2f4197124217
+state_head: 44fa8177e226eaf5c16c28f07feeb1d4306b30c9
 progress:
   total_phases: 5
   completed_phases: 2
   total_plans: 34
-  completed_plans: 17
+  completed_plans: 18
   percent: 40
 ---
 
@@ -28,8 +28,8 @@ See: .planning/PROJECT.md (updated 2026-12-08)
 ## Current Position
 
 Phase: 3 (Member App, Cart, Checkout & Orders) — EXECUTING
-Plan: 1 of 17
-Status: Executing Phase 3
+Plan: 2 of 17
+Status: Ready to execute
 Last activity: 2026-12-10 — Phase 3 execution started
 
 Progress: [████░░░░░░] 40%
@@ -74,6 +74,7 @@ Progress: [████░░░░░░] 40%
 | Phase 02 P12 | 60min | 2 tasks | 16 files |
 | Phase 02 P13 | 15min | 3 tasks | 14 files |
 | Phase 02 P14 | 16 min | 2 tasks | 11 files |
+| Phase 3 P01 | 55min | 3 tasks | 14 files |
 
 ## Accumulated Context
 
@@ -121,6 +122,8 @@ Recent decisions affecting current work:
 - [Phase 02]: 02-13: Stock adjustments refetch the product detail (server bumps updated_at); photo changes patch the cache in place so the changed-elsewhere check stays exact
 - [Phase 02]: 02-13: ImageUpload does type, 8 MB and free-slot checks and returns {accepted, refused, skipped}; uploads run one at a time
 - [Phase 02]: 02-14: Hiding a category asks for confirmation only when an existing visible category is switched off; a tab-separated CSV gets the same browser-side message as a semicolon one
+- [Phase 3]: 03-01: Cart GST is rounded half-up per line; totals are sums of line values (D-05)
+- [Phase 3]: 03-01: Hidden products stay in the cart as unavailable lines; out_of_stock lines do not also report insufficient_stock
 
 ### Pending Todos
 
@@ -145,6 +148,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-09T16:18:01.758Z
-Stopped at: Phase 2 complete, ready to plan Phase 3
-Resume file: .planning/phases/02-catalogue-stock-admin-panel/02-VERIFICATION.md
+Last session: 2026-12-10T01:28:21.425Z
+Stopped at: Completed 03-01-PLAN.md
+Resume file: None
