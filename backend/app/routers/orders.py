@@ -7,20 +7,26 @@ computed on the server.
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from decimal import Decimal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Header, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.auth import require_member
 from app.core.db import get_db
 from app.core.errors import ApiError
 from app.core.pagination import Page, PageParams, member_page_params
+from app.models import BusinessSettings, Order, Profile
 from app.services import orders
+from app.services.notifications import NewOrderEvent
 from app.services.profiles import Principal
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/orders", tags=["orders"])
 
@@ -83,9 +89,37 @@ class OrderSummaryOut(BaseModel):
     placed_at: datetime
 
 
+def _queue_order_alert(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session,
+    principal: Principal,
+    order: Order,
+    item_count: int,
+) -> None:
+    """Queue the owner's e-mail. Runs after the order is committed and never fails the request."""
+    try:
+        alert_email = db.scalar(select(BusinessSettings.alert_email).limit(1))
+        business_name = db.scalar(
+            select(Profile.business_name).where(Profile.id == principal.user_id)
+        )
+        event = NewOrderEvent(
+            order_no=order.order_no,
+            business_name=business_name or principal.username,
+            item_count=item_count,
+            total=f"{order.total:.2f}",
+            alert_email=alert_email,
+        )
+        background_tasks.add_task(request.app.state.notifier.order_placed, event)
+    except Exception as exc:  # noqa: BLE001 - the order is already committed
+        logger.warning("order alert not queued: %s", type(exc).__name__)
+
+
 @router.post("", response_model=OrderOut, status_code=201)
 def place_order(
     body: PlaceOrderIn,
+    request: Request,
+    background_tasks: BackgroundTasks,
     response: Response,
     idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
     principal: Principal = Depends(require_member),
@@ -102,9 +136,12 @@ def place_order(
         notes=body.notes,
         idempotency_key=idempotency_key,
     )
-    if not created:
+    out = OrderOut(**orders.order_out(db, order))
+    if created:
+        _queue_order_alert(request, background_tasks, db, principal, order, out.item_count)
+    else:
         response.status_code = 200  # a retry of the same request: the original order
-    return OrderOut(**orders.order_out(db, order))
+    return out
 
 
 @router.get("", response_model=Page[OrderSummaryOut])

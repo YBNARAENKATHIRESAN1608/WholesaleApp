@@ -25,6 +25,7 @@ from app.services import money, numbering, order_states
 from app.services.auth_admin import LocalAuthAdmin
 from app.services.catalogue import now_utc
 from tests import dbutil
+from tests.fakes import RecordingNotifier
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -157,10 +158,16 @@ def local_auth_admin(tmp_path) -> LocalAuthAdmin:
 def make_app(make_settings, token_verifier, local_auth_admin):
     """Build an app on local auth. DATABASE_URL defaults to None so no engine is created."""
 
-    def _make(*, token_verifier=token_verifier, auth_admin=local_auth_admin, **overrides):
+    def _make(
+        *, token_verifier=token_verifier, auth_admin=local_auth_admin, notifier=None, **overrides
+    ):
         overrides.setdefault("DATABASE_URL", None)
+        # Always a recording notifier, so no test can reach an SMTP server or the Expo service.
         return create_app(
-            make_settings(**overrides), token_verifier=token_verifier, auth_admin=auth_admin
+            make_settings(**overrides),
+            token_verifier=token_verifier,
+            auth_admin=auth_admin,
+            notifier=notifier or RecordingNotifier(),
         )
 
     return _make

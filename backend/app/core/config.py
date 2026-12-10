@@ -24,6 +24,7 @@ REPO_ROOT = BACKEND_DIR.parent
 
 SCHEMA_NAME_RE = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 
+_EMAIL_RE = re.compile(r"^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$")
 _PASSWORD_PLACEHOLDERS = {"<password>", "[your-password]", "[password]", "<your-password>"}
 _URL_RE = re.compile(
     r"^(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)(?P<user>[^:/@]*)"
@@ -120,6 +121,17 @@ class Settings(BaseSettings):
     RAZORPAY_WEBHOOK_SECRET: SecretStr | None = None
     LOG_LEVEL: str = "INFO"
 
+    # E-mail to the owner for each new order (NTF-02). With these unset the sender is a no-op.
+    SMTP_HOST: str | None = None
+    SMTP_PORT: int = 587
+    SMTP_SECURITY: Literal["starttls", "ssl"] = "starttls"
+    SMTP_USERNAME: str | None = None
+    SMTP_PASSWORD: SecretStr | None = None
+    SMTP_FROM: str | None = None
+
+    # Expo push service (NTF-01). Always https: tokens and order numbers travel in the body.
+    EXPO_PUSH_URL: str = "https://exp.host/--/api/v2/push/send"
+
     SEED_ADMIN_PASSWORD: SecretStr | None = None
     SEED_MEMBER_TEMP_PASSWORD: SecretStr | None = None
     SEED_PASSWORDS_FILE: Path = Path.home() / ".wholesale-app" / "initial-passwords.txt"
@@ -149,6 +161,31 @@ class Settings(BaseSettings):
         value = value.strip().rstrip("/")
         if not value or "*" in value:
             raise ValueError("ADMIN_ORIGIN must be one explicit origin, never a wildcard")
+        return value
+
+    @field_validator("SMTP_PORT")
+    @classmethod
+    def _check_smtp_port(cls, value: int) -> int:
+        if not 1 <= value <= 65535:
+            raise ValueError("SMTP_PORT must be between 1 and 65535")
+        return value
+
+    @field_validator("SMTP_FROM")
+    @classmethod
+    def _check_smtp_from(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        value = value.strip()
+        if not _EMAIL_RE.match(value):
+            raise ValueError("SMTP_FROM must be an e-mail address")
+        return value
+
+    @field_validator("EXPO_PUSH_URL")
+    @classmethod
+    def _check_expo_push_url(cls, value: str) -> str:
+        value = value.strip()
+        if not value.startswith("https://"):
+            raise ValueError("EXPO_PUSH_URL must be an https URL")
         return value
 
     @field_validator("RATE_LIMIT_DEFAULT")
@@ -279,6 +316,17 @@ class Settings(BaseSettings):
     @property
     def is_production(self) -> bool:
         return self.ENV == "production"
+
+    @property
+    def smtp_configured(self) -> bool:
+        password = self.SMTP_PASSWORD
+        return bool(
+            self.SMTP_HOST
+            and self.SMTP_USERNAME
+            and password is not None
+            and password.get_secret_value()
+            and self.SMTP_FROM
+        )
 
     @property
     def jwt_issuer(self) -> str:
