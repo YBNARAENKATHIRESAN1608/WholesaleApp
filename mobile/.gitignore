@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.expo/
+expo-env.d.ts
+/android
+/ios
+# Defence in depth beside the root .gitignore: env files never leave the PC.
+.env*
+!.env.example

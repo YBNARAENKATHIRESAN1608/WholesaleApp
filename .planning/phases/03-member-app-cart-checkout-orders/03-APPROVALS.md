@@ -102,3 +102,66 @@ STOP.
 
 The phase uses the standard library (smtplib, hashlib, hmac, secrets) and the existing httpx.
 `backend/approved-packages.txt`, `backend/constraints.txt` and the 21 admin pins stay unchanged.
+
+## Addendum (plan 03-11): resolved pins for section (d)
+
+Resolved on 2026-12-10 by read-only registry queries (`npm view <name> time --json`,
+`npm view <name>@<version> peerDependencies --json`) and the `bundledNativeModules.json` inside the
+published `expo@57.0.34` tarball. Rule: newest version published on or before 2026-11-26 that fits
+the range of `expo@57.0.34` or of `jest-expo@57.0.6`. The audit rule (f) is checked after install
+(see "Audit result" below).
+
+| Package | Exact pin | Published | Range it satisfies |
+|---|---|---|---|
+| @expo/vector-icons | 15.1.1 | 2026-02-23 | expo@57.0.34 bundledNativeModules `^15.0.2`; peers `expo-font >=14.0.4` (expo-font@57.0.4 is pinned in section c) |
+| @react-native/jest-preset | 0.86.3 | 2026-08-24 | jest-expo@57.0.6 peer `^0.86.3`; it is also jest-expo's own devDependency pin (newest in range: 0.87 and 0.88 are outside `^0.86.3`) |
+| jest | 29.7.0 | 2023-09-12 | jest-expo@57.0.6 depends on `babel-jest ^29`, `@jest/globals ^29`, `jest-environment-jsdom ^29`; @react-native/jest-preset@0.86.3 depends on `jest-environment-node ^29.7.0`. Jest 30 (newest overall) would mix majors, so the newest 29.x is used |
+| @types/jest | 29.5.14 | 2024-10-23 | matches jest 29 (newest 29.x; 30.0.0 is for jest 30) |
+| @types/react | 19.2.18 | 2026-07-30 | jest-expo@57.0.6 devDependency `~19.2.0` and the SDK 57 template `~19.2.2` (19.3.x is outside the range, so it is not used) |
+| @testing-library/react-native | 13.3.3 | 2025-08-26 | peers `jest >=29`, `react >=18.2`, `react-native >=0.71`, `react-test-renderer >=18.2`; react-test-renderer@19.2.3 arrives as jest-expo@57.0.6's own dependency. v14 needs the separate `test-renderer` package that is not approved, so 13.3.3 (the newest 13.x) is used |
+
+### Further pins approved by the orchestrator's decision of 2026-12-10 (same autonomy rules)
+
+The first install showed that `expo-router@57.0.32` has a hard dependency (`react-native-drawer-layout`)
+whose peers are NOT optional, so npm pulled in unapproved, out-of-range packages
+(`react-native-reanimated@4.8.1`, `react-native-gesture-handler@3.5.1`, `react-native-worklets@0.14.1`,
+`react-dom@19.3.1`). The research assumed these peers were optional (it checked expo-router 58 only).
+They are now pinned explicitly, at exactly the versions in `expo@57.0.34`'s `bundledNativeModules.json`
+(source of truth), and also added to the `APPROVED` list of `mobile/scripts/check-approved.mjs`. The
+Reanimated and gesture-handler code is never imported by app code; it is present only because
+expo-router's drawer layout requires it at install time.
+
+| Package | Exact pin | Published | Reason |
+|---|---|---|---|
+| react-native-reanimated | 4.5.1 | 2026-07-02 | bundledNativeModules exact `4.5.1`; peer of react-native-drawer-layout (a hard dependency of expo-router@57.0.32); peers `react-native 0.83 - 0.86`, `react-native-worklets 0.10.x` |
+| react-native-worklets | 0.10.1 | 2026-07-01 | bundledNativeModules exact `0.10.1`; satisfies expo-modules-core@57.0.26 peer `^0.7.4 .. ^0.10.0` and reanimated's `0.10.x` (0.10.5 was published 2026-11-30, too new and not the SDK pin) |
+| react-native-gesture-handler | 2.32.0 | 2026-06-11 | bundledNativeModules `~2.32.0`; 2.32.0 is the only stable 2.32.x; peer of react-native-drawer-layout (`>=2.0.0`) |
+| react-dom | 19.2.3 | 2025-12-11 | bundledNativeModules exact `19.2.3`; equals react's version; peer of @expo/metro-runtime and expo-router. Without a pin npm resolved 19.3.1, which conflicts with react 19.2.3. Not used by app code |
+| react-test-renderer | 19.2.3 | 2025-12-11 | required peer of @testing-library/react-native@13.3.3 (rule (d)); equals react's version; also jest-expo@57.0.6's own dependency |
+
+The `@radix-ui/*` packages (via `@expo/ui`, a hard dependency of expo-router) are transitive, are
+covered by the audit gate, and are not pinned directly. `check-approved.mjs` stays scoped to direct pins.
+
+### Audit result (rule (f))
+
+`npm audit` on the real lockfile (848 packages): 0 critical, 3 high, all one chain and one documented
+exception below; the other findings are moderate dev tooling.
+
+**Documented exception (orchestrator decision 2026-12-10): `decode-uri-component` through
+`query-string@7.1.3` through `expo-router@57.0.32`.**
+- Advisories GHSA-vcc3-ghjq-m6fr and GHSA-qr28-fpjm-wq7f (denial of service on a malformed
+  percent-encoded string; fixed in decode-uri-component >0.5.0).
+- No fix is available inside SDK 57: `npm audit` offers only expo-router@58 (SDK 58). An `overrides`
+  entry to `decode-uri-component@0.5.1` is rejected because 0.4+ is ESM-only (`"type": "module"`) and
+  `query-string@7` loads it with `require()`.
+- Impact: a client-side denial of service from a crafted malformed deep-link query. There is no server
+  side use. At worst it crashes the attacker's own app session.
+- Follow-up: moving to SDK 58 is deferred to the Phase 4 dev-build upgrade (D-16); this advisory must
+  be re-checked then. `npm audit --audit-level=high` therefore exits non-zero for this one chain; the
+  plan's gate is satisfied only through this recorded exception, and any other high or critical
+  finding is still a STOP.
+
+Moderate findings (all dev, test or CLI tooling that never ships in the app bundle): `minimatch` and
+`glob` (via `@expo/fingerprint`, Jest `@jest/*`, `babel-plugin-istanbul`, `test-exclude`,
+`jest-expo`, `@react-native/jest-preset`), and the packages that only depend on them. The two
+advisories are minimatch DoS/escape and glob `ignore` bypass; none runs in the app.
