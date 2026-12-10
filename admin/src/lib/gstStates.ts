@@ -63,6 +63,10 @@ export const GSTIN_PATTERN = /^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;
 export const GSTIN_MESSAGE =
   "That GSTIN doesn't look right. It has 15 letters and numbers, for example 33ABCDE1234F1Z7.";
 
+/** Same text as backend `accounts.GSTIN_CHECK_MESSAGE` (UI-SPEC B5). Used by the Members form. */
+export const GSTIN_CHECK_MESSAGE =
+  "That GSTIN does not look right. It has 15 letters and numbers, and the last character is a check letter. Check each character.";
+
 // The GSTIN check digit (character 15) is a Luhn mod-36 code over characters 1-14.
 // Mirrors gstin_check_char / gstin_checksum_ok in backend/app/services/gst_states.py.
 const GSTIN_CHARSET = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";

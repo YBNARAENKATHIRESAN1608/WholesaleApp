@@ -9,6 +9,7 @@ import {
   resetSupabase,
   type MockRequest,
 } from "../../test/utils";
+import { GSTIN_CHECK_MESSAGE } from "../../lib/gstStates";
 import type { MemberOut } from "./api";
 
 vi.mock("../../lib/supabase", async () => (await import("../../test/supabaseFake")).mockSupabase());
@@ -165,7 +166,14 @@ describe("Add member", () => {
     expect(screen.getByText("Enter a 10-digit mobile number.")).toBeInTheDocument();
     expect(posted).toHaveLength(0);
 
+    // Right shape, wrong check letter: refused with the check-digit message, nothing is sent.
     await user.type(gstin, "5");
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+    expect(await screen.findByText(GSTIN_CHECK_MESSAGE)).toBeInTheDocument();
+    expect(posted).toHaveLength(0);
+
+    await user.clear(gstin);
+    await user.type(gstin, "33abcde1234f1z7");
     await user.clear(screen.getByLabelText(/^Phone/));
     await user.type(screen.getByLabelText(/^Phone/), "+91 98400 00001");
     await user.click(screen.getByRole("button", { name: "Create account" }));
@@ -174,10 +182,24 @@ describe("Add member", () => {
       username: "sita",
       role: "member",
       phone: "9840000001",
-      gstin: "33ABCDE1234F1Z5",
+      gstin: "33ABCDE1234F1Z7",
       state_code: "33",
       business_name: "Sita Stores",
     });
+  });
+
+  it("shows the GSTIN hint with a valid example and allows a blank GSTIN", async () => {
+    serve(created);
+    const user = setup();
+    renderRoutes("/members/new");
+    await screen.findByRole("button", { name: "Create account" });
+    expect(
+      screen.getByText("Leave blank if the shop is not GST registered. Example: 33ABCDE1234F1Z7."),
+    ).toBeInTheDocument();
+    await fillMember(user);
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+    await screen.findByRole("alertdialog", { name: "Account created" });
+    expect(posted[0].body).toMatchObject({ gstin: null });
   });
 
   it("shows the temporary password once, copies it, and only closes from the footer button", async () => {
