@@ -6,15 +6,20 @@ member and the request row is pending, holding only a hash of the status token.
 
 from __future__ import annotations
 
+import json
+import logging
+import uuid
+
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from app.core.db import get_db
-from app.models import Profile
+from app.models import AuditLog, Profile
 from app.models.profile import AccountRequest
+from app.services import account_requests as service
 from app.services.account_requests import hash_token
-from app.services.auth_admin import member_email
+from app.services.auth_admin import AuthAdminError, AuthAdminWeakPassword, member_email
 from tests.fakes import SpyAuthAdmin
 
 pytestmark = pytest.mark.db
@@ -49,10 +54,10 @@ def spy(local_auth_admin):
 def make_client(make_app, spy, db_session):
     """A client on a FRESH app (so rate-limit buckets are isolated), sharing the test session."""
 
-    def _make(**settings) -> TestClient:
+    def _make(*, raise_server_exceptions: bool = True, **settings) -> TestClient:
         app = make_app(auth_admin=spy, **settings)
         app.dependency_overrides[get_db] = lambda: db_session
-        return TestClient(app)
+        return TestClient(app, raise_server_exceptions=raise_server_exceptions)
 
     return _make
 
@@ -111,3 +116,471 @@ def test_a_request_is_pending_banned_and_inactive(
     assert polled.status_code == 200
     assert polled.json() == {"status": "pending", "reason": None}
     assert polled.headers["cache-control"] == "no-store"
+
+
+# ---- helpers for the guard tests -------------------------------------------------------------
+
+
+def counts(db_session) -> tuple[int, int, int]:
+    """(profiles, account requests, audit rows) currently visible to the test."""
+    return (
+        db_session.scalar(select(func.count()).select_from(Profile)),
+        db_session.scalar(select(func.count()).select_from(AccountRequest)),
+        db_session.scalar(select(func.count()).select_from(AuditLog)),
+    )
+
+
+def add_request_row(db_session, *, username=None, status="pending", token=None, reason=None):
+    row = AccountRequest(
+        username=username or f"u{uuid.uuid4().hex[:10]}",
+        business_name="Filler Traders",
+        contact_name="Filler",
+        phone="9876543210",
+        email="filler@gmail.com",
+        address="1 Filler Street, Chennai",
+        state="Tamil Nadu",
+        state_code="33",
+        status=status,
+        reject_reason=reason,
+        token_hash=hash_token(token or uuid.uuid4().hex),
+    )
+    db_session.add(row)
+    db_session.flush()
+    return row
+
+
+def users_in_store(local_auth_admin) -> dict:
+    path = local_auth_admin._path
+    return json.loads(path.read_text(encoding="utf-8"))["users"] if path.is_file() else {}
+
+
+# ---- rate limits, body cap -------------------------------------------------------------------
+
+
+def test_the_sixth_request_from_one_address_in_an_hour_is_429(make_client):
+    client = make_client()
+    for n in range(5):
+        assert submit(client, username=f"retailer{n}").status_code == 201
+    response = submit(client, username="retailer5")
+    assert response.status_code == 429
+    assert response.json()["code"] == "rate_limited"
+
+
+def test_a_fresh_app_has_fresh_rate_limit_buckets(make_client):
+    for _ in range(2):
+        client = make_client()
+        assert submit(client).status_code in (201, 409)
+
+
+def test_the_31st_status_poll_in_a_minute_is_429(make_client):
+    client = make_client()
+    token = "a" * 43
+    for _ in range(30):
+        assert status(client, token).status_code == 401
+    response = status(client, token)
+    assert response.status_code == 429
+    assert response.json()["code"] == "rate_limited"
+
+
+def test_the_limiter_runs_before_the_body_is_checked(make_client):
+    client = make_client(RATE_LIMIT_ACCOUNT_REQUEST="1/hour")
+    assert submit(client).status_code == 201
+    assert client.post("/account-requests", json={"nonsense": 1}).status_code == 429
+
+
+def test_a_failing_limit_store_fails_closed(make_client):
+    client = make_client()
+
+    class Broken:
+        def hit(self, key):
+            raise RuntimeError("store down")
+
+    client.app.state.account_request_limiter = Broken()
+    response = submit(client)
+    assert response.status_code == 503
+    assert response.json()["code"] == "rate_limit_unavailable"
+
+
+def test_a_body_over_16_kib_is_413_and_creates_nothing(client, db_session):
+    before = counts(db_session)
+    response = client.post(
+        "/account-requests", content=json.dumps(valid_body(address="x" * (17 * 1024))),
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 413
+    assert counts(db_session) == before
+
+
+def test_a_chunked_body_over_16_kib_is_413(client, db_session):
+    before = counts(db_session)
+
+    def chunks():
+        for _ in range(3):
+            yield b" " * 8000
+
+    response = client.post(
+        "/account-requests", content=chunks(), headers={"Content-Type": "application/json"}
+    )
+    assert response.status_code == 413
+    assert counts(db_session) == before
+
+
+# ---- strict validation -----------------------------------------------------------------------
+
+
+def test_a_role_field_is_refused_and_no_admin_can_be_requested(client, db_session):
+    before = counts(db_session)
+    response = client.post("/account-requests", json={**valid_body(), "role": "admin"})
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"
+    assert counts(db_session) == before
+
+
+def test_any_other_unknown_field_is_422(client):
+    body = {**valid_body(), "is_active": True}
+    assert client.post("/account-requests", json=body).status_code == 422
+
+
+def test_the_profile_of_a_request_is_always_an_inactive_member(client, db_session):
+    assert submit(client).status_code == 201
+    profile = db_session.scalars(select(Profile)).one()
+    assert (profile.role, profile.is_active) == ("member", False)
+
+
+def test_a_missing_email_is_422(client):
+    body = valid_body()
+    del body["email"]
+    assert client.post("/account-requests", json=body).status_code == 422
+
+
+@pytest.mark.parametrize("email", ["", "no-at-sign", "a@b", "two@@gmail.com", "sp ace@gmail.com"])
+def test_a_badly_shaped_email_is_422(client, email):
+    assert submit(client, email=email).status_code == 422
+
+
+def test_a_provider_typo_gets_a_suggestion(client, db_session):
+    before = counts(db_session)
+    response = submit(client, email="user@gmial.com")
+    assert response.status_code == 422
+    messages = [error["msg"] for error in response.json()["detail"]]
+    assert any("Did you mean user@gmail.com?" in message for message in messages)
+    assert counts(db_session) == before
+
+
+def test_gstin_is_optional(client, db_session):
+    assert submit(client, gstin=None).status_code == 201
+    assert db_session.scalars(select(AccountRequest)).one().gstin is None
+
+
+def test_a_gstin_with_a_wrong_check_digit_is_422(client):
+    assert submit(client, gstin="33ABCDE1234F1Z5").status_code == 422
+
+
+def test_a_gstin_whose_state_differs_from_the_state_code_is_422(client):
+    assert submit(client, gstin="29ABCDE1234F1ZW", state_code="33").status_code == 422
+
+
+def test_a_valid_gstin_for_another_state_is_accepted(client):
+    assert submit(client, gstin="29ABCDE1234F1ZW", state_code="29").status_code == 201
+
+
+def test_an_unknown_state_code_is_422(client):
+    assert submit(client, state_code="98", gstin=None).status_code == 422
+
+
+@pytest.mark.parametrize(
+    "password", ["short-pw9", "x" * 73, "\u00e9" * 37]  # 9 chars; 73 bytes; 74 bytes in 37 chars
+)
+def test_a_password_outside_10_to_72_bytes_is_422(client, password):
+    assert submit(client, password=password).status_code == 422
+
+
+def test_a_password_of_exactly_72_bytes_is_accepted(client):
+    assert submit(client, password="x" * 72).status_code == 201
+
+
+@pytest.mark.parametrize("username", ["Ab", "a" * 33, "has space", "bad/char"])
+def test_a_badly_formed_username_is_422(client, username):
+    assert submit(client, username=username).status_code == 422
+
+
+def test_the_username_is_stored_lower_case(client, db_session):
+    assert submit(client, username="  Lakshmi.Stores ").status_code == 201
+    assert db_session.scalars(select(Profile)).one().username == "lakshmi.stores"
+
+
+@pytest.mark.parametrize("phone", ["12345", "abcdefghij", "0000"])
+def test_a_bad_phone_is_422(client, phone):
+    assert submit(client, phone=phone).status_code == 422
+
+
+@pytest.mark.parametrize("field", ["business_name", "contact_name", "address"])
+def test_blank_required_text_is_422(client, field):
+    assert submit(client, **{field: "   "}).status_code == 422
+
+
+# ---- honeypot --------------------------------------------------------------------------------
+
+
+def test_a_filled_honeypot_looks_like_success_but_creates_nothing(
+    client, spy, db_session, local_auth_admin, caplog
+):
+    before = counts(db_session)
+    with caplog.at_level(logging.INFO):
+        response = submit(client, website="http://spam")
+
+    assert response.status_code == 201
+    assert response.headers["cache-control"] == "no-store"
+    token = response.json()["token"]
+    assert response.json()["status"] == "pending"
+    assert spy.called("create_user") == []
+    assert users_in_store(local_auth_admin) == {}
+    assert counts(db_session) == before
+    assert "account request honeypot tripped" in caplog.text
+    assert status(client, token).status_code == 401  # the token is not known anywhere
+
+
+def test_a_honeypot_request_still_counts_against_the_limit(make_client):
+    client = make_client(RATE_LIMIT_ACCOUNT_REQUEST="1/hour")
+    assert submit(client, website="x").status_code == 201
+    assert submit(client).status_code == 429
+
+
+# ---- pending cap -----------------------------------------------------------------------------
+
+
+def test_100_pending_requests_close_the_queue(client, spy, db_session):
+    for _ in range(100):
+        add_request_row(db_session)
+    before = counts(db_session)
+
+    response = submit(client)
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "requests_closed"
+    assert spy.called("create_user") == []
+    assert counts(db_session) == before
+
+
+def test_99_pending_requests_still_leave_room(client, db_session):
+    for _ in range(99):
+        add_request_row(db_session)
+    assert submit(client).status_code == 201
+
+
+def test_decided_requests_do_not_count_toward_the_cap(client, db_session):
+    for _ in range(100):
+        add_request_row(db_session, status="rejected", reason="no")
+    assert submit(client).status_code == 201
+
+
+def test_the_cap_is_a_setting(make_client, db_session):
+    client = make_client(ACCOUNT_REQUEST_MAX_PENDING=2)
+    add_request_row(db_session)
+    add_request_row(db_session)
+    assert submit(client).status_code == 503
+
+
+# ---- taken usernames -------------------------------------------------------------------------
+
+
+def test_a_username_used_by_a_member_is_409(client, spy, db_session, make_member):
+    make_member(username="lakshmi.stores")
+    before = counts(db_session)
+
+    response = submit(client)
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "username_taken"
+    assert spy.called("create_user") == []
+    assert counts(db_session) == before
+
+
+def test_a_username_used_by_a_pending_request_is_409(client, db_session):
+    assert submit(client).status_code == 201
+    before = counts(db_session)
+
+    response = submit(client, email="other@gmail.com")
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "username_taken"
+    assert counts(db_session) == before
+
+
+def test_a_username_only_used_by_a_rejected_request_is_accepted(client, db_session):
+    add_request_row(db_session, username="lakshmi.stores", status="rejected", reason="no")
+    response = submit(client)
+    assert response.status_code == 201
+    assert status(client, response.json()["token"]).json() == {
+        "status": "pending",
+        "reason": None,
+    }
+
+
+def test_the_same_username_in_other_case_is_409(client, make_member):
+    make_member(username="lakshmi.stores")
+    assert submit(client, username="LAKSHMI.STORES").status_code == 409
+
+
+def test_a_leftover_auth_user_without_a_profile_is_adopted_and_stays_banned(
+    client, spy, db_session, local_auth_admin
+):
+    old_id = local_auth_admin.create_user(member_email("lakshmi.stores"), "Old-Passw0rd-xyz")
+
+    response = submit(client)
+
+    assert response.status_code == 201
+    profile = db_session.scalars(select(Profile)).one()
+    assert profile.id == old_id
+    assert local_auth_admin.verify_password(member_email("lakshmi.stores"), PASSWORD) is None
+    old_password = "Old-Passw0rd-xyz"  # noqa: S105
+    assert local_auth_admin.verify_password(member_email("lakshmi.stores"), old_password) is None
+    local_auth_admin.set_banned(old_id, False)  # what an accept will do
+    assert local_auth_admin.verify_password(member_email("lakshmi.stores"), PASSWORD) == old_id
+    assert spy.called("set_banned") != [] and spy.called("update_password") != []
+
+
+# ---- sign-in service failures, compensation --------------------------------------------------
+
+
+def test_a_failing_auth_service_is_502_and_leaves_nothing(client, spy, db_session):
+    spy.fail["create_user"] = AuthAdminError("boom")
+    before = counts(db_session)
+
+    response = submit(client)
+
+    assert response.status_code == 502
+    assert response.json()["code"] == "auth_unavailable"
+    assert counts(db_session) == before
+
+
+def test_a_refused_password_is_502_auth_policy(client, spy, db_session):
+    spy.fail["create_user"] = AuthAdminWeakPassword("weak")
+    before = counts(db_session)
+
+    response = submit(client)
+
+    assert response.status_code == 502
+    assert response.json()["code"] == "auth_policy"
+    assert counts(db_session) == before
+
+
+def test_a_database_failure_after_the_auth_user_exists_deletes_it(
+    make_client, spy, db_session, local_auth_admin, monkeypatch
+):
+    client = make_client(raise_server_exceptions=False)
+    before = counts(db_session)
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("database went away")
+
+    monkeypatch.setattr(service.audit, "record", boom)
+
+    response = submit(client)
+
+    assert response.status_code == 500
+    assert len(spy.called("create_user")) == 1
+    assert len(spy.called("delete_user")) == 1  # compensation
+    assert users_in_store(local_auth_admin) == {}
+    assert counts(db_session) == before
+
+
+# ---- status answers --------------------------------------------------------------------------
+
+
+def test_status_without_a_header_is_401(client):
+    response = client.get("/account-requests/status")
+    assert response.status_code == 401
+    assert response.json()["code"] == "invalid_status_token"
+
+
+@pytest.mark.parametrize("token", ["", "short", "x" * 129, "has space in it .........", "ü" * 30])
+def test_status_with_a_malformed_token_is_401(client, token):
+    try:
+        response = client.get("/account-requests/status", headers={"X-Status-Token": token})
+    except UnicodeEncodeError:
+        return  # the client cannot even send it
+    assert response.status_code == 401
+    assert response.json()["code"] == "invalid_status_token"
+
+
+def test_status_with_an_unknown_43_character_token_is_401(client):
+    response = status(client, "a" * 43)
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Invalid status token", "code": "invalid_status_token"}
+
+
+def test_status_of_an_approved_request(client, db_session):
+    token = submit(client).json()["token"]
+    db_session.scalars(select(AccountRequest)).one().status = "approved"
+    db_session.flush()
+
+    response = status(client, token)
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "approved", "reason": None}
+
+
+def test_status_of_a_rejected_request_carries_the_reason(client, db_session):
+    token = submit(client).json()["token"]
+    row = db_session.scalars(select(AccountRequest)).one()
+    row.status, row.reject_reason = "rejected", "GSTIN mismatch"
+    db_session.flush()
+
+    response = status(client, token)
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "rejected", "reason": "GSTIN mismatch"}
+    assert set(response.json()) == {"status", "reason"}
+
+
+def test_a_reason_is_never_shown_for_a_request_that_is_not_rejected(client, db_session):
+    token = submit(client).json()["token"]
+    db_session.scalars(select(AccountRequest)).one().reject_reason = "left over"
+    db_session.flush()
+    assert status(client, token).json() == {"status": "pending", "reason": None}
+
+
+def test_a_token_only_opens_its_own_request(client, db_session):
+    first = submit(client).json()["token"]
+    second = submit(client, username="other.retailer", email="o@gmail.com").json()["token"]
+    rows = {r.username: r for r in db_session.scalars(select(AccountRequest))}
+    rows["other.retailer"].status = "approved"
+    db_session.flush()
+
+    assert status(client, first).json()["status"] == "pending"
+    assert status(client, second).json()["status"] == "approved"
+
+
+def test_the_stored_hash_is_not_usable_as_a_token(client, db_session):
+    submit(client)
+    stored = db_session.scalars(select(AccountRequest)).one().token_hash
+    assert status(client, stored).status_code == 401
+
+
+def test_the_audit_row_holds_the_username_only(client, db_session):
+    submit(client)
+    entry = db_session.scalars(
+        select(AuditLog).where(AuditLog.action == "account_request.submit")
+    ).one()
+    assert entry.actor_id is None
+    assert entry.details == {"username": "lakshmi.stores"}
+
+
+# ---- nothing private in the logs -------------------------------------------------------------
+
+
+def test_logs_never_hold_the_password_token_email_or_phone(client, spy, caplog):
+    with caplog.at_level(logging.DEBUG):
+        created = submit(client)
+        token = created.json()["token"]
+        status(client, token)
+        submit(client, website="http://spam", username="bot.one")
+        submit(client, username="x")  # a 422
+        spy.fail["create_user"] = AuthAdminError("boom")
+        submit(client, username="fails.here")
+        client.get("/account-requests/status", headers={"X-Status-Token": "b" * 43})
+
+    text = caplog.text
+    for private in (PASSWORD, token, "lakshmi@gmail.com", "9876543210", "98765 43210"):
+        assert private not in text

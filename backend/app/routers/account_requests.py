@@ -30,6 +30,7 @@ from app.core.ratelimit import (
 )
 from app.services import account_requests
 from app.services.accounts import normalise_gstin, normalise_phone, normalise_username
+from app.services.emailcheck import check_email
 from app.services.gst_states import GST_STATES
 
 router = APIRouter(prefix="/account-requests", tags=["account-requests"])
@@ -38,7 +39,6 @@ MAX_BODY_BYTES = 16 * 1024
 MAX_PASSWORD_BYTES = 72  # bcrypt (used by Supabase) ignores everything past 72 bytes
 MIN_PASSWORD_LENGTH = 10
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,128}$")
-_EMAIL_MESSAGE = "Enter an e-mail address like name@example.com."
 
 Text200 = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Text120 = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
@@ -68,13 +68,7 @@ class AccountRequestIn(BaseModel):
     @field_validator("email")
     @classmethod
     def _email_valid(cls, value: str) -> str:
-        value = value.strip()
-        if value.count("@") != 1 or any(char.isspace() for char in value):
-            raise ValueError(_EMAIL_MESSAGE)
-        local, domain = value.split("@")
-        if not local or "." not in domain:
-            raise ValueError(_EMAIL_MESSAGE)
-        return value
+        return check_email(value)
 
     @field_validator("state_code")
     @classmethod
