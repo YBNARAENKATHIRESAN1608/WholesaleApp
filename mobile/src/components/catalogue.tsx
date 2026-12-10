@@ -20,6 +20,8 @@ import { MAX_FONT_SCALE, Text } from "./ui";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
 
+const ROW_PADDING = 12;
+
 // ---------------------------------------------------------------------------------------------
 // Photo access token. Photos need the Bearer token (T-03-71). It is sent as a header only and the
 // token lives in one module-level store that follows the Supabase session (including
@@ -318,6 +320,58 @@ export const CategoryTile = memo(function CategoryTile({ category, index, onPres
   );
 });
 
+export interface CategoryRowProps {
+  icon: string | null;
+  name: string;
+  /** Small muted line under the name, for example "3 sub-categories". Omitted when empty. */
+  subtitle?: string;
+  accessibilityLabel?: string;
+  onPress: () => void;
+}
+
+/** A full-width row for Browse and Category: 72 tile, name, optional count, chevron. */
+export const CategoryRow = memo(function CategoryRow({ icon, name, subtitle, accessibilityLabel, onPress }: CategoryRowProps) {
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? (subtitle ? `${name}, ${subtitle}` : name)}
+      onPress={onPress}
+      android_ripple={{ color: colors.hairline }}
+      style={[
+        {
+          minHeight: 72 + ROW_PADDING * 2,
+          flexDirection: "row",
+          alignItems: "center",
+          gap: ROW_PADDING,
+          backgroundColor: colors.card,
+          borderRadius: radius.lg,
+          padding: ROW_PADDING,
+        },
+        shadow.card,
+      ]}
+    >
+      <ProductImage path={null} icon={icon} name={name} width={72} height={72} />
+      <View style={{ flex: 1 }}>
+        <Text role="bodyStrong" numberOfLines={2}>
+          {name}
+        </Text>
+        {subtitle ? (
+          <Text role="small" muted>
+            {subtitle}
+          </Text>
+        ) : null}
+      </View>
+      <Ionicons
+        name="chevron-forward"
+        size={22}
+        color={colors.muted}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      />
+    </Pressable>
+  );
+});
+
 // ---------------------------------------------------------------------------------------------
 // Stock chip and ADD button
 
@@ -471,7 +525,6 @@ export interface ProductItemProps {
   onOpen: (product: ProductCardData) => void;
 }
 
-const ROW_PADDING = 12;
 const ROW_NAME_HEIGHT = 48; // two lines of Body strong
 const ROW_BASE_HEIGHT = ROW_PADDING * 2 + ROW_NAME_HEIGHT + 24 + 20;
 const CHIP_HEIGHT = 28;

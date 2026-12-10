@@ -1,8 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen } from "@testing-library/react-native";
 import type { ReactNode } from "react";
+import { FlatList } from "react-native";
 
+import BrowseScreen from "../../app/(app)/(tabs)/categories";
 import HomeScreen from "../../app/(app)/(tabs)/index";
+import CategoryScreen from "../../app/(app)/category/[id]";
+import ProductsScreen from "../../app/(app)/products";
 import { ApiError } from "../lib/api";
 import { formatMoney } from "../lib/format";
 import { ToastProvider } from "./Toast";
@@ -115,6 +119,10 @@ interface World {
   putError: unknown;
   /** Paths that answer with a network error until cleared. */
   failing: Set<string>;
+  categories: unknown;
+  /** Answers GET /products?... for the list screen (page_size 20). Throw to fail. */
+  list: (params: URLSearchParams) => unknown;
+  listCalls: string[];
 }
 
 let world: World;
@@ -127,6 +135,9 @@ function resetWorld() {
     puts: [],
     putError: null,
     failing: new Set(),
+    categories: [],
+    list: () => ({ items: [TEA], page: 1, page_size: 20, total: 1 }),
+    listCalls: [],
   };
 }
 
@@ -141,6 +152,11 @@ mockApiJson.mockImplementation(async (path: string, init?: RequestInit) => {
   if (world.failing.has(path)) throw new ApiError(0, "network_error", "Cannot reach the server.");
   if (path === "/home") return world.home;
   if (path.startsWith("/products?page_size=8")) return world.products;
+  if (path === "/categories") return world.categories;
+  if (path.startsWith("/products?")) {
+    world.listCalls.push(path);
+    return world.list(new URLSearchParams(path.split("?")[1]));
+  }
   if (path === "/cart") return world.cart;
   throw new Error(`unexpected request ${path}`);
 });
@@ -297,3 +313,265 @@ describe("Home states (A5)", () => {
   });
 });
 
+
+// ---- Task 2: Browse, Category and Products -------------------------------------------------------
+
+const CATEGORIES = [
+  {
+    id: "beverages",
+    name: "Beverages",
+    slug: "beverages",
+    icon: "🥤",
+    sort_order: 1,
+    children: [
+      { id: "tea", name: "Tea", slug: "tea", icon: "🍵", sort_order: 1 },
+      { id: "coffee", name: "Coffee", slug: "coffee", icon: "☕", sort_order: 2 },
+      { id: "juices", name: "Juices", slug: "juices", icon: "🧃", sort_order: 3 },
+    ],
+  },
+  {
+    id: "snacks",
+    name: "Snacks",
+    slug: "snacks",
+    icon: "🍪",
+    sort_order: 2,
+    children: [{ id: "namkeen", name: "Namkeen", slug: "namkeen", icon: null, sort_order: 1 }],
+  },
+  { id: "flour", name: "Flour", slug: "flour", icon: "🍞", sort_order: 3, children: [] },
+];
+
+function product(n: number, extra: Record<string, unknown> = {}) {
+  return { ...TEA, id: `p${n}`, sku: `SKU-${n}`, name: `Product ${n}`, unit: null, ...extra };
+}
+
+function pageOf(items: unknown[], page: number, total: number, size = 20) {
+  return { items, page, page_size: size, total };
+}
+
+describe("Browse (A6)", () => {
+  it("lists categories with singular and plural sub-category counts, hidden at zero", async () => {
+    world.categories = CATEGORIES;
+    renderWithApp(<BrowseScreen />);
+    expect(await screen.findByText("Beverages")).toBeTruthy();
+    expect(screen.getByText("3 sub-categories")).toBeTruthy();
+    expect(screen.getByText("1 sub-category")).toBeTruthy();
+    expect(screen.getByLabelText("Flour")).toBeTruthy(); // no count in its label
+    expect(screen.queryByText("0 sub-categories")).toBeNull();
+    // The Phase 3 category API sends no product_count, so no product count is drawn.
+    expect(screen.queryByText(/products/)).toBeNull();
+  });
+
+  it("opens Category for a parent with children and Products for one without", async () => {
+    world.categories = CATEGORIES;
+    renderWithApp(<BrowseScreen />);
+    fireEvent.press(await screen.findByLabelText("Beverages, 3 sub-categories"));
+    expect(mockRouter.push).toHaveBeenLastCalledWith("/category/beverages");
+    fireEvent.press(screen.getByLabelText("Flour"));
+    expect(mockRouter.push).toHaveBeenLastCalledWith({ pathname: "/products", params: { categoryId: "flour", title: "Flour" } });
+  });
+
+  it("opens the search with the keyboard from the header icon", async () => {
+    world.categories = CATEGORIES;
+    renderWithApp(<BrowseScreen />);
+    fireEvent.press(await screen.findByRole("button", { name: "Search products" }));
+    expect(mockRouter.push).toHaveBeenLastCalledWith({ pathname: "/products", params: { autofocus: "1" } });
+  });
+
+  it("shows the empty and error copy", async () => {
+    world.categories = [];
+    const first = renderWithApp(<BrowseScreen />);
+    expect(await screen.findByText("No categories yet")).toBeTruthy();
+    expect(screen.getByText("The shop has not added categories yet. Please check again soon.")).toBeTruthy();
+    first.unmount();
+
+    world.failing.add("/categories");
+    renderWithApp(<BrowseScreen />);
+    expect(await screen.findByText("We could not load categories")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try loading again" })).toBeTruthy();
+  });
+});
+
+describe("Category (A6)", () => {
+  it("shows All in {category} first, then each sub-category, and opens Products filtered", async () => {
+    world.categories = CATEGORIES;
+    mockParams = { id: "beverages" };
+    renderWithApp(<CategoryScreen />);
+    expect(await screen.findByText("All in Beverages")).toBeTruthy();
+    const labels = screen.getAllByRole("button").map((b) => b.props.accessibilityLabel).filter(Boolean);
+    expect(labels.slice(0, 5)).toEqual(["Back to Categories", "All in Beverages", "Tea", "Coffee", "Juices"]);
+    fireEvent.press(screen.getByLabelText("Coffee"));
+    expect(mockRouter.push).toHaveBeenLastCalledWith({ pathname: "/products", params: { categoryId: "coffee", title: "Coffee" } });
+    fireEvent.press(screen.getByLabelText("All in Beverages"));
+    expect(mockRouter.push).toHaveBeenLastCalledWith({ pathname: "/products", params: { categoryId: "beverages", title: "Beverages" } });
+    fireEvent.press(screen.getByLabelText("Back to Categories"));
+    expect(mockRouter.back).toHaveBeenCalled();
+  });
+});
+
+describe("Products list and search (A7)", () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it("shows 5 skeleton rows on first load", async () => {
+    world.list = () => new Promise(() => undefined); // the list request never answers
+    renderWithApp(<ProductsScreen />);
+    expect(screen.getAllByTestId("skeleton-row")).toHaveLength(5);
+  });
+
+  it("shows the count line as 1 product and as many products", async () => {
+    world.list = () => pageOf([product(1)], 1, 1);
+    const first = renderWithApp(<ProductsScreen />);
+    expect(await screen.findByText("1 product")).toBeTruthy();
+    first.unmount();
+    world.list = () => pageOf([product(1), product(2)], 1, 134);
+    renderWithApp(<ProductsScreen />);
+    expect(await screen.findByText("134 products")).toBeTruthy();
+  });
+
+  it("waits 300 ms after typing, keeps old rows at 60% opacity while loading, and Clear search resets", async () => {
+    world.list = (params) =>
+      params.get("q") === "basmti" ? pageOf([product(9, { name: "Basmati Rice" })], 1, 1) : pageOf([product(1)], 1, 1);
+    renderWithApp(<ProductsScreen />);
+    await screen.findByText("Product 1");
+    expect(screen.getByTestId("product-list").props.style.opacity).toBe(1);
+
+    jest.useFakeTimers();
+    fireEvent.changeText(screen.getByLabelText("Search by name or code"), "basmti");
+    await act(async () => {
+      jest.advanceTimersByTime(299);
+    });
+    expect(world.listCalls.some((path) => path.includes("q=basmti"))).toBe(false);
+
+    // The server answers slowly so the placeholder state can be seen.
+    let release: (value: unknown) => void = () => undefined;
+    world.list = () => new Promise((resolve) => (release = resolve));
+    await act(async () => {
+      jest.advanceTimersByTime(2);
+    });
+    expect(world.listCalls.some((path) => path.includes("q=basmti"))).toBe(true);
+    expect(screen.getByText("Product 1")).toBeTruthy();
+    expect(screen.getByTestId("product-list").props.style.opacity).toBe(0.6);
+
+    await act(async () => {
+      release(pageOf([product(9, { name: "Basmati Rice" })], 1, 1));
+    });
+    expect(await screen.findByText("Basmati Rice")).toBeTruthy();
+    expect(screen.getByText("1 product")).toBeTruthy();
+    expect(screen.getByText("Search results")).toBeTruthy();
+
+    jest.useRealTimers();
+    world.list = () => pageOf([product(1)], 1, 1);
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Clear search" }));
+    });
+    expect(await screen.findByText("Product 1")).toBeTruthy();
+    expect(screen.getByLabelText("Search by name or code").props.value).toBe("");
+  });
+
+  it("filters by category chips and sends category_id", async () => {
+    world.categories = CATEGORIES;
+    mockParams = { categoryId: "beverages", title: "Beverages" };
+    world.list = (params) =>
+      pageOf([product(params.get("category_id") === "tea" ? 7 : 1)], 1, 1);
+    renderWithApp(<ProductsScreen />);
+    expect(await screen.findByText("Product 1")).toBeTruthy();
+    expect(world.listCalls[0]).toContain("category_id=beverages");
+    fireEvent.press(await screen.findByRole("button", { name: "Tea" }));
+    expect(await screen.findByText("Product 7")).toBeTruthy();
+    expect(world.listCalls[world.listCalls.length - 1]).toContain("category_id=tea");
+    expect(screen.getByRole("button", { name: "Tea" }).props.accessibilityState.selected).toBe(true);
+    expect(screen.getByRole("button", { name: "All" })).toBeTruthy();
+  });
+
+  it("loads the next page near the end, shows a failure row with a retry, and ends with That is everything.", async () => {
+    let failPage2 = true;
+    world.list = (params) => {
+      const page = Number(params.get("page"));
+      if (page === 1) return pageOf(Array.from({ length: 20 }, (_, i) => product(i + 1)), 1, 22);
+      if (failPage2) throw new ApiError(0, "network_error", "Cannot reach the server.");
+      return pageOf([product(21), product(22)], 2, 22);
+    };
+    renderWithApp(<ProductsScreen />);
+    await screen.findByText("Product 1");
+    expect(screen.getByText("22 products")).toBeTruthy();
+    expect(screen.queryByText("That is everything.")).toBeNull();
+
+    await act(async () => {
+      fireEvent(screen.UNSAFE_getByType(FlatList), "endReached");
+    });
+    expect(await screen.findByText("We could not load more products.")).toBeTruthy();
+
+    failPage2 = false;
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Load more products" }));
+    });
+    expect(await screen.findByText("That is everything.")).toBeTruthy();
+    expect(world.listCalls.filter((path) => path.includes("page=2")).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("shows No products found with Clear search for an empty search", async () => {
+    world.list = (params) => (params.get("q") ? pageOf([], 1, 0) : pageOf([product(1)], 1, 1));
+    mockParams = {};
+    renderWithApp(<ProductsScreen />);
+    await screen.findByText("Product 1");
+    fireEvent.changeText(screen.getByLabelText("Search by name or code"), "zzzz");
+    expect(await screen.findByText("No products found")).toBeTruthy();
+    expect(screen.getByText("Try a different word, or check the spelling.")).toBeTruthy();
+    await act(async () => {
+      fireEvent.press(screen.getAllByRole("button", { name: "Clear search" })[0]);
+    });
+    expect(await screen.findByText("Product 1")).toBeTruthy();
+  });
+
+  it("shows Nothing here yet with Browse categories for an empty category", async () => {
+    world.list = () => pageOf([], 1, 0);
+    mockParams = { categoryId: "flour", title: "Flour" };
+    renderWithApp(<ProductsScreen />);
+    expect(await screen.findByText("Nothing here yet")).toBeTruthy();
+    expect(screen.getByText("There are no products in Flour right now. Try another category.")).toBeTruthy();
+    fireEvent.press(screen.getByRole("button", { name: "Browse categories" }));
+    expect(mockRouter.replace).toHaveBeenCalledWith("/categories");
+  });
+
+  it("shows We could not load products with Try loading again", async () => {
+    world.list = () => {
+      throw new ApiError(500, "internal_error", "boom");
+    };
+    renderWithApp(<ProductsScreen />);
+    expect(await screen.findByText("We could not load products")).toBeTruthy();
+    world.list = () => pageOf([product(1)], 1, 1);
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Try loading again" }));
+    });
+    expect(await screen.findByText("Product 1")).toBeTruthy();
+  });
+
+  it("shows the Out of stock chip and no ADD button, names wrap to 2 lines, and ADD adds the MOQ", async () => {
+    world.list = () =>
+      pageOf(
+        [product(1, { stock_status: "out_of_stock", name: "A very long product name that keeps going on" }), product(2, { stock_status: "low_stock" })],
+        1,
+        2,
+      );
+    renderWithApp(<ProductsScreen />);
+    expect(await screen.findByText("Out of stock")).toBeTruthy();
+    expect(screen.getByText("Only few left")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Add A very long/ })).toBeNull();
+    expect(screen.getByText("A very long product name that keeps going on").props.numberOfLines).toBe(2);
+    expect(screen.getAllByText("Carton of 12 · Min order 12").length).toBe(2);
+    expect(screen.getAllByText(/\+ 5% GST/).length).toBe(2);
+
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Add Product 2 to cart" }));
+    });
+    expect(world.puts[0].body).toEqual({ quantity: 12 });
+  });
+
+  it("shows the floating cart bar while the cart has lines", async () => {
+    world.cart = cartWith(TEA, 12);
+    world.list = () => pageOf([product(1)], 1, 1);
+    renderWithApp(<ProductsScreen />);
+    expect(await screen.findByText("₹1,260.00 incl. GST")).toBeTruthy();
+  });
+});

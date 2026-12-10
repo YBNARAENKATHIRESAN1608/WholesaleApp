@@ -15,6 +15,7 @@ type IconName = React.ComponentProps<typeof Ionicons>["name"];
 // here, in that order before Account.
 const TABS: { name: string; title: string; icon: IconName; iconActive: IconName }[] = [
   { name: "index", title: "Home", icon: "home-outline", iconActive: "home" },
+  { name: "categories", title: "Browse", icon: "grid-outline", iconActive: "grid" },
   { name: "account", title: "Account", icon: "person-outline", iconActive: "person" },
 ];
 
