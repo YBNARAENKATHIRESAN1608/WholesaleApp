@@ -115,6 +115,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [queryClient],
   );
 
+  // A request still loading when the session ended can be started again by a screen that has not
+  // unmounted yet. Once the signed-out state is on screen nothing observes the cache, so empty it
+  // once more (AR-09 / IN-02); without this a busy machine left empty entries of the old session.
+  useEffect(() => {
+    if (state.status === "signed-out") queryClient.clear();
+  }, [state.status, queryClient]);
+
   /** Apply the answer of a session check: a signed-out answer ends the session, others just set state. */
   const applyOutcome = useCallback(
     (outcome: CheckOutcome) => {

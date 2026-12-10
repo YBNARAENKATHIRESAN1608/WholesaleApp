@@ -10,14 +10,17 @@ import {
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router";
 import { useAuth } from "../auth/AuthProvider";
 import { PageTitleContext } from "../hooks/usePageTitle";
+import { formatCount, useCounters } from "../lib/counters";
 import { Button } from "./Button";
 import { ConfirmProvider } from "./ConfirmDialog";
 import { Icon, type IconName } from "./Icon";
 import { LogoTile } from "./LogoTile";
 
 // UI-SPEC order. Requests joins after Members (Plan 03-10); no Dashboard, Promotions or Audit log until those phases exist.
-const NAV_ITEMS: ReadonlyArray<{ to: string; label: string; icon: IconName }> = [
-  { to: "/orders", label: "Orders", icon: "receipt" },
+type BadgeKey = "orders" | "requests";
+
+const NAV_ITEMS: ReadonlyArray<{ to: string; label: string; icon: IconName; badge?: BadgeKey }> = [
+  { to: "/orders", label: "Orders", icon: "receipt", badge: "orders" },
   { to: "/products", label: "Products", icon: "box" },
   { to: "/categories", label: "Categories", icon: "folder" },
   { to: "/members", label: "Members", icon: "users" },
@@ -56,6 +59,22 @@ export function AppShell() {
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const wasOpen = useRef(false);
+
+  // The sidebar counts. A failed read hides the badges and shows no error (UI-SPEC).
+  const counters = useCounters();
+  const counts = counters.isError || !counters.data ? null : counters.data;
+  const badgeCounts: Record<BadgeKey, number> = {
+    orders: counts?.placed_orders ?? 0,
+    requests: counts?.pending_requests ?? 0,
+  };
+  // A polite announcement, only when the number of waiting orders goes up between two readings.
+  const [seenOrders, setSeenOrders] = useState<number | null>(null);
+  const [announcement, setAnnouncement] = useState("");
+  if (counts && counts.placed_orders !== seenOrders) {
+    setSeenOrders(counts.placed_orders);
+    const rise = seenOrders === null ? 0 : counts.placed_orders - seenOrders;
+    setAnnouncement(rise > 0 ? `${rise} new ${rise === 1 ? "order" : "orders"} arrived.` : "");
+  }
 
   const signedInAs = `Signed in as ${username ?? ""}`;
   const closeDrawer = useCallback(() => setOpenFor(null), []);
@@ -124,6 +143,9 @@ export function AppShell() {
         <a className="skip-link" href="#main" onClick={onSkipClick}>
           Skip to main content
         </a>
+        <div className="visually-hidden" role="status" aria-live="polite">
+          {announcement}
+        </div>
 
         <aside
           id="sidebar"
@@ -142,6 +164,14 @@ export function AppShell() {
                   <NavLink to={item.to} className="nav-item" onClick={closeDrawer}>
                     <Icon name={item.icon} />
                     <span>{item.label}</span>
+                    {item.badge && formatCount(badgeCounts[item.badge]) ? (
+                      <>
+                        <span className="visually-hidden">, {formatCount(badgeCounts[item.badge])} new</span>
+                        <span className="nav-badge" aria-hidden="true">
+                          {formatCount(badgeCounts[item.badge])}
+                        </span>
+                      </>
+                    ) : null}
                   </NavLink>
                 </li>
               ))}

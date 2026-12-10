@@ -9,6 +9,7 @@ import { ErrorState } from "../../components/ErrorState";
 import { Skeleton } from "../../components/Skeleton";
 import { useToast } from "../../components/Toast";
 import { usePageTitle } from "../../hooks/usePageTitle";
+import { ApiError } from "../../lib/api";
 import { genericMessage } from "../../lib/formErrors";
 import { formatDateTime, formatGst, formatMoney, formatQty } from "../../lib/format";
 import {
@@ -22,6 +23,8 @@ import {
 import { ORDER_STATUS_LABEL, OrderStatusBadge, OrderTimeline } from "./OrderStatus";
 import { paymentLabel } from "./OrdersListPage";
 
+const CHANGED_ELSEWHERE = "This order was changed by someone else. Reload to see the latest status.";
+const NO_ALLOWED_NEXT = "Reload the page to update this order.";
 const FINISHED = "This order is finished. Its status cannot change.";
 
 /** The forward moves come first and the cancel move last; which of them show is the server's call. */
@@ -228,15 +231,19 @@ interface Asked {
   open: boolean;
 }
 
-function OrderDetail({ order }: { order: AdminOrderOut }) {
+function OrderDetail({ order, onReload }: { order: AdminOrderOut; onReload: () => Promise<{ isError: boolean }> }) {
   const toast = useToast();
   const queryClient = useQueryClient();
   // The dialog keeps its content while it closes, so `target` stays and `open` flips.
   const [asked, setAsked] = useState<Asked | null>(null);
   const [dialogError, setDialogError] = useState<string | null>(null);
+  // Someone else moved the order first: the buttons stay off until the page is reloaded (T-03-51).
+  const [conflict, setConflict] = useState(false);
+  const [reloading, setReloading] = useState(false);
 
   const business = order.member.business_name ?? order.member.username ?? "The shop";
-  const actions = ACTION_ORDER.filter((status) => order.allowed_next.includes(status));
+  const knowsMoves = Array.isArray(order.allowed_next);
+  const actions = ACTION_ORDER.filter((status) => order.allowed_next?.includes(status));
   const finished = order.status === "delivered" || order.status === "cancelled";
 
   const change = useMutation({
@@ -247,7 +254,18 @@ function OrderDetail({ order }: { order: AdminOrderOut }) {
       toast.success(`Order ${saved.order_no} is now ${ORDER_STATUS_LABEL[saved.status]}.`);
       void invalidateOrders(queryClient, order.id);
     },
-    onError: (error) => {
+    onError: (error, target) => {
+      if (error instanceof ApiError && error.status === 409 && error.code === "invalid_transition") {
+        setAsked({ target, open: false });
+        setConflict(true);
+        return;
+      }
+      if (error instanceof ApiError && error.status === 404) {
+        // The order is gone: close, and the reload shows the not found message.
+        setAsked({ target, open: false });
+        void invalidateOrders(queryClient, order.id);
+        return;
+      }
       setDialogError(genericMessage(error));
     },
   });
@@ -256,6 +274,16 @@ function OrderDetail({ order }: { order: AdminOrderOut }) {
     setDialogError(null);
     change.reset();
     setAsked({ target, open: true });
+  }
+
+  async function reload() {
+    setReloading(true);
+    try {
+      const result = await onReload();
+      if (!result.isError) setConflict(false);
+    } finally {
+      setReloading(false);
+    }
   }
 
   const copy = asked ? dialogCopy(asked.target, order.status, order.order_no, business) : null;
@@ -282,14 +310,26 @@ function OrderDetail({ order }: { order: AdminOrderOut }) {
         <div className="order-side">
           <Card title="Status" className="order-status">
             <OrderTimeline order={order} />
+            {conflict ? (
+              <Callout tone="danger" role="alert">
+                <p>{CHANGED_ELSEWHERE}</p>
+                <div className="callout-actions">
+                  <Button variant="secondary" pending={reloading} pendingLabel="Reloading…" onClick={() => void reload()}>
+                    Reload order
+                  </Button>
+                </div>
+              </Callout>
+            ) : null}
             {finished ? (
               <p className="text-small text-muted">{FINISHED}</p>
+            ) : !knowsMoves ? (
+              <p className="text-small text-muted">{NO_ALLOWED_NEXT}</p>
             ) : (
               <div className="order-actions">
                 {actions.map((status) => {
                   const variant: ButtonVariant = status === "cancelled" ? "destructive-outline" : "primary";
                   return (
-                    <Button key={status} variant={variant} onClick={() => ask(status)}>
+                    <Button key={status} variant={variant} disabled={conflict} onClick={() => ask(status)}>
                       {BUTTON_LABEL[status]}
                     </Button>
                   );
@@ -376,11 +416,25 @@ export function OrderDetailPage() {
 
   if (query.isPending) return <OrderSkeleton />;
   if (query.isError || !query.data) {
+    if (query.error instanceof ApiError && query.error.status === 404) {
+      return (
+        <div className="page-content">
+          <div className="state-box" role="alert">
+            <h2>That order no longer exists. Go back to the list.</h2>
+            <div className="state-actions">
+              <Link to="/orders" className="button button-secondary">
+                Back to orders
+              </Link>
+            </div>
+          </div>
+        </div>
+      );
+    }
     return (
       <div className="page-content">
         <ErrorState things="this order" onRetry={() => void query.refetch()} />
       </div>
     );
   }
-  return <OrderDetail order={query.data} />;
+  return <OrderDetail order={query.data} onReload={() => query.refetch()} />;
 }

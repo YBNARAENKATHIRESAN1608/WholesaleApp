@@ -274,7 +274,8 @@ describe("new-orders counter", () => {
 
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(ordersLink().querySelector(".nav-badge")).toBeNull();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(/could not|went wrong|Cannot reach|Request failed/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Orders" })).toBeInTheDocument();
   });
 
   it("announces new orders only when the count rises", async () => {

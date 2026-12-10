@@ -2071,3 +2071,19 @@ textarea.input {
     flex-basis: 100%;
   }
 }
+
+/* Sidebar count badge: white pill on the dark sidebar, not accent coloured (UI-SPEC UI-16). */
+.nav-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  margin-left: auto;
+  padding: 0 var(--space-sm);
+  border-radius: 12px;
+  background: #ffffff;
+  color: #2a211c;
+  font-size: var(--size-small);
+  font-weight: var(--weight-strong);
+  line-height: 24px;
+}
