@@ -15,6 +15,7 @@ import { apiFetch } from "../lib/api";
 import { chunkedSecureStorage } from "../lib/secureStorage";
 
 export const PUSH_TOKEN_KEY = "wholesale.push.token";
+export const ORDER_STATUS = "order_status";
 const REMOVE_TIMEOUT_MS = 3000;
 
 type NotificationsModule = typeof import("expo-notifications");
@@ -103,4 +104,75 @@ export async function unregisterPush(): Promise<void> {
   } catch {
     // Best effort.
   }
+}
+
+/** Only a real order id may become part of a path (T-03-86): ids are UUIDs. */
+const ORDER_ID = /^[A-Za-z0-9-]{1,64}$/;
+
+/** The order id inside a tapped notification, or null for anything that is not an order status push. */
+function orderIdOf(response: unknown): string | null {
+  const data = (
+    response as { notification?: { request?: { content?: { data?: unknown } } } } | null | undefined
+  )?.notification?.request?.content?.data as { type?: unknown; orderId?: unknown } | undefined;
+  if (!data || data.type !== ORDER_STATUS) return null;
+  return typeof data.orderId === "string" && ORDER_ID.test(data.orderId) ? data.orderId : null;
+}
+
+function identifierOf(response: unknown): string | null {
+  const id = (response as { notification?: { request?: { identifier?: unknown } } } | null | undefined)
+    ?.notification?.request?.identifier;
+  return typeof id === "string" ? id : null;
+}
+
+// Notifications that have already opened a screen, so the cold-start response is used only once even
+// if the listener is attached again (for example by a re-mount).
+const handledNotifications = new Set<string>();
+
+/**
+ * Open the order when an order notification is tapped, also when the tap started the app.
+ * Returns an unsubscribe function. In Expo Go this does nothing and loads nothing.
+ */
+export function attachNotificationTaps(onOpenOrder: (orderId: string) => void): () => void {
+  if (pushUnavailable()) return () => {};
+
+  let cancelled = false;
+  let subscription: { remove: () => void } | null = null;
+
+  const open = (response: unknown) => {
+    const orderId = orderIdOf(response);
+    if (!orderId) return;
+    const identifier = identifierOf(response);
+    if (identifier) handledNotifications.add(identifier);
+    onOpenOrder(orderId);
+  };
+
+  void (async () => {
+    try {
+      const Notifications = await loadNotifications();
+      if (cancelled) return;
+      // Foreground: show the banner and the list entry, play no sound and change no badge.
+      Notifications.setNotificationHandler({
+        handleNotification: async () => ({
+          shouldShowBanner: true,
+          shouldShowList: true,
+          shouldPlaySound: false,
+          shouldSetBadge: false,
+        }),
+      });
+      subscription = Notifications.addNotificationResponseReceivedListener(open);
+      const last = await Notifications.getLastNotificationResponseAsync();
+      if (cancelled || !last) return;
+      const identifier = identifierOf(last);
+      if (identifier && handledNotifications.has(identifier)) return;
+      open(last);
+    } catch {
+      // Push is optional; a failure here must never break the app.
+    }
+  })();
+
+  return () => {
+    cancelled = true;
+    subscription?.remove();
+    subscription = null;
+  };
 }

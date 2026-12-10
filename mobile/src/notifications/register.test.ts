@@ -4,6 +4,7 @@ import { Platform } from "react-native";
 
 import {
   PUSH_TOKEN_KEY,
+  attachNotificationTaps,
   registerForPush,
   setNotificationsLoaderForTests,
   unregisterPush,
@@ -21,6 +22,13 @@ const mockState = {
 const mockCalls: string[] = [];
 const mockStore = new Map<string, string>();
 const mockApiFetch = jest.fn();
+type Response = { notification: { request: { identifier: string; content: { data: unknown } } } };
+const mockTaps: {
+  listener: ((r: Response) => void) | null;
+  last: Response | null;
+  handler: (() => Promise<Record<string, boolean>>) | null;
+  removed: boolean;
+} = { listener: null, last: null, handler: null, removed: false };
 
 jest.mock("expo", () => ({ isRunningInExpoGo: () => mockState.expoGo }));
 jest.mock("expo-device", () => ({
@@ -52,6 +60,18 @@ jest.mock("expo-notifications", () => {
       mockCalls.push("token");
       return { data: TOKEN };
     }),
+    setNotificationHandler: (config: { handleNotification: () => Promise<Record<string, boolean>> }) => {
+      mockTaps.handler = config.handleNotification;
+    },
+    addNotificationResponseReceivedListener: (listener: (r: Response) => void) => {
+      mockTaps.listener = listener;
+      return {
+        remove: () => {
+          mockTaps.removed = true;
+        },
+      };
+    },
+    getLastNotificationResponseAsync: async () => mockTaps.last,
   };
 });
 jest.mock("../lib/api", () => ({
@@ -79,6 +99,10 @@ beforeEach(() => {
   mockState.permission = "granted";
   mockCalls.length = 0;
   mockStore.clear();
+  mockTaps.listener = null;
+  mockTaps.last = null;
+  mockTaps.handler = null;
+  mockTaps.removed = false;
   mockApiFetch.mockReset();
   mockApiFetch.mockResolvedValue({ status: 204 });
   restorePlatform = jest.replaceProperty(Platform, "OS", "android").restore;
@@ -173,5 +197,88 @@ describe("unregisterPush", () => {
     mockApiFetch.mockRejectedValue(new Error("offline"));
     await expect(unregisterPush()).resolves.toBeUndefined();
     expect(mockStore.has(PUSH_TOKEN_KEY)).toBe(false);
+  });
+});
+
+function tap(data: unknown, identifier = "n1"): Response {
+  return { notification: { request: { identifier, content: { data } } } };
+}
+
+/** Let the lazy import and the async setup inside attachNotificationTaps finish. */
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+describe("attachNotificationTaps", () => {
+  it("opens the order when an order status notification is tapped", async () => {
+    const open = jest.fn();
+    attachNotificationTaps(open);
+    await settle();
+
+    mockTaps.listener?.(tap({ orderId: "o1", type: "order_status" }));
+
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledWith("o1");
+  });
+
+  it("opens the order from a cold start exactly once, even if attached again", async () => {
+    mockTaps.last = tap({ orderId: "o2", type: "order_status" }, "cold-1");
+    const open = jest.fn();
+    attachNotificationTaps(open);
+    await settle();
+    expect(open).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledWith("o2");
+
+    attachNotificationTaps(open);
+    await settle();
+    expect(open).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores other data types and ids that are not safe in a path", async () => {
+    const open = jest.fn();
+    attachNotificationTaps(open);
+    await settle();
+
+    mockTaps.listener?.(tap({ orderId: "o1", type: "promo" }));
+    mockTaps.listener?.(tap({ orderId: "../account", type: "order_status" }));
+    mockTaps.listener?.(tap({ orderId: 7, type: "order_status" }));
+    mockTaps.listener?.(tap(undefined));
+
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it("in Expo Go returns a no-op and loads nothing", async () => {
+    let unsubscribe: (() => void) | undefined;
+    await jest.isolateModulesAsync(async () => {
+      mockState.notificationsEvaluated = false;
+      mockState.expoGo = true;
+      const fresh = require("./register") as typeof import("./register");
+      fresh.setNotificationsLoaderForTests(async () => require("expo-notifications"));
+      unsubscribe = fresh.attachNotificationTaps(jest.fn());
+      await settle();
+    });
+    expect(typeof unsubscribe).toBe("function");
+    expect(() => unsubscribe?.()).not.toThrow();
+    expect(mockState.notificationsEvaluated).toBe(false);
+    expect(mockTaps.listener).toBeNull();
+  });
+
+  it("shows the banner and the list entry in the foreground and changes no badge", async () => {
+    attachNotificationTaps(jest.fn());
+    await settle();
+
+    const behaviour = await mockTaps.handler?.();
+
+    expect(behaviour).toEqual({
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: false,
+      shouldSetBadge: false,
+    });
+  });
+
+  it("stops listening when the unsubscribe function is called", async () => {
+    const unsubscribe = attachNotificationTaps(jest.fn());
+    await settle();
+    unsubscribe();
+    expect(mockTaps.removed).toBe(true);
   });
 });

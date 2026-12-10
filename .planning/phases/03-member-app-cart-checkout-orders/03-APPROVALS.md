@@ -166,3 +166,17 @@ Moderate findings (all dev, test or CLI tooling that never ships in the app bund
 `glob` (via `@expo/fingerprint`, Jest `@jest/*`, `babel-plugin-istanbul`, `test-exclude`,
 `jest-expo`, `@react-native/jest-preset`), and the packages that only depend on them. The two
 advisories are minimatch DoS/escape and glob `ignore` bypass; none runs in the app.
+
+## Addendum (plan 03-17): owner-run `eas-cli@27.11.0`
+
+| Tool | Exact version | Published | Reason |
+|---|---|---|---|
+| eas-cli | 27.11.0 | 2026-11-19 | The newest stable release older than 14 days on 2026-12-10 (the next ones, 28.0.0 on 2026-12-02 and later, are too new). Read-only check: `npm view eas-cli time --json` |
+
+- It is an **owner-run command line tool**, used only through `npx eas-cli@27.11.0 <command>` on the
+  owner's computer to log in, create the Expo project id and start the Android development build.
+- It is **never added to `mobile/package.json` or to the lockfile**, and it is not installed into the
+  project by any plan. `check:approved` therefore does not list it.
+- `mobile/eas.json` pins `cli.version` to `27.11.0` so that the tool refuses to run from a different version.
+- The `mobile` audit rule is unchanged: the only accepted high findings are the recorded
+  `expo-router` to `query-string` to `decode-uri-component` chain.
