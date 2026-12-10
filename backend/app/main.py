@@ -30,6 +30,7 @@ from app.routers import (
     admin_csv,
     admin_images,
     admin_members,
+    admin_orders,
     admin_settings,
     cart,
     catalogue,
@@ -99,6 +100,7 @@ def create_app(
     admin_only.include_router(admin_csv.router)
     admin_only.include_router(admin_catalogue.router)
     admin_only.include_router(admin_images.router)
+    admin_only.include_router(admin_orders.router)
     app.include_router(admin_only)
 
     # Deny by default: every member router mounts under this parent.

@@ -258,6 +258,14 @@ def get_member_order(db: Session, member_id: UUID, order_id: UUID) -> Order:
     return order
 
 
+def get_order(db: Session, order_id: UUID) -> Order:
+    """Any order by id, for the admin routes; an unknown id is a plain 404."""
+    order = db.get(Order, order_id)
+    if order is None:
+        raise ApiError(404, "Not found", "not_found")
+    return order
+
+
 def list_member_orders(db: Session, member_id: UUID, params: PageParams) -> Page:
     item_count = (
         select(func.count())
@@ -398,6 +406,70 @@ def _cancel_order(
         "order",
         str(order.id),
         {"order_no": order.order_no, "by": "member" if member_id is not None else "admin"},
+    )
+    db.commit()
+    db.refresh(order)
+    return order
+
+
+# ---- admin: detail and status moves (ORD-05, ORD-06) --------------------------------------------
+
+
+def admin_order_out(db: Session, order: Order) -> dict[str, Any]:
+    """``order_out`` plus the member summary and the statuses the admin may move it to next.
+
+    ``allowed_next`` comes from the one transition table, so the admin panel keeps no copy (D-15).
+    """
+    data = order_out(db, order)
+    profile = db.get(Profile, order.member_id)
+    data["member"] = {
+        "id": order.member_id,
+        "username": profile.username if profile else None,
+        "business_name": profile.business_name if profile else None,
+        "contact_name": profile.contact_name if profile else None,
+        "phone": profile.phone if profile else None,
+        "gstin": profile.gstin if profile else None,
+    }
+    data["allowed_next"] = list(order_states.allowed_next(order.status, as_admin=True))
+    return data
+
+
+def transition_order(db: Session, actor_id: UUID, order_id: UUID, target: str) -> Order:
+    """Move an order to ``target`` along the transition table; cancel also restores the stock."""
+    if target == "cancelled":
+        return cancel_order(db, actor_id, order_id, member_id=None)
+    try:
+        return _transition_order(db, actor_id, order_id, target)
+    except OperationalError as exc:
+        if not _is_lock_timeout(exc):
+            raise
+        db.rollback()
+        raise _busy() from None
+
+
+def _transition_order(db: Session, actor_id: UUID, order_id: UUID, target: str) -> Order:
+    _set_lock_timeout(db)
+    order = db.execute(
+        select(Order)
+        .where(Order.id == order_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if order is None:
+        raise ApiError(404, "Not found", "not_found")
+
+    order_states.check_transition(order.status, target, as_admin=True)
+
+    previous = order.status
+    order.status = target
+    setattr(order, order_states.TIMESTAMP_FIELD[target], now_utc())
+    audit.record(
+        db,
+        actor_id,
+        "order.status",
+        "order",
+        str(order.id),
+        {"order_no": order.order_no, "from": previous, "to": target},
     )
     db.commit()
     db.refresh(order)
