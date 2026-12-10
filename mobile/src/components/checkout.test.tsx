@@ -1,12 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { ReactNode } from "react";
+import { BackHandler } from "react-native";
 
 import CartScreen from "../../app/(app)/(tabs)/cart";
 import CheckoutScreen from "../../app/(app)/checkout";
 import ConfirmationScreen from "../../app/(app)/confirmation/[orderId]";
 import PaymentScreen from "../../app/(app)/payment/[orderId]";
 
+import { ApiError } from "../lib/api";
 import { ToastProvider } from "./Toast";
 
 // The real icon font loads asynchronously and updates state outside act().
@@ -159,8 +161,11 @@ interface World {
   postErrors: unknown[];
   /** Answers GET /cart with this error while set. */
   cartError: unknown;
-  /** Makes the PUT of this quantity fail with the error. */
+  /** Makes every PUT fail with the error. */
   putError: unknown;
+  /** GET /cart and POST /orders wait for these before answering (loading and "placing" states). */
+  cartGate: Promise<void> | null;
+  postGate: Promise<void> | null;
 }
 
 let world: World;
@@ -175,6 +180,8 @@ function resetWorld() {
     postErrors: [],
     cartError: null,
     putError: null,
+    cartGate: null,
+    postGate: null,
   };
 }
 
@@ -189,6 +196,7 @@ mockApiJson.mockImplementation(async (path: string, init?: RequestInit) => {
   world.calls.push(call);
 
   if (path === "/cart" && method === "GET") {
+    if (world.cartGate) await world.cartGate;
     if (world.cartError) throw world.cartError;
     return cartOf(world.entries);
   }
@@ -207,6 +215,7 @@ mockApiJson.mockImplementation(async (path: string, init?: RequestInit) => {
     return cartOf(world.entries);
   }
   if (path === "/orders" && method === "POST") {
+    if (world.postGate) await world.postGate;
     const failure = world.postErrors.shift();
     if (failure) throw failure;
     world.entries = [];
@@ -295,3 +304,351 @@ describe("tracer: cart, checkout, payment placeholder, confirmation", () => {
   });
 });
 
+
+// ---- Task 2: editing, line issues, states and the place-order errors ---------------------------------
+
+const putCalls = () => world.calls.filter((call) => call.method === "PUT");
+const postCalls = () => world.calls.filter((call) => call.method === "POST");
+
+async function flush() {
+  await act(async () => {
+    await Promise.resolve();
+  });
+}
+
+describe("Cart editing", () => {
+  it("three fast plus presses send ONE PUT with the final quantity after about 400 ms", async () => {
+    renderWithApp(<CartScreen />);
+    await screen.findByText("Premium Tea 250 g");
+    const plus = screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" });
+
+    jest.useFakeTimers();
+    try {
+      fireEvent.press(plus);
+      fireEvent.press(plus);
+      fireEvent.press(plus);
+      // The new quantity and its display-only line total show at once.
+      expect(screen.getByText("60")).toBeTruthy();
+      expect(screen.getByText("₹6,000.00")).toBeTruthy();
+      await act(async () => {
+        jest.advanceTimersByTime(399);
+      });
+      expect(putCalls()).toHaveLength(0);
+      await act(async () => {
+        jest.advanceTimersByTime(2);
+      });
+      await flush();
+      await flush();
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(putCalls()).toHaveLength(1);
+    expect(putCalls()[0].path).toBe("/cart/items/tea-id");
+    expect(putCalls()[0].body).toEqual({ quantity: 60 });
+    // The server's figures replace the local ones.
+    await waitFor(() => expect(screen.getAllByText("₹6,000.00").length).toBeGreaterThan(0));
+  });
+
+  it("a refused quantity (not enough stock) goes back to the last good one with the stock sentence", async () => {
+    renderWithApp(<CartScreen />);
+    await screen.findByText("Premium Tea 250 g");
+    world.putError = new ApiError(409, "insufficient_stock", "No");
+    jest.useFakeTimers();
+    try {
+      fireEvent.press(screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" }));
+      await act(async () => {
+        jest.advanceTimersByTime(450);
+      });
+      await flush();
+      await flush();
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(await screen.findByText("We do not have that much in stock. Try a smaller quantity.")).toBeTruthy();
+    expect(screen.getAllByText("24").length).toBeGreaterThan(0);
+    expect(screen.queryByText("36")).toBeNull();
+  });
+
+  it("minus at the minimum order shows the Remove hint and sends nothing", async () => {
+    world.entries = [{ product: TEA, quantity: 12 }];
+    renderWithApp(<CartScreen />);
+    await screen.findByText("Premium Tea 250 g");
+    fireEvent.press(screen.getByRole("button", { name: "Decrease quantity of Premium Tea 250 g by 12" }));
+    expect(await screen.findByText("The minimum order is 12. Use Remove to take it out of your cart.")).toBeTruthy();
+    expect(putCalls()).toHaveLength(0);
+  });
+
+  it("Remove sends DELETE, toasts 'Removed {name}.' and Undo removal puts the same quantity back", async () => {
+    renderWithApp(<CartScreen />);
+    await screen.findByText("Premium Tea 250 g");
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Remove Premium Tea 250 g from cart" }));
+    });
+    expect(await screen.findByText("Removed Premium Tea 250 g.")).toBeTruthy();
+    const deletes = world.calls.filter((call) => call.method === "DELETE");
+    expect(deletes).toHaveLength(1);
+    expect(deletes[0].path).toBe("/cart/items/tea-id");
+    await waitFor(() => expect(screen.queryByText("Premium Tea 250 g")).toBeNull());
+
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Undo removal" }));
+    });
+    await waitFor(() => expect(putCalls()).toHaveLength(1));
+    expect(putCalls()[0].path).toBe("/cart/items/tea-id");
+    expect(putCalls()[0].body).toEqual({ quantity: 24 });
+    expect(await screen.findByText("Premium Tea 250 g")).toBeTruthy();
+  });
+
+  it("has no clear-cart button", async () => {
+    renderWithApp(<CartScreen />);
+    await screen.findByText("Premium Tea 250 g");
+    expect(screen.queryByText(/clear/i)).toBeNull();
+  });
+});
+
+describe("Cart line problems", () => {
+  const SENTENCES: [Issue, string][] = [
+    ["unavailable", "This item is no longer sold. Remove it to continue."],
+    ["out_of_stock", "Out of stock right now. Remove it or check again later."],
+    ["below_minimum", "The minimum order is 12. Raise the quantity or remove it."],
+    ["off_step", "This item is sold in steps of 12, starting at 12. Change the quantity."],
+    ["insufficient_stock", "We do not have that much in stock. Try a smaller quantity."],
+  ];
+
+  it.each(SENTENCES)("%s shows its sentence and blocks checkout", async (issue, sentence) => {
+    world.entries = [{ product: TEA, quantity: 24, issues: [issue] }];
+    renderWithApp(<CartScreen />);
+    expect(await screen.findByText(sentence)).toBeTruthy();
+    expect(screen.getByText("Fix the items marked in red to continue.")).toBeTruthy();
+    const next = screen.getByRole("button", { name: "Continue to checkout" });
+    expect(next.props.accessibilityState.disabled).toBe(true);
+    fireEvent.press(next);
+    expect(mockRouter.push).not.toHaveBeenCalled();
+  });
+
+  it("an off-step line moves to the next valid quantity", async () => {
+    world.entries = [{ product: TEA, quantity: 25, issues: ["off_step"] }];
+    renderWithApp(<CartScreen />);
+    await screen.findByText("Premium Tea 250 g");
+    jest.useFakeTimers();
+    try {
+      fireEvent.press(screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" }));
+      await act(async () => {
+        jest.advanceTimersByTime(450);
+      });
+      await flush();
+      await flush();
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(putCalls()[0].body).toEqual({ quantity: 36 });
+  });
+
+  it("after a refused order the Cart shows the changed-cart notice with the lines marked", async () => {
+    mockParams = { notice: "cart_changed" };
+    world.entries = [{ product: TEA, quantity: 24, issues: ["out_of_stock"] }];
+    renderWithApp(<CartScreen />);
+    expect(await screen.findByText("Some items in your cart changed. Check the items marked in red.")).toBeTruthy();
+  });
+});
+
+describe("Cart states", () => {
+  it("empty: 'Your cart is empty' with Browse products", async () => {
+    world.entries = [];
+    renderWithApp(<CartScreen />);
+    expect(await screen.findByText("Your cart is empty")).toBeTruthy();
+    expect(screen.getByText("Add products in bulk quantities.")).toBeTruthy();
+    fireEvent.press(screen.getByRole("button", { name: "Browse products" }));
+    expect(mockRouter.push).toHaveBeenCalledWith("/products");
+    expect(screen.queryByRole("button", { name: "Continue to checkout" })).toBeNull();
+  });
+
+  it("loading: 3 skeleton lines and a skeleton totals area", async () => {
+    let open: () => void = () => undefined;
+    world.cartGate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    renderWithApp(<CartScreen />);
+    expect(screen.getAllByTestId("skeleton-row")).toHaveLength(3);
+    expect(screen.getByTestId("skeleton-totals")).toBeTruthy();
+    await act(async () => {
+      open();
+    });
+    expect(await screen.findByText("Premium Tea 250 g")).toBeTruthy();
+  });
+
+  it("error: 'We could not load your cart' with Try loading again", async () => {
+    world.cartError = new ApiError(500, "http_500", "boom");
+    renderWithApp(<CartScreen />);
+    expect(await screen.findByText("We could not load your cart")).toBeTruthy();
+    world.cartError = null;
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Try loading again" }));
+    });
+    expect(await screen.findByText("Premium Tea 250 g")).toBeTruthy();
+  });
+
+  it("the header reads '1 item' or '2 items'", async () => {
+    const first = renderWithApp(<CartScreen />);
+    expect(await screen.findByText("2 items")).toBeTruthy();
+    first.unmount();
+    world.entries = [{ product: TEA, quantity: 24 }];
+    renderWithApp(<CartScreen />);
+    expect(await screen.findByText("1 item")).toBeTruthy();
+  });
+});
+
+describe("Checkout fields", () => {
+  it("a blank address says 'Enter a delivery address.' and sends nothing", async () => {
+    renderWithApp(<CheckoutScreen />);
+    const address = await screen.findByLabelText("Delivery address, required");
+    fireEvent.changeText(address, "   ");
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Place order" }));
+    });
+    expect(screen.getAllByText("Enter a delivery address.").length).toBeGreaterThan(0);
+    expect(postCalls()).toHaveLength(0);
+  });
+
+  it("address and notes allow 500 characters and the counter starts at 400", async () => {
+    renderWithApp(<CheckoutScreen />);
+    const address = await screen.findByLabelText("Delivery address, required");
+    const notes = screen.getByLabelText("Notes");
+    expect(address.props.maxLength).toBe(500);
+    expect(notes.props.maxLength).toBe(500);
+    expect(address.props.multiline).toBe(true);
+    expect(notes.props.multiline).toBe(true);
+    expect(screen.queryByText(/ \/ 500$/)).toBeNull();
+    fireEvent.changeText(notes, "n".repeat(399));
+    expect(screen.queryByText("399 / 500")).toBeNull();
+    fireEvent.changeText(notes, "n".repeat(400));
+    expect(screen.getByText("400 / 500")).toBeTruthy();
+    fireEvent.changeText(address, "a".repeat(450));
+    expect(screen.getByText("450 / 500")).toBeTruthy();
+  });
+
+  it("sends the edited address and the notes", async () => {
+    renderWithApp(<CheckoutScreen />);
+    const address = await screen.findByLabelText("Delivery address, required");
+    fireEvent.changeText(address, "Godown 4, Mount Road");
+    fireEvent.changeText(screen.getByLabelText("Notes"), "Deliver before noon");
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Place order" }));
+    });
+    await waitFor(() => expect(postCalls()).toHaveLength(1));
+    expect(postCalls()[0].body).toEqual({ delivery_address: "Godown 4, Mount Road", notes: "Deliver before noon" });
+  });
+});
+
+describe("Place order errors", () => {
+  async function place() {
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Place order" }));
+    });
+  }
+
+  it("cart_invalid returns to the Cart with the changed-cart notice", async () => {
+    world.postErrors = [new ApiError(409, "cart_invalid", "x", { items: [{ product_id: "tea-id", reason: "off_step" }] })];
+    renderWithApp(<CheckoutScreen />);
+    await screen.findByLabelText("Delivery address, required");
+    await place();
+    await waitFor(() =>
+      expect(mockRouter.dismissTo).toHaveBeenCalledWith({ pathname: "/cart", params: { notice: "cart_changed" } }),
+    );
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+
+  it("cart_empty says 'Your cart is empty.' with Browse products", async () => {
+    world.postErrors = [new ApiError(409, "cart_empty", "x")];
+    renderWithApp(<CheckoutScreen />);
+    await screen.findByLabelText("Delivery address, required");
+    await place();
+    expect(await screen.findByText("Your cart is empty.")).toBeTruthy();
+    fireEvent.press(screen.getByRole("button", { name: "Browse products" }));
+    expect(mockRouter.replace).toHaveBeenCalledWith("/products");
+  });
+
+  it("busy_try_again keeps the order unplaced and the retry reuses the same key", async () => {
+    world.postErrors = [new ApiError(503, "busy_try_again", "x")];
+    renderWithApp(<CheckoutScreen />);
+    await screen.findByLabelText("Delivery address, required");
+    await place();
+    expect(await screen.findByText("The shop is busy right now. Nothing was ordered. Try placing the order again.")).toBeTruthy();
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Try placing order again" }));
+    });
+    await waitFor(() => expect(postCalls()).toHaveLength(2));
+    expect(postCalls()[1].headers["Idempotency-Key"]).toBe(postCalls()[0].headers["Idempotency-Key"]);
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith(`/payment/${ORDER.id}`));
+  });
+
+  it("a network error points to My orders and the safe retry uses the same key", async () => {
+    world.postErrors = [new ApiError(0, "network_error", "Cannot reach the server.")];
+    renderWithApp(<CheckoutScreen />);
+    await screen.findByLabelText("Delivery address, required");
+    await place();
+    expect(await screen.findByText("We could not confirm your order. Check My orders before you try again.")).toBeTruthy();
+    fireEvent.press(screen.getByRole("button", { name: "View my orders" }));
+    expect(mockRouter.push).toHaveBeenCalledWith("/orders");
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Try placing order again" }));
+    });
+    await waitFor(() => expect(postCalls()).toHaveLength(2));
+    expect(postCalls()[1].headers["Idempotency-Key"]).toBe(postCalls()[0].headers["Idempotency-Key"]);
+    expect(postCalls()[0].headers["Idempotency-Key"]).toHaveLength(36);
+  });
+
+  it("while placing the button reads 'Placing order…' and Android back is ignored", async () => {
+    let open: () => void = () => undefined;
+    world.postGate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    const add = jest.spyOn(BackHandler, "addEventListener");
+    try {
+      renderWithApp(<CheckoutScreen />);
+      await screen.findByLabelText("Delivery address, required");
+      const latest = () =>
+        add.mock.calls.filter((call) => call[0] === "hardwareBackPress").at(-1)?.[1] as () => boolean;
+      expect(latest()()).toBe(false);
+      await place();
+      // The overlay is a modal view, so the button behind it is hidden from the accessibility tree.
+      expect(screen.getByLabelText("Placing order…", { includeHiddenElements: true })).toBeTruthy();
+      expect(screen.getByLabelText("Placing order")).toBeTruthy();
+      expect(screen.getByTestId("placing-overlay")).toBeTruthy();
+      expect(latest()()).toBe(true);
+      await act(async () => {
+        open();
+      });
+      await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith(`/payment/${ORDER.id}`));
+    } finally {
+      add.mockRestore();
+    }
+  });
+});
+
+describe("Android back after placing", () => {
+  it.each([
+    ["Payment", PaymentScreen],
+    ["Confirmation", ConfirmationScreen],
+  ])("%s: back goes to the Orders tab, never into Checkout", async (_name, Screen) => {
+    mockParams = { orderId: ORDER.id };
+    const add = jest.spyOn(BackHandler, "addEventListener");
+    try {
+      renderWithApp(<Screen />);
+      await screen.findByText("Order ORD/26-27/00001");
+      const handler = add.mock.calls.find((call) => call[0] === "hardwareBackPress")?.[1] as () => boolean;
+      expect(handler()).toBe(true);
+      expect(mockRouter.replace).toHaveBeenCalledWith("/orders");
+      expect(mockRouter.back).not.toHaveBeenCalled();
+    } finally {
+      add.mockRestore();
+    }
+  });
+
+  it("Payment has no back button", async () => {
+    mockParams = { orderId: ORDER.id };
+    renderWithApp(<PaymentScreen />);
+    await screen.findByText("Order ORD/26-27/00001");
+    expect(screen.queryByRole("button", { name: /^Back/ })).toBeNull();
+  });
+});
