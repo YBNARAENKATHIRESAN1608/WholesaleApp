@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react-native";
+import { Image } from "expo-image";
 import * as SecureStore from "expo-secure-store";
 import { Text as RNText } from "react-native";
 
 import { chunkedSecureStorage } from "../lib/secureStorage";
 import { supabase } from "../lib/supabase";
-import { AuthProvider, useAuth, type AuthContextValue } from "./AuthProvider";
+import { AuthProvider, registerSessionEndHook, useAuth, type AuthContextValue } from "./AuthProvider";
 
 process.env.EXPO_PUBLIC_API_BASE_URL = "http://api.test";
 
@@ -93,6 +94,10 @@ const ME = {
 type Reply = { status: number; body?: unknown };
 let replies: Reply[];
 let fetchMock: jest.Mock;
+
+function reply(...next: Reply[]) {
+  replies = next;
+}
 
 beforeEach(() => {
   (SecureStore as unknown as { __store: Map<string, string> }).__store.clear();
@@ -203,6 +208,152 @@ describe("tracer: sign in, close, reopen (AUTH-02, AUTH-06)", () => {
     const [url, init] = fetchMock.mock.calls[fetchMock.mock.calls.length - 1];
     expect(url).toBe("http://api.test/me");
     expect((init.headers as Headers).get("Authorization")).toMatch(/^Bearer tok-/);
+  });
+});
+
+describe("one endSession for every way out (AR-09 / IN-03)", () => {
+  async function signedInMember() {
+    const view = mount();
+    await waitFor(() => expect(statusText()).toBe("signed-out|"));
+    await act(async () => {
+      await auth.signIn("ramesh", "a-long-password");
+    });
+    expect(statusText()).toBe("member|");
+    return view;
+  }
+
+  /** The state every session end must leave behind. */
+  async function expectEnded(queryClient: QueryClient, notice: string) {
+    await waitFor(() => expect(statusText()).toBe(`signed-out|${notice}`));
+    expect(supabase.auth.signOut).toHaveBeenCalledWith({ scope: "local" });
+    expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
+    expect(Image.clearMemoryCache).toHaveBeenCalled();
+    expect(Image.clearDiskCache).toHaveBeenCalled();
+    expect(await chunkedSecureStorage.getItem(KEY)).toBeNull();
+  }
+
+  const SESSION_ENDED = "Your session ended. Please log in again.";
+
+  it("explicit log out: hooks first, then local sign-out, cache and photos cleared, no notice", async () => {
+    const { queryClient } = await signedInMember();
+    queryClient.setQueryData(["orders"], [{ id: 1 }]);
+    const order: string[] = [];
+    const unhook = registerSessionEndHook(() => {
+      order.push("hook");
+    });
+    const realSignOut = (supabase.auth.signOut as jest.Mock).getMockImplementation() as () => Promise<unknown>;
+    (supabase.auth.signOut as jest.Mock).mockImplementationOnce(async () => {
+      order.push("signOut");
+      return realSignOut();
+    });
+    await act(async () => {
+      await auth.signOut();
+    });
+    unhook();
+    await expectEnded(queryClient, "");
+    expect(order).toEqual(["hook", "signOut"]);
+  });
+
+  it("a failing hook never keeps the member signed in", async () => {
+    const { queryClient } = await signedInMember();
+    const unhook = registerSessionEndHook(() => {
+      throw new Error("push token removal failed");
+    });
+    await act(async () => {
+      await auth.signOut();
+    });
+    unhook();
+    await expectEnded(queryClient, "");
+  });
+
+  it("the SIGNED_OUT auth event ends the session with the session-ended notice", async () => {
+    const { queryClient } = await signedInMember();
+    queryClient.setQueryData(["cart"], { lines: [] });
+    await act(async () => {
+      (jest.requireMock("../lib/supabase") as { __emit: (e: string) => void }).__emit("SIGNED_OUT");
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    });
+    await expectEnded(queryClient, SESSION_ENDED);
+  });
+
+  it("a 401 followed by a failed refresh ends the session", async () => {
+    const { queryClient } = await signedInMember();
+    (supabase.auth.refreshSession as jest.Mock).mockResolvedValueOnce({ data: {}, error: new Error("refresh") });
+    reply({ status: 401, body: { code: "invalid_token", detail: "x" } });
+    const { apiFetch } = jest.requireActual("../lib/api") as typeof import("../lib/api");
+    await act(async () => {
+      await apiFetch("/cart").catch(() => undefined);
+    });
+    await expectEnded(queryClient, SESSION_ENDED);
+  });
+
+  it("a second 401 after a good refresh ends the session", async () => {
+    const { queryClient } = await signedInMember();
+    reply({ status: 401, body: { code: "invalid_token", detail: "x" } });
+    const { apiFetch } = jest.requireActual("../lib/api") as typeof import("../lib/api");
+    await act(async () => {
+      await apiFetch("/cart").catch(() => undefined);
+    });
+    expect(supabase.auth.refreshSession).toHaveBeenCalledTimes(1);
+    await expectEnded(queryClient, SESSION_ENDED);
+  });
+
+  it("a 401 followed by a good refresh retries once and keeps the session", async () => {
+    await signedInMember();
+    reply({ status: 401, body: { code: "invalid_token", detail: "x" } }, { status: 200, body: { ok: true } });
+    const { apiJson } = jest.requireActual("../lib/api") as typeof import("../lib/api");
+    const calls = fetchMock.mock.calls.length;
+    let result: unknown;
+    await act(async () => {
+      result = await apiJson("/cart");
+    });
+    expect(result).toEqual({ ok: true });
+    expect(fetchMock.mock.calls.length - calls).toBe(2);
+    expect(supabase.auth.refreshSession).toHaveBeenCalledTimes(1);
+    expect(statusText()).toBe("member|");
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+  });
+
+  it("403 account_inactive from any later API call ends the session with the deactivated notice", async () => {
+    const { queryClient } = await signedInMember();
+    reply({ status: 403, body: { code: "account_inactive", detail: "x" } });
+    const { apiFetch } = jest.requireActual("../lib/api") as typeof import("../lib/api");
+    await act(async () => {
+      await apiFetch("/cart").catch(() => undefined);
+    });
+    await expectEnded(queryClient, "This account has been deactivated. Please call the shop.");
+  });
+
+  it("403 account_inactive from /me on start ends the session with the deactivated notice", async () => {
+    await chunkedSecureStorage.setItem(KEY, JSON.stringify({ access_token: "tok-x" }));
+    reply({ status: 403, body: { code: "account_inactive", detail: "x" } });
+    const { queryClient } = mount();
+    await expectEnded(queryClient, "This account has been deactivated. Please call the shop.");
+  });
+
+  it("/me answering 200 with role admin ends the session", async () => {
+    await chunkedSecureStorage.setItem(KEY, JSON.stringify({ access_token: "tok-x" }));
+    reply({ status: 200, body: { ...ME, role: "admin" } });
+    const { queryClient } = mount();
+    await expectEnded(queryClient, "This account cannot use this app. Please call the shop.");
+  });
+
+  it("is idempotent: a second call while the first runs does nothing extra", async () => {
+    await signedInMember();
+    await act(async () => {
+      await Promise.all([auth.endSession(), auth.endSession("later"), auth.signOut()]);
+    });
+    expect(supabase.auth.signOut).toHaveBeenCalledTimes(1);
+    expect(Image.clearDiskCache).toHaveBeenCalledTimes(1);
+    expect(statusText()).toBe("signed-out|");
+  });
+
+  it("403 password_change_required leads to needs-password-change, not a session end", async () => {
+    await chunkedSecureStorage.setItem(KEY, JSON.stringify({ access_token: "tok-x" }));
+    reply({ status: 403, body: { code: "password_change_required", detail: "x" } });
+    mount();
+    await waitFor(() => expect(statusText()).toBe("needs-password-change|"));
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
   });
 });
 
