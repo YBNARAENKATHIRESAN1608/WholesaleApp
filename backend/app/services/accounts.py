@@ -14,12 +14,13 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import or_, select, text
+from sqlalchemy import delete, exists, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
 from app.core.pagination import Page, PageParams, like_escape, paginate, parse_sort
-from app.models import Profile
+from app.models import DeviceToken, Profile
+from app.models.profile import AccountRequest
 from app.services import audit
 from app.services.auth_admin import (
     AuthAdmin,
@@ -86,11 +87,29 @@ def _invalid(exc: ValueError) -> ApiError:
     return ApiError(422, str(exc), "validation_error")
 
 
+# ---- pending account requests (Pitfall 8) -----------------------------------------------------
+
+
+def _waiting_on_request():
+    """SQL test: this profile belongs to an account request that is still pending.
+
+    Such a profile is decided only on the Requests screen, so the Members screen neither lists
+    nor changes it (an activate here would skip the request, its audit row and the e-mail).
+    """
+    return exists().where(AccountRequest.user_id == Profile.id, AccountRequest.status == "pending")
+
+
+def _pending_request_error() -> ApiError:
+    return ApiError(409, "This account is waiting on the Requests screen", "pending_request")
+
+
 # ---- reads ----------------------------------------------------------------------------------
 
 
 def get_account(db: Session, member_id: UUID) -> Profile:
-    profile = db.get(Profile, member_id)
+    profile = db.scalars(
+        select(Profile).where(Profile.id == member_id, ~_waiting_on_request())
+    ).one_or_none()
     if profile is None:
         raise ApiError(404, "Account not found", "not_found")
     return profile
@@ -105,7 +124,7 @@ def list_accounts(
     params: PageParams,
     to_item: Any,
 ) -> Page:
-    stmt = select(Profile)
+    stmt = select(Profile).where(~_waiting_on_request())
     term = (q or "").strip()[:MAX_SEARCH_LENGTH]
     if term:
         pattern = f"%{like_escape(term)}%"
@@ -290,6 +309,14 @@ def _lock_target(db: Session, member_id: UUID) -> Profile:
     profile = db.scalars(stmt).one_or_none()
     if profile is None:
         raise ApiError(404, "Account not found", "not_found")
+    # Before any Supabase call: a pending profile is decided on the Requests screen only.
+    waiting = db.scalar(
+        select(AccountRequest.id)
+        .where(AccountRequest.user_id == member_id, AccountRequest.status == "pending")
+        .limit(1)
+    )
+    if waiting is not None:
+        raise _pending_request_error()
     return profile
 
 
@@ -338,6 +365,8 @@ def deactivate_account(
         db, actor, target, deactivating=True, new_role=None, active_admins=active_admins
     )
     target.is_active = False
+    # The phones of a deactivated member must not keep receiving that member's pushes (D-12).
+    db.execute(delete(DeviceToken).where(DeviceToken.member_id == target.id))
     audit.record(
         db, actor.user_id, "member.deactivate", "profile", str(target.id),
         {"username": target.username},
