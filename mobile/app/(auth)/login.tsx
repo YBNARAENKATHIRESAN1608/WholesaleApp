@@ -1,22 +1,46 @@
 import { Ionicons } from "@expo/vector-icons";
+import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
-import { useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, View } from "react-native";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { KeyboardAvoidingView, Platform, ScrollView, View, type TextInput } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { SignInError, useAuth } from "../../src/auth/AuthProvider";
+import { getSavedToken } from "../../src/api/requests";
+import { MESSAGES, SignInError, useAuth } from "../../src/auth/AuthProvider";
 import { Button, Callout, PasswordField, Text, TextField } from "../../src/components/ui";
 import { colors, radius, space } from "../../src/theme/tokens";
 
 export default function LoginScreen() {
   const { signIn, notice } = useAuth();
   const insets = useSafeAreaInsets();
-  const [username, setUsername] = useState("");
+  const router = useRouter();
+  // "Log in now" on Request status hands the chosen username over, so only the password is typed.
+  const { username: usernameParam } = useLocalSearchParams<{ username?: string }>();
+  const passwordInput = useRef<TextInput | null>(null);
+  const [hasRequest, setHasRequest] = useState(false);
+  const [username, setUsername] = useState(usernameParam ?? "");
   const [password, setPassword] = useState("");
   const [usernameError, setUsernameError] = useState<string | undefined>();
   const [passwordError, setPasswordError] = useState<string | undefined>();
   const [formError, setFormError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    if (usernameParam) setUsername(usernameParam);
+  }, [usernameParam]);
+
+  // A request token on this phone means a request is waiting; read again whenever Login comes back in front.
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      void getSavedToken().then((token) => {
+        if (active) setHasRequest(token !== null);
+      });
+      return () => {
+        active = false;
+      };
+    }, []),
+  );
 
   async function submit() {
     if (pending) return;
@@ -34,6 +58,10 @@ export default function LoginScreen() {
       // One neutral message for a wrong username or password: never say which one (T-03-66).
       setFormError(error instanceof SignInError ? error.message : "Something went wrong. Try again.");
       setPassword(""); // the password is cleared, the username is kept
+      // An account that is not active yet and a request on this phone: show where the request stands.
+      if (error instanceof SignInError && error.message === MESSAGES.notActive && (await getSavedToken())) {
+        router.push("/request-status");
+      }
     } finally {
       setPending(false);
     }
@@ -83,6 +111,15 @@ export default function LoginScreen() {
 
         {message ? <Callout tone={formError ? "error" : "info"}>{message}</Callout> : null}
 
+        {hasRequest ? (
+          <Callout
+            tone="warning"
+            action={<Button variant="text" label="Check request status" onPress={() => router.push("/request-status")} />}
+          >
+            You have an account request waiting.
+          </Callout>
+        ) : null}
+
         <TextField
           label="Username"
           value={username}
@@ -92,18 +129,28 @@ export default function LoginScreen() {
           autoCorrect={false}
           autoComplete="username"
           textContentType="username"
+          returnKeyType="next"
+          onSubmitEditing={() => passwordInput.current?.focus?.()}
         />
         <PasswordField
           label="Password"
           value={password}
           onChangeText={setPassword}
           error={passwordError}
+          inputRef={passwordInput}
           autoComplete="current-password"
           textContentType="password"
           returnKeyType="go"
           onSubmitEditing={() => void submit()}
         />
         <Button label="Log in" pendingLabel="Logging in…" pending={pending} onPress={() => void submit()} />
+
+        <View style={{ gap: space.sm, marginTop: space.sm }}>
+          <Text role="small" muted style={{ textAlign: "center" }}>
+            New shop? Ask for an account here.
+          </Text>
+          <Button variant="outlineAccent" label="Request an account" onPress={() => router.push("/request-account")} />
+        </View>
       </ScrollView>
     </KeyboardAvoidingView>
   );

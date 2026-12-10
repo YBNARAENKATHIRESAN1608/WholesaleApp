@@ -23,7 +23,13 @@ jest.mock("../lib/supabase", () => ({ supabase: { auth: {} }, toEmail: (u: strin
 jest.mock("expo-image", () => ({ Image: {} }));
 
 const mockRouter = { back: jest.fn(), replace: jest.fn(), push: jest.fn() };
-jest.mock("expo-router", () => ({ useRouter: () => mockRouter }));
+jest.mock("expo-router", () => ({
+  useRouter: () => mockRouter,
+  useLocalSearchParams: () => ({}),
+  useFocusEffect: (effect: () => void | (() => void)) => jest.requireActual("react").useEffect(effect, [effect]),
+}));
+// No request is saved on the phone in these tests (the request Callout has its own tests).
+jest.mock("../api/requests", () => ({ getSavedToken: () => Promise.resolve(null) }));
 
 const mockApiFetch = jest.fn();
 jest.mock("../lib/api", () => {

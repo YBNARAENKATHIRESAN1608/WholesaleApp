@@ -189,6 +189,8 @@ export interface TextFieldProps extends Omit<TextInputProps, "style" | "value" |
   maxLength?: number;
   /** A trailing control inside the field (used by PasswordField). */
   right?: ReactNode;
+  /** The input itself, so a form can move focus to the next field when Next is pressed. */
+  inputRef?: Ref<TextInput>;
 }
 
 // React Native's AccessibilityState has no "invalid" key, but TalkBack and VoiceOver read it.
@@ -204,6 +206,7 @@ export function TextField({
   multiline = false,
   maxLength,
   right,
+  inputRef,
   onFocus,
   onBlur,
   ...inputProps
@@ -241,6 +244,7 @@ export function TextField({
       >
         <TextInput
           {...inputProps}
+          ref={inputRef}
           value={value}
           onChangeText={onChangeText}
           multiline={multiline}
@@ -485,13 +489,15 @@ export interface ErrorStateProps {
   /** What failed to load, for example "your orders". */
   things: string;
   onRetry: () => void;
+  /** A heading of its own, for a screen that checks something instead of loading it. */
+  title?: string;
 }
 
-export function ErrorState({ things, onRetry }: ErrorStateProps) {
+export function ErrorState({ things, onRetry, title }: ErrorStateProps) {
   return (
     <StatePanel
       icon="cloud-offline-outline"
-      title={`We could not load ${things}`}
+      title={title ?? `We could not load ${things}`}
       body="Check your internet connection and try again."
       action={<Button label="Try loading again" onPress={onRetry} />}
     />
