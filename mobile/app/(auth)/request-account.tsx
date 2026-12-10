@@ -86,6 +86,7 @@ const MESSAGES = {
   passwordEmpty: "Enter password.",
   passwordShort: "At least 10 characters.",
   passwordLong: "That password is too long. Use 72 characters or fewer.",
+  passwordWeak: "Choose a stronger password: at least 10 characters, not easy to guess.",
   confirmEmpty: "Enter your password again.",
   mismatch: "The two passwords do not match.",
   usernameTaken: "That username is already taken. Choose another.",
@@ -334,6 +335,10 @@ export default function RequestAccountScreen() {
       } else if (error instanceof ApiError && error.status === 409) {
         setErrors({ username: MESSAGES.usernameTaken });
         focusField("username");
+      } else if (error instanceof ApiError && error.status === 422 && error.code === "weak_password") {
+        // The account service refused this password under its own rules (WR-04): fixable here.
+        setErrors({ password: MESSAGES.passwordWeak });
+        focusField("password");
       } else if (error instanceof ApiError && error.status === 422) {
         const fromServer = fieldErrorsFrom(error);
         if (Object.keys(fromServer).length > 0) {

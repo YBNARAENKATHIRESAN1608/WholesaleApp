@@ -364,6 +364,15 @@ describe("Request an account: what the server refuses", () => {
     expectValuesKept();
   });
 
+  it("422 weak_password puts the stronger-password message on the Password field (WR-04)", async () => {
+    const message = "Choose a stronger password: at least 10 characters, not easy to guess.";
+    await submitWith(422, { detail: message, code: "weak_password", fields: { password: message } });
+    expect(screen.getByText(message)).toBeTruthy();
+    expect(screen.queryByText("Something went wrong on our side. Nothing was changed.")).toBeNull();
+    expect(screen.queryByTestId("callout")).toBeNull();
+    expectValuesKept();
+  });
+
   it("503 shows the requests-closed Callout", async () => {
     await submitWith(503, { detail: "Requests are closed", code: "requests_closed" });
     expect(screen.getByText("We cannot take new requests right now. Please call the shop.")).toBeTruthy();

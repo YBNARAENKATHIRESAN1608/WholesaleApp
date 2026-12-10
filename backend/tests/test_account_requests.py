@@ -553,15 +553,42 @@ def test_a_failing_auth_service_is_502_and_leaves_nothing(client, spy, db_sessio
     assert counts(db_session) == before
 
 
-def test_a_refused_password_is_502_auth_policy(client, spy, db_session):
+WEAK = "Choose a stronger password: at least 10 characters, not easy to guess."
+
+
+def test_a_refused_password_is_a_422_field_error_not_a_server_fault(client, spy, db_session):
     spy.fail["create_user"] = AuthAdminWeakPassword("weak")
     before = counts(db_session)
 
     response = submit(client)
 
-    assert response.status_code == 502
-    assert response.json()["code"] == "auth_policy"
+    assert response.status_code == 422
+    body = response.json()
+    assert body["code"] == "weak_password"
+    assert body["detail"] == WEAK
+    assert body["fields"] == {"password": WEAK}
     assert counts(db_session) == before
+
+
+def test_a_password_refused_while_adopting_a_leftover_user_is_also_422(
+    client, spy, db_session, local_auth_admin
+):
+    local_auth_admin.create_user(member_email("lakshmi.stores"), "Old-Leftover-1!")
+    spy.fail["update_password"] = AuthAdminWeakPassword("weak")
+    before = counts(db_session)
+
+    response = submit(client)
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "weak_password"
+    assert counts(db_session) == before
+
+
+def test_after_a_refused_password_a_stronger_one_is_accepted(client, spy):
+    spy.fail["create_user"] = AuthAdminWeakPassword("weak")
+    assert submit(client).status_code == 422
+    del spy.fail["create_user"]
+    assert submit(client, password="A-much-stronger-Passw0rd!").status_code == 201
 
 
 def test_a_database_failure_after_the_auth_user_exists_deletes_it(

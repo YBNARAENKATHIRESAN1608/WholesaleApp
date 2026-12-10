@@ -56,6 +56,25 @@ def _invalid_token() -> ApiError:
     return ApiError(401, "Invalid status token", "invalid_status_token")
 
 
+STRONGER_CHOICE_MESSAGE = (
+    "Choose a stronger password: at least 10 characters, not easy to guess."
+)
+
+
+def _weak_password() -> ApiError:
+    """The account service refused the chosen password (its own policy, WR-04).
+
+    The requester can fix this, so it is a 422 field error on ``password``, not a 502. It still
+    uses one rate-limit attempt: the limiter has no way to give back a single hit.
+    """
+    return ApiError(
+        422,
+        STRONGER_CHOICE_MESSAGE,
+        "weak_password",
+        extra={"fields": {"password": STRONGER_CHOICE_MESSAGE}},
+    )
+
+
 def _replayed_request(db: Session, username: str, key_hash: str) -> AccountRequest | None:
     """The pending request for ``username`` that was submitted with this idempotency key, locked.
 
@@ -146,7 +165,7 @@ def submit_request(
     except AuthAdminUserExists:
         user_id = _adopt_orphan(db, auth_admin, email, data.password)
     except AuthAdminWeakPassword:
-        raise ApiError(502, "Account service refused the password", "auth_policy") from None
+        raise _weak_password() from None
     except AuthAdminError:
         raise ApiError(502, "Account service unavailable", "auth_unavailable") from None
 
@@ -217,7 +236,7 @@ def _adopt_orphan(db: Session, auth_admin: AuthAdmin, email: str, password: str)
         auth_admin.set_banned(user_id, True)
         auth_admin.update_password(user_id, password)
     except AuthAdminWeakPassword:
-        raise ApiError(502, "Account service refused the password", "auth_policy") from None
+        raise _weak_password() from None
     except AuthAdminError:
         raise ApiError(502, "Account service unavailable", "auth_unavailable") from None
     return user_id
