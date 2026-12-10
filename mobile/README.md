@@ -139,3 +139,7 @@ npm --prefix mobile run doctor:deps
 Do not add any npm package without the owner's approval first. Approved packages are listed in
 `.planning/phases/03-member-app-cart-checkout-orders/03-APPROVALS.md`. Installs use exact versions and
 skip install scripts (`mobile/.npmrc`).
+
+---
+
+Last checked: 2026-12-10, all checks passed. Still to do by the owner: run `write_mobile_env.py` once (step 2 above).
