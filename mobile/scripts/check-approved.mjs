@@ -37,6 +37,7 @@ const APPROVED = [
   "react-native-reanimated@4.5.1", // required peer of expo-router's react-native-drawer-layout; SDK 57 pin
   "react-native-worklets@0.10.1", // required peer of reanimated and expo-modules-core; SDK 57 pin
   "react-native-gesture-handler@2.32.0", // required peer of react-native-drawer-layout; SDK 57 range ~2.32.0
+  "expo-asset@57.0.22", // hard dependency of expo, pinned directly so it is hoisted where expo-font can resolve it (icon font loading)
   "react-dom@19.2.3", // peer of expo-router and @expo/metro-runtime; equals react (SDK 57 pin)
   // Section (c): dev
   "jest-expo@57.0.6",

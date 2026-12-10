@@ -137,6 +137,7 @@ expo-router's drawer layout requires it at install time.
 | react-native-worklets | 0.10.1 | 2026-07-01 | bundledNativeModules exact `0.10.1`; satisfies expo-modules-core@57.0.26 peer `^0.7.4 .. ^0.10.0` and reanimated's `0.10.x` (0.10.5 was published 2026-11-30, too new and not the SDK pin) |
 | react-native-gesture-handler | 2.32.0 | 2026-06-11 | bundledNativeModules `~2.32.0`; 2.32.0 is the only stable 2.32.x; peer of react-native-drawer-layout (`>=2.0.0`) |
 | react-dom | 19.2.3 | 2025-12-11 | bundledNativeModules exact `19.2.3`; equals react's version; peer of @expo/metro-runtime and expo-router. Without a pin npm resolved 19.3.1, which conflicts with react 19.2.3. Not used by app code |
+| expo-asset | 57.0.22 | 2026-11-23 | bundledNativeModules `~57.0.22`; already in the lockfile as a hard dependency of `expo@57.0.34` (no new package enters the tree), but npm nested it under `node_modules/expo/`, where `expo-font` (which imports it for the icon font) cannot resolve it, so Jest and Metro failed to load `@expo/vector-icons`. Pinning it directly hoists the same version to the top level |
 | react-test-renderer | 19.2.3 | 2025-12-11 | required peer of @testing-library/react-native@13.3.3 (rule (d)); equals react's version; also jest-expo@57.0.6's own dependency |
 
 The `@radix-ui/*` packages (via `@expo/ui`, a hard dependency of expo-router) are transitive, are
