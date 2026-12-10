@@ -1,14 +1,17 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { ReactNode } from "react";
-import { BackHandler } from "react-native";
+import { AppState, BackHandler } from "react-native";
 
+import AppLayout from "../../app/(app)/_layout";
 import CartScreen from "../../app/(app)/(tabs)/cart";
 import CheckoutScreen from "../../app/(app)/checkout";
 import ConfirmationScreen from "../../app/(app)/confirmation/[orderId]";
 import PaymentScreen from "../../app/(app)/payment/[orderId]";
 
 import { ApiError } from "../lib/api";
+import { isOnline, markOffline, onReconnect, resetOnlineForTests, startHealthPolling } from "../lib/online";
+import { OfflineBanner } from "./OfflineBanner";
 import { ToastProvider } from "./Toast";
 
 // The real icon font loads asynchronously and updates state outside act().
@@ -18,6 +21,7 @@ jest.mock("@expo/vector-icons", () => {
 });
 jest.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+  SafeAreaInsetsContext: jest.requireActual("react").createContext(null),
 }));
 jest.mock("expo-linear-gradient", () => {
   const { View } = jest.requireActual("react-native");
@@ -41,10 +45,16 @@ jest.mock("../lib/supabase", () => ({
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), dismissTo: jest.fn() };
 let mockParams: Record<string, string> = {};
-jest.mock("expo-router", () => ({
-  useRouter: () => mockRouter,
-  useLocalSearchParams: () => mockParams,
-}));
+jest.mock("expo-router", () => {
+  const Stack = ({ children }: { children?: ReactNode }) => <>{children}</>;
+  Stack.Screen = () => null;
+  return {
+    useRouter: () => mockRouter,
+    useLocalSearchParams: () => mockParams,
+    Redirect: () => null,
+    Stack,
+  };
+});
 
 jest.mock("../auth/AuthProvider", () => ({
   useAuth: () => ({
@@ -241,6 +251,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockParams = {};
   resetWorld();
+  resetOnlineForTests();
 });
 
 // ---- Task 1: the tracer ------------------------------------------------------------------------
@@ -650,5 +661,237 @@ describe("Android back after placing", () => {
     renderWithApp(<PaymentScreen />);
     await screen.findByText("Order ORD/26-27/00001");
     expect(screen.queryByRole("button", { name: /^Back/ })).toBeNull();
+  });
+});
+
+// ---- Task 3: offline banner, health polling and blocked actions ---------------------------------------
+
+// The real API client (the mocked module above replaces only apiJson) talking to a fake fetch.
+const realApi = jest.requireActual("../lib/api") as typeof import("../lib/api");
+const realFetch = globalThis.fetch;
+const mockFetch = jest.fn();
+
+function okResponse(status = 200, body: unknown = {}) {
+  return { ok: status >= 200 && status < 300, status, json: async () => body } as Response;
+}
+
+describe("Offline", () => {
+  beforeEach(() => {
+    process.env.EXPO_PUBLIC_API_BASE_URL = "http://api.test";
+    mockFetch.mockReset();
+    globalThis.fetch = mockFetch as unknown as typeof fetch;
+  });
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+    delete process.env.EXPO_PUBLIC_API_BASE_URL;
+    jest.useRealTimers();
+  });
+
+  it("a network failure marks the app offline, shows the banner and keeps the cart on screen", async () => {
+    renderWithApp(
+      <>
+        <OfflineBanner />
+        <CartScreen />
+      </>,
+    );
+    await screen.findByText("Premium Tea 250 g");
+    expect(screen.queryByTestId("offline-banner")).toBeNull();
+
+    mockFetch.mockRejectedValueOnce(new TypeError("Network request failed"));
+    await act(async () => {
+      await expect(realApi.apiFetch("/cart")).rejects.toMatchObject({ code: "network_error", status: 0 });
+    });
+    expect(isOnline()).toBe(false);
+    expect(screen.getByText("No internet. You are seeing the last information we loaded.")).toBeTruthy();
+    expect(screen.getByText("Premium Tea 250 g")).toBeTruthy();
+    expect(screen.getByText("Basmati Rice 5 kg")).toBeTruthy();
+  });
+
+  it("a request that takes longer than 10 seconds marks the app offline", async () => {
+    mockFetch.mockImplementation(
+      (_url: string, init: RequestInit) =>
+        new Promise((_resolve, reject) => {
+          init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+        }),
+    );
+    jest.useFakeTimers();
+    const outcome = realApi.apiFetch("/cart").catch((error: unknown) => error);
+    await jest.advanceTimersByTimeAsync(0);
+    expect(isOnline()).toBe(true);
+    await jest.advanceTimersByTimeAsync(10_000);
+    expect(await outcome).toMatchObject({ code: "network_error" });
+    expect(isOnline()).toBe(false);
+  });
+
+  it("while offline a PUT, POST or DELETE is refused before any request, with the offline sentence", async () => {
+    markOffline();
+    for (const method of ["PUT", "POST", "DELETE"]) {
+      const error = await realApi.apiFetch("/cart/items/x", { method }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(ApiError);
+      expect(error).toMatchObject({ status: 0, code: "offline" });
+      expect(realApi.errorMessage(error)).toBe("You are offline. Connect to the internet and try again.");
+    }
+    expect(mockFetch).not.toHaveBeenCalled();
+
+    // A read is still tried, and an answer brings the app back online.
+    mockFetch.mockResolvedValueOnce(okResponse(200, { lines: [] }));
+    await realApi.apiFetch("/cart");
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+    expect(isOnline()).toBe(true);
+  });
+
+  it("429 and 5xx answers keep their messages and do not mark the app offline", async () => {
+    mockFetch.mockResolvedValueOnce(okResponse(429, { detail: "slow" }));
+    const tooFast = await realApi.apiFetch("/cart").catch((e: unknown) => e);
+    expect(realApi.errorMessage(tooFast)).toBe("You are doing that too fast. Wait a minute and try again.");
+    mockFetch.mockResolvedValueOnce(okResponse(503, { detail: "down" }));
+    const server = await realApi.apiFetch("/cart").catch((e: unknown) => e);
+    expect(realApi.errorMessage(server)).toBe(
+      "Something went wrong on our side. Nothing was changed. Try again in a moment.",
+    );
+    expect(isOnline()).toBe(true);
+  });
+
+  it("offline, GET /health runs every 10 s with a 5 s timeout; the first 200 clears the banner", async () => {
+    jest.useFakeTimers();
+    renderWithApp(<OfflineBanner />);
+    const reconnected = jest.fn();
+    onReconnect(reconnected);
+    const stop = startHealthPolling();
+    try {
+      await act(async () => {
+        markOffline();
+      });
+      expect(screen.getByTestId("offline-banner")).toBeTruthy();
+
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(9_999);
+      });
+      expect(mockFetch).not.toHaveBeenCalled();
+
+      // First check: no answer in time. It is cut off after 5 seconds and the banner stays.
+      mockFetch.mockImplementationOnce(
+        (_url: string, init: RequestInit) =>
+          new Promise((_resolve, reject) => {
+            init.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+          }),
+      );
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(1);
+      });
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(mockFetch.mock.calls[0][0]).toBe("http://api.test/health");
+      const firstSignal = (mockFetch.mock.calls[0][1] as RequestInit).signal as AbortSignal;
+      expect(firstSignal.aborted).toBe(false);
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(5_000);
+      });
+      expect(firstSignal.aborted).toBe(true);
+      expect(screen.getByTestId("offline-banner")).toBeTruthy();
+
+      // Next tick (10 s after the first): 200 brings the app back.
+      mockFetch.mockResolvedValueOnce(okResponse(200));
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(5_000);
+      });
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      expect(screen.queryByTestId("offline-banner")).toBeNull();
+      expect(isOnline()).toBe(true);
+      expect(reconnected).toHaveBeenCalledTimes(1);
+
+      // Polling stops once online.
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(30_000);
+      });
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    } finally {
+      stop();
+    }
+  });
+
+  it("returning to the foreground triggers one immediate check", async () => {
+    let onChange: (state: string) => void = () => undefined;
+    // React Native's Jest setup already makes AppState.addEventListener a mock function.
+    (AppState.addEventListener as jest.Mock).mockImplementationOnce((_type: string, handler: unknown) => {
+      onChange = handler as (state: string) => void;
+      return { remove: () => undefined };
+    });
+    markOffline();
+    mockFetch.mockResolvedValue(okResponse(200));
+    const stop = startHealthPolling();
+    try {
+      onChange("background");
+      expect(mockFetch).not.toHaveBeenCalled();
+      await act(async () => {
+        onChange("active");
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(mockFetch).toHaveBeenCalledTimes(1));
+      expect(mockFetch.mock.calls[0][0]).toBe("http://api.test/health");
+      await waitFor(() => expect(isOnline()).toBe(true));
+    } finally {
+      stop();
+    }
+  });
+
+  it("the member layout polls while offline and refetches the screens when the server answers", async () => {
+    jest.useFakeTimers();
+    const { queryClient } = renderWithApp(<AppLayout />);
+    const refetch = jest.spyOn(queryClient, "refetchQueries");
+    await act(async () => {
+      markOffline();
+    });
+    expect(screen.getByText("No internet. You are seeing the last information we loaded.")).toBeTruthy();
+    mockFetch.mockResolvedValue(okResponse(200));
+    await act(async () => {
+      await jest.advanceTimersByTimeAsync(10_000);
+    });
+    expect(mockFetch).toHaveBeenCalledWith("http://api.test/health", expect.anything());
+    expect(screen.queryByText("No internet. You are seeing the last information we loaded.")).toBeNull();
+    expect(refetch).toHaveBeenCalledWith({ type: "active" });
+  });
+
+  it("Cart: Continue to checkout is disabled with 'You are offline.'", async () => {
+    renderWithApp(<CartScreen />);
+    await screen.findByText("Premium Tea 250 g");
+    await act(async () => {
+      markOffline();
+    });
+    expect(screen.getByText("You are offline.")).toBeTruthy();
+    const next = screen.getByRole("button", { name: "Continue to checkout" });
+    expect(next.props.accessibilityState.disabled).toBe(true);
+    fireEvent.press(next);
+    expect(mockRouter.push).not.toHaveBeenCalled();
+  });
+
+  it("Checkout: Place order is disabled with the offline sentence and sends nothing", async () => {
+    renderWithApp(<CheckoutScreen />);
+    await screen.findByLabelText("Delivery address, required");
+    await act(async () => {
+      markOffline();
+    });
+    expect(screen.getByText("You are offline. Connect to the internet to place your order.")).toBeTruthy();
+    const place = screen.getByRole("button", { name: "Place order" });
+    expect(place.props.accessibilityState.disabled).toBe(true);
+    fireEvent.press(place);
+    expect(postCalls()).toHaveLength(0);
+  });
+
+  it("a stepper change refused as offline shows the offline toast", async () => {
+    renderWithApp(<CartScreen />);
+    await screen.findByText("Premium Tea 250 g");
+    world.putError = new ApiError(0, "offline", "You are offline. Connect to the internet and try again.");
+    jest.useFakeTimers();
+    try {
+      fireEvent.press(screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" }));
+      await act(async () => {
+        jest.advanceTimersByTime(450);
+      });
+      await flush();
+      await flush();
+    } finally {
+      jest.useRealTimers();
+    }
+    expect(await screen.findByText("You are offline. Connect to the internet and try again.")).toBeTruthy();
   });
 });
