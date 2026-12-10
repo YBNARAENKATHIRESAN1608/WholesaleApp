@@ -106,6 +106,17 @@ export function usePlaceOrder() {
   });
 }
 
+/** Order ids are UUIDs. */
+const ORDER_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * True when `id` can be an order id. Anything else (an odd deep link or notification) is "not found"
+ * without asking the server, which would answer 422 rather than 404 for it (IN-07).
+ */
+export function isOrderId(id: string | undefined): id is string {
+  return typeof id === "string" && ORDER_ID_RE.test(id);
+}
+
 export function useOrder(id: string | undefined) {
   return useQuery({
     queryKey: orderKey(id ?? ""),

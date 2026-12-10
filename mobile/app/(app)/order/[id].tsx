@@ -5,7 +5,7 @@ import { useState } from "react";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { useCancelOrder, useOrder, useReorder, type OrderItem } from "../../../src/api/orders";
+import { isOrderId, useCancelOrder, useOrder, useReorder, type OrderItem } from "../../../src/api/orders";
 import { SummaryCard } from "../../../src/components/cart";
 import { ConfirmSheet } from "../../../src/components/ConfirmSheet";
 import { OrderTimeline, PaymentChip, StatusChip } from "../../../src/components/status";
@@ -49,7 +49,7 @@ export default function OrderDetailScreen() {
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();
   const toast = useToast();
-  const orderQuery = useOrder(id);
+  const orderQuery = useOrder(isOrderId(id) ? id : undefined); // no request for a non-UUID id
   const order = orderQuery.data;
   const cancelOrder = useCancelOrder();
   const reorder = useReorder();
@@ -92,12 +92,11 @@ export default function OrderDetailScreen() {
     });
   };
 
-  const notFound = orderQuery.error instanceof ApiError && orderQuery.error.status === 404;
+  // A non-UUID id is never sent to the server: it is simply not an order (IN-07).
+  const notFound = !isOrderId(id) || (orderQuery.error instanceof ApiError && orderQuery.error.status === 404);
 
   let body;
-  if (orderQuery.isPending) {
-    body = <Skeleton rows={4} />;
-  } else if (notFound) {
+  if (notFound) {
     body = (
       <EmptyState
         icon="receipt-outline"
@@ -106,6 +105,8 @@ export default function OrderDetailScreen() {
         action={<Button label="View my orders" onPress={toOrders} />}
       />
     );
+  } else if (orderQuery.isPending) {
+    body = <Skeleton rows={4} />;
   } else if (!order) {
     body = <ErrorState things="this order" onRetry={() => void orderQuery.refetch()} />;
   } else {

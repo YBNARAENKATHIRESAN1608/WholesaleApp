@@ -83,7 +83,7 @@ const RICE_LINE = {
 };
 
 const OLDER: OrderOut = {
-  id: "order-1",
+  id: "11111111-1111-4111-8111-111111111111",
   order_no: "ORD/26-27/00001",
   status: "placed",
   payment_method: "online",
@@ -108,7 +108,7 @@ const OLDER: OrderOut = {
 // Newest first: order 2 was confirmed at 9 Dec 2026, 4:30 pm India time (11:00 UTC).
 const NEWER = {
   ...OLDER,
-  id: "order-2",
+  id: "22222222-2222-4222-8222-222222222222",
   order_no: "ORD/26-27/00002",
   status: "confirmed",
   placed_at: "2026-12-09T09:30:00+00:00",
@@ -276,11 +276,11 @@ describe("tracer: My orders and the order timeline", () => {
     expect(world.calls[0].path).toBe("/orders?page=1&page_size=20");
 
     fireEvent.press(cards[0]);
-    expect(mockRouter.push).toHaveBeenCalledWith("/order/order-2");
+    expect(mockRouter.push).toHaveBeenCalledWith("/order/22222222-2222-4222-8222-222222222222");
   });
 
   it("shows the saved snapshot and the timeline of a confirmed order", async () => {
-    mockParams = { id: "order-2" };
+    mockParams = { id: "22222222-2222-4222-8222-222222222222" };
     renderWithApp(<OrderDetailScreen />);
 
     // Header: the order number and the status chip.
@@ -310,11 +310,11 @@ describe("tracer: My orders and the order timeline", () => {
     expect(screen.getByText("₹4,914.00")).toBeTruthy();
     expect(screen.getByText("12 Market Road, Chennai 600001")).toBeTruthy();
     expect(screen.getByText("Deliver before noon")).toBeTruthy();
-    expect(world.calls.map((call) => call.path)).toEqual(["/orders/order-2"]);
+    expect(world.calls.map((call) => call.path)).toEqual(["/orders/22222222-2222-4222-8222-222222222222"]);
   });
 
   it("goes back to My orders", async () => {
-    mockParams = { id: "order-1" };
+    mockParams = { id: "11111111-1111-4111-8111-111111111111" };
     renderWithApp(<OrderDetailScreen />);
     await screen.findByText("ORD/26-27/00001");
     fireEvent.press(screen.getByRole("button", { name: "Back to My orders" }));
@@ -338,7 +338,7 @@ function gate() {
 
 describe("Cancel order (ORD-03, D-09)", () => {
   beforeEach(() => {
-    mockParams = { id: "order-1" };
+    mockParams = { id: "11111111-1111-4111-8111-111111111111" };
   });
 
   it("asks first, with Keep order first, and cancels only after the destructive choice", async () => {
@@ -360,7 +360,7 @@ describe("Cancel order (ORD-03, D-09)", () => {
       fireEvent.press(within(sheet()).getByRole("button", { name: "Cancel order" }));
     });
     await waitFor(() => expect(screen.getByText("Order cancelled.")).toBeTruthy());
-    expect(postCalls()).toEqual([{ method: "POST", path: "/orders/order-1/cancel" }]);
+    expect(postCalls()).toEqual([{ method: "POST", path: "/orders/11111111-1111-4111-8111-111111111111/cancel" }]);
     expect(screen.queryByTestId("confirm-sheet")).toBeNull();
     // The detail now shows the cancelled order, with no Cancel button.
     await waitFor(() => expect(screen.getByTestId("timeline-cancelled")).toBeTruthy());
@@ -415,7 +415,7 @@ describe("Cancel order (ORD-03, D-09)", () => {
   });
 
   it("shows no Cancel button once the shop has confirmed the order", async () => {
-    mockParams = { id: "order-2" };
+    mockParams = { id: "22222222-2222-4222-8222-222222222222" };
     renderWithApp(<OrderDetailScreen />);
     await screen.findByText("ORD/26-27/00002");
     expect(screen.queryByRole("button", { name: "Cancel order" })).toBeNull();
@@ -441,7 +441,7 @@ describe("Cancel order (ORD-03, D-09)", () => {
     expect(screen.queryByTestId("confirm-sheet")).toBeNull();
     // The detail was fetched again and now shows Confirmed with no Cancel button.
     await waitFor(() => expect(screen.queryByRole("button", { name: "Cancel order" })).toBeNull());
-    expect(world.calls.filter((call) => call.path === "/orders/order-1")).toHaveLength(2);
+    expect(world.calls.filter((call) => call.path === "/orders/11111111-1111-4111-8111-111111111111")).toHaveLength(2);
   });
 
   it("toasts the offline sentence when the app is offline", async () => {
@@ -505,7 +505,7 @@ describe("ConfirmSheet", () => {
 
 describe("Reorder items (ORD-04)", () => {
   it("copies the order into the cart, toasts, opens Cart and leaves a dismissible notice", async () => {
-    mockParams = { id: "order-1" };
+    mockParams = { id: "11111111-1111-4111-8111-111111111111" };
     world.reorder = {
       added: 2,
       skipped: [{ product_id: "mango-id", name: "Mango Juice", reason: "unavailable" }],
@@ -519,7 +519,7 @@ describe("Reorder items (ORD-04)", () => {
       fireEvent.press(screen.getByRole("button", { name: "Reorder items" }));
     });
     await waitFor(() => expect(mockRouter.dismissTo).toHaveBeenCalledWith("/cart"));
-    expect(postCalls()).toEqual([{ method: "POST", path: "/cart/reorder/order-1" }]);
+    expect(postCalls()).toEqual([{ method: "POST", path: "/cart/reorder/11111111-1111-4111-8111-111111111111" }]);
     expect(screen.getByText("Added 2 items to your cart. 1 could not be added.")).toBeTruthy();
     // Only the order id travels: the cart cache is the server's answer.
     expect(queryClient.getQueryData(cartKey)).toEqual(MANGO_CART);
@@ -538,7 +538,7 @@ describe("Reorder items (ORD-04)", () => {
   });
 
   it("says plainly when everything was added, with no notice", async () => {
-    mockParams = { id: "order-2" };
+    mockParams = { id: "22222222-2222-4222-8222-222222222222" };
     world.reorder = { added: 1, skipped: [], cart: MANGO_CART };
     const queryClient = newClient();
     renderWithApp(<OrderDetailScreen />, queryClient);
@@ -566,7 +566,7 @@ describe("Reorder items (ORD-04)", () => {
   });
 
   it("toasts the error and stays on the order when the reorder fails", async () => {
-    mockParams = { id: "order-1" };
+    mockParams = { id: "11111111-1111-4111-8111-111111111111" };
     const failing = mockApiJson.getMockImplementation();
     mockApiJson.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path.startsWith("/cart/reorder/")) throw new ApiError(500, "http_500", "boom");
@@ -590,7 +590,7 @@ describe("Reorder items (ORD-04)", () => {
 
 describe("Order detail states", () => {
   it("shows the same not-found state for an unknown or another member's order (404)", async () => {
-    mockParams = { id: "someone-elses-order" };
+    mockParams = { id: "99999999-9999-4999-8999-999999999999" };
     renderWithApp(<OrderDetailScreen />);
     expect(await screen.findByText("We could not find that order")).toBeTruthy();
     expect(screen.getByText("It may have been removed.")).toBeTruthy();
@@ -598,15 +598,26 @@ describe("Order detail states", () => {
     fireEvent.press(screen.getByRole("button", { name: "View my orders" }));
     expect(mockRouter.dismissTo).toHaveBeenCalledWith("/orders");
     // A 404 is the answer: the order was asked for once, not retried.
-    expect(world.calls.filter((call) => call.path === "/orders/someone-elses-order")).toHaveLength(1);
+    expect(world.calls.filter((call) => call.path === "/orders/99999999-9999-4999-8999-999999999999")).toHaveLength(1);
   });
 
+  it.each(["not-a-uuid", "o1", "../account", "11111111-1111-4111-8111-11111111111"])(
+    "shows not-found for the non-UUID id %s without asking the server (IN-07)",
+    async (id) => {
+      mockParams = { id };
+      renderWithApp(<OrderDetailScreen />);
+      expect(await screen.findByText("We could not find that order")).toBeTruthy();
+      expect(screen.queryByText("Try again")).toBeNull();
+      expect(world.calls.filter((call) => call.path.startsWith("/orders/"))).toHaveLength(0);
+    },
+  );
+
   it("shows a load error with retry for other failures", async () => {
-    mockParams = { id: "order-1" };
+    mockParams = { id: "11111111-1111-4111-8111-111111111111" };
     world.orders = [];
     const failing = mockApiJson.getMockImplementation();
     mockApiJson.mockImplementation(async (path: string, init?: RequestInit) => {
-      if (path === "/orders/order-1") throw new ApiError(0, "network_error", "down");
+      if (path === "/orders/11111111-1111-4111-8111-111111111111") throw new ApiError(0, "network_error", "down");
       return failing?.(path, init);
     });
     try {
@@ -619,7 +630,7 @@ describe("Order detail states", () => {
   });
 
   it("shows one red row for a cancelled order, no timeline and no Cancel button", async () => {
-    mockParams = { id: "order-1" };
+    mockParams = { id: "11111111-1111-4111-8111-111111111111" };
     Object.assign(world.orders[1], {
       status: "cancelled",
       cancelled_at: "2026-12-09T11:00:00+00:00",
@@ -634,7 +645,7 @@ describe("Order detail states", () => {
   });
 
   it("shows the full timeline and only Reorder items for a delivered order", async () => {
-    mockParams = { id: "order-2" };
+    mockParams = { id: "22222222-2222-4222-8222-222222222222" };
     Object.assign(world.orders[0], {
       status: "delivered",
       packed_at: "2026-12-09T12:00:00+00:00",
@@ -652,7 +663,7 @@ describe("Order detail states", () => {
   });
 
   it("wraps a long address and notes without truncating them", async () => {
-    mockParams = { id: "order-1" };
+    mockParams = { id: "11111111-1111-4111-8111-111111111111" };
     const address = "Flat 4B, Sri Lakshmi Apartments, 27th Cross Street, Gandhi Nagar, Adyar, Chennai, Tamil Nadu 600020";
     Object.assign(world.orders[1], { delivery_address: address, notes: "Call the watchman first. ".repeat(10).trim() });
     renderWithApp(<OrderDetailScreen />);
@@ -662,7 +673,7 @@ describe("Order detail states", () => {
   });
 
   it("omits the Notes row when the order has no notes", async () => {
-    mockParams = { id: "order-1" };
+    mockParams = { id: "11111111-1111-4111-8111-111111111111" };
     world.orders[1].notes = null;
     renderWithApp(<OrderDetailScreen />);
     await screen.findByText("ORD/26-27/00001");
