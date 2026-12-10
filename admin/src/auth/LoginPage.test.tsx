@@ -109,6 +109,7 @@ describe("admin sign-in", () => {
       "Products",
       "Categories",
       "Members",
+      "Requests",
       "Import / Export",
       "Settings",
     ]);

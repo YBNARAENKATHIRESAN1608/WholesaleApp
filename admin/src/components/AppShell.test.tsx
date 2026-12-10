@@ -65,7 +65,7 @@ const sidebar = () => screen.getByRole("navigation", { name: "Main" }).closest("
 const menuButton = () => screen.getByRole("button", { name: "Open menu" });
 
 describe("office shell (wide)", () => {
-  it("puts the skip link first, lists the six sections in order and marks the current one", async () => {
+  it("puts the skip link first, lists the seven sections in order and marks the current one", async () => {
     await renderShell("/members");
     const user = userEvent.setup();
 
@@ -81,6 +81,7 @@ describe("office shell (wide)", () => {
       "Products",
       "Categories",
       "Members",
+      "Requests",
       "Import / Export",
       "Settings",
     ]);
@@ -307,5 +308,43 @@ describe("new-orders counter", () => {
       await queryClient.invalidateQueries({ queryKey: countersKey });
     });
     expect(await screen.findByText("3 new orders arrived.")).toBeInTheDocument();
+  });
+});
+
+describe("new-requests counter", () => {
+  async function shellWithRequests(pending: number) {
+    mockApi({
+      "GET /admin/session": adminSession,
+      "GET /admin/counters": { placed_orders: 0, pending_requests: pending },
+    });
+    renderRoutes("/members", { extraRoutes });
+    await screen.findByText("Signed in as owner");
+  }
+
+  const navLinks = () => within(screen.getByRole("navigation", { name: "Main" })).getAllByRole("link");
+
+  it("puts Requests between Members and Import / Export with the inbox icon", async () => {
+    await shellWithRequests(0);
+    const names = navLinks().map((a) => a.textContent);
+    expect(names.indexOf("Requests")).toBe(names.indexOf("Members") + 1);
+    expect(names.indexOf("Import / Export")).toBe(names.indexOf("Requests") + 1);
+    const link = within(screen.getByRole("navigation", { name: "Main" })).getByRole("link", { name: "Requests" });
+    expect(link).toHaveAttribute("href", "/requests");
+    expect(link.querySelector("svg")).not.toBeNull();
+  });
+
+  it("names the link with the count of waiting requests and hides the number from screen readers", async () => {
+    await shellWithRequests(2);
+    const link = await screen.findByRole("link", { name: "Requests, 2 new" });
+    const badge = link.querySelector(".nav-badge");
+    expect(badge).toHaveTextContent("2");
+    expect(badge).toHaveAttribute("aria-hidden", "true");
+    // The Orders link has nothing waiting here, so it carries no count.
+    expect(screen.getByRole("link", { name: "Orders" })).toBeInTheDocument();
+  });
+
+  it("shows 99+ above 99", async () => {
+    await shellWithRequests(120);
+    expect(await screen.findByRole("link", { name: "Requests, 99+ new" })).toBeInTheDocument();
   });
 });

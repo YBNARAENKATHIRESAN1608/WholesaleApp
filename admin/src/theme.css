@@ -2087,3 +2087,17 @@ textarea.input {
   font-weight: var(--weight-strong);
   line-height: 24px;
 }
+
+/* ---------- Requests: reject dialog and the quoted reason (Plan 03-10) ---------- */
+
+.reject-dialog {
+  width: 480px;
+}
+
+.request-reason {
+  margin: 0;
+  padding: var(--space-sm) var(--space-md);
+  border-left: 4px solid var(--hairline);
+  background: var(--table-head);
+  border-radius: 0 8px 8px 0;
+}
