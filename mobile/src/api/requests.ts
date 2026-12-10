@@ -10,6 +10,9 @@ import { chunkedSecureStorage } from "../lib/secureStorage";
 export const TOKEN_KEY = "wholesale.request.token";
 export const FORM_KEY = "wholesale.request.form";
 export const STATUS_TOKEN_HEADER = "X-Status-Token";
+export const IDEMPOTENCY_HEADER = "Idempotency-Key";
+/** Sending a request waits on the account service before the database, so it gets longer than the usual 10 s. */
+export const SUBMIT_TIMEOUT_MS = 30_000;
 
 /** What is saved on the phone for "Apply again": every field except the passwords. */
 export interface SavedRequestForm {
@@ -41,10 +44,10 @@ export interface RequestStatus {
 export type StatusResult = RequestStatus | "no-token" | "unknown";
 
 /** One small public call: its own timeout, the same offline bookkeeping as the signed-in client. */
-async function publicFetch(path: string, init: RequestInit): Promise<Response> {
+async function publicFetch(path: string, init: RequestInit, timeoutMs = DEFAULT_TIMEOUT_MS): Promise<Response> {
   const url = `${apiBaseUrl()}${path}`; // a missing address is a setup error, not "offline"
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), DEFAULT_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   let res: Response;
   try {
     res = await fetch(url, { ...init, signal: controller.signal });
@@ -101,25 +104,37 @@ export async function clearRequest(): Promise<void> {
 /**
  * Send the request. Refused before any call while offline. After a 201 the token is stored FIRST,
  * then the form without its passwords. Server refusals reach the caller as an ApiError.
+ *
+ * `idempotencyKey` is one random key per form submission, repeated on every retry until a 201
+ * (WR-03). If an earlier attempt reached the server but its answer was lost, the retry gets a new
+ * status token for that same request instead of "That username is already taken".
  */
-export async function submitRequest(form: RequestSubmission): Promise<void> {
+export async function submitRequest(form: RequestSubmission, idempotencyKey: string): Promise<void> {
   assertOnline();
-  const res = await publicFetch("/account-requests", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "application/json" },
-    body: JSON.stringify({
-      business_name: form.business_name,
-      contact_name: form.contact_name,
-      phone: form.phone,
-      email: form.email,
-      gstin: form.gstin,
-      address: form.address,
-      state_code: form.state_code,
-      username: form.username,
-      password: form.password,
-      website: form.website,
-    }),
-  });
+  const res = await publicFetch(
+    "/account-requests",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        [IDEMPOTENCY_HEADER]: idempotencyKey,
+      },
+      body: JSON.stringify({
+        business_name: form.business_name,
+        contact_name: form.contact_name,
+        phone: form.phone,
+        email: form.email,
+        gstin: form.gstin,
+        address: form.address,
+        state_code: form.state_code,
+        username: form.username,
+        password: form.password,
+        website: form.website,
+      }),
+    },
+    SUBMIT_TIMEOUT_MS,
+  );
   const created = (await res.json()) as { status?: unknown; token?: unknown };
   if (typeof created.token !== "string" || created.token === "") {
     throw new ApiError(res.status, "bad_response", "The server did not send a status token.");

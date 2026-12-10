@@ -443,6 +443,105 @@ def test_a_leftover_auth_user_without_a_profile_is_adopted_and_stays_banned(
 # ---- sign-in service failures, compensation --------------------------------------------------
 
 
+# ---- a lost answer: the same Idempotency-Key gets a new token (WR-03) ------------------------
+
+KEY = "6f1c2b9e-3d4a-4c8e-9b71-2a5d0e8f4c13"
+OTHER_KEY = "0a9b8c7d-6e5f-4a3b-8c2d-1e0f9a8b7c6d"
+
+
+def submit_with_key(client, key, **overrides):
+    return client.post(
+        "/account-requests", json=valid_body(**overrides), headers={"Idempotency-Key": key}
+    )
+
+
+def test_a_retry_with_the_same_key_gets_a_new_token_for_the_same_request(
+    client, spy, db_session
+):
+    first = submit_with_key(client, KEY)
+    assert first.status_code == 201
+    lost_token = first.json()["token"]
+    before = counts(db_session)
+
+    retry = submit_with_key(client, KEY)
+
+    assert retry.status_code == 201
+    assert retry.headers["cache-control"] == "no-store"
+    assert retry.json()["status"] == "pending"
+    new_token = retry.json()["token"]
+    assert new_token != lost_token
+    # No second request, profile or auth user: only one more audit row (the reissue).
+    profiles, requests_, audits = counts(db_session)
+    assert (profiles, requests_) == before[:2]
+    assert audits == before[2] + 1
+    assert len(spy.called("create_user")) == 1
+    row = db_session.scalars(select(AccountRequest)).one()
+    assert row.token_hash == hash_token(new_token)
+    # The new token opens the request; the lost one no longer does.
+    assert status(client, new_token).json() == {"status": "pending", "reason": None}
+    assert status(client, lost_token).status_code == 401
+
+
+def test_the_submit_audit_row_holds_only_a_hash_of_the_key(client, db_session):
+    submit_with_key(client, KEY)
+    entry = db_session.scalars(
+        select(AuditLog).where(AuditLog.action == "account_request.submit")
+    ).one()
+    assert entry.details == {"username": "lakshmi.stores", "submit_key_sha256": hash_token(KEY)}
+    assert KEY not in json.dumps(entry.details)
+
+
+def test_a_different_key_for_a_pending_username_is_still_409(client, db_session):
+    assert submit_with_key(client, KEY).status_code == 201
+    before = counts(db_session)
+    response = submit_with_key(client, OTHER_KEY)
+    assert response.status_code == 409
+    assert response.json()["code"] == "username_taken"
+    assert counts(db_session) == before
+
+
+def test_a_retry_without_a_key_is_still_409(client):
+    assert submit_with_key(client, KEY).status_code == 201
+    assert submit(client).status_code == 409
+
+
+def test_a_request_sent_without_a_key_cannot_be_claimed_by_a_key(client):
+    assert submit(client).status_code == 201
+    assert submit_with_key(client, KEY).status_code == 409
+
+
+def test_the_same_key_for_another_username_creates_that_request(client, db_session):
+    assert submit_with_key(client, KEY).status_code == 201
+    response = submit_with_key(client, KEY, username="other.shop")
+    assert response.status_code == 201
+    assert db_session.scalar(select(func.count()).select_from(AccountRequest)) == 2
+
+
+def test_the_same_key_after_the_request_was_decided_is_409(client, db_session):
+    assert submit_with_key(client, KEY).status_code == 201
+    row = db_session.scalars(select(AccountRequest)).one()
+    row.status = "approved"
+    db_session.flush()
+    # The username now belongs to an existing profile, and the request is no longer pending.
+    assert submit_with_key(client, KEY).status_code == 409
+
+
+def test_a_retry_with_the_same_key_works_even_when_the_queue_is_full(make_client, db_session):
+    client = make_client(ACCOUNT_REQUEST_MAX_PENDING=1)
+    assert submit_with_key(client, KEY).status_code == 201
+    assert submit_with_key(client, KEY).status_code == 201
+    assert submit_with_key(client, OTHER_KEY, username="other.shop").status_code == 503
+
+
+@pytest.mark.parametrize("key", ["short", "x" * 65, "has space in it here", "bad/char/key-1234"])
+def test_a_malformed_key_is_422_and_creates_nothing(client, db_session, key):
+    before = counts(db_session)
+    response = submit_with_key(client, key)
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_idempotency_key"
+    assert counts(db_session) == before
+
+
 def test_a_failing_auth_service_is_502_and_leaves_nothing(client, spy, db_session):
     spy.fail["create_user"] = AuthAdminError("boom")
     before = counts(db_session)

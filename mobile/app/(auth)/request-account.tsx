@@ -1,6 +1,7 @@
 // Request an account (UI-SPEC A3, AUTH-08, D-13). A new shop tells us about itself and chooses its own
 // username and password. Sending it grants NOTHING: the owner must accept the request first. The client
 // rules below only save a round trip; the server checks everything again and stays the authority.
+import { randomUUID } from "expo-crypto";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { KeyboardAvoidingView, Platform, ScrollView, View, type TextInput } from "react-native";
@@ -233,6 +234,9 @@ export default function RequestAccountScreen() {
   const [errors, setErrors] = useState<Errors>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  // One key for this submission, sent again on every retry until the server answers 201 (WR-03), so
+  // a request whose answer was lost on a slow network is answered again instead of "username taken".
+  const submissionKey = useRef<string>(randomUUID());
 
   const scrollRef = useRef<ScrollView>(null);
   const inputs = useRef<Partial<Record<FieldKey, TextInput | null>>>({});
@@ -321,7 +325,8 @@ export default function RequestAccountScreen() {
 
     setPending(true);
     try {
-      await submitRequest(clean);
+      await submitRequest(clean, submissionKey.current);
+      submissionKey.current = randomUUID(); // done: a later submission is a new one
       router.replace("/request-status");
     } catch (error) {
       if (error instanceof ApiError && error.code === OFFLINE_CODE) {

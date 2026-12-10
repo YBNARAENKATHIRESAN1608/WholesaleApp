@@ -50,6 +50,9 @@ jest.mock("expo-splash-screen", () => ({
   hideAsync: jest.fn(() => Promise.resolve()),
 }));
 jest.mock("expo-status-bar", () => ({ StatusBar: () => null }));
+jest.mock("expo-crypto", () => ({
+  randomUUID: () => jest.requireActual("crypto").randomUUID(),
+}));
 jest.mock("../lib/supabase", () => ({ supabase: { auth: {} }, toEmail: (u: string) => u }));
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), dismissTo: jest.fn() };
@@ -372,6 +375,25 @@ describe("Request an account: what the server refuses", () => {
     await submitWith(429, { detail: "Too many requests", code: "rate_limited" });
     expect(screen.getByText("You have sent too many requests. Try again in an hour.")).toBeTruthy();
     expectValuesKept();
+  });
+
+  it("a retry after a lost answer sends the same Idempotency-Key and keeps the new token (WR-03)", async () => {
+    mockFetch.mockImplementationOnce(() => Promise.reject(new TypeError("Network request failed")));
+    mockFetch.mockImplementation(() => reply(201, { status: "pending", token: TOKEN }));
+    renderWithToasts(<RequestAccountScreen />);
+    fillForm();
+    await chooseState("Tamil Nadu");
+    await send();
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+    resetOnlineForTests(); // the server can be reached again (the health poll does this in the app)
+    await send();
+
+    expect(postCalls()).toHaveLength(2);
+    const keys = postCalls().map(([, init]) => (init.headers as Record<string, string>)["Idempotency-Key"]);
+    expect(keys[0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(keys[1]).toBe(keys[0]);
+    expect(await chunkedSecureStorage.getItem(TOKEN_KEY)).toBe(TOKEN);
+    expect(mockRouter.replace).toHaveBeenCalledWith("/request-status");
   });
 
   it("a network failure shows the network sentence and keeps the form", async () => {

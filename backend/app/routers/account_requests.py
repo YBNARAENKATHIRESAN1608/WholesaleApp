@@ -39,6 +39,8 @@ MAX_BODY_BYTES = 16 * 1024
 MAX_PASSWORD_BYTES = 72  # bcrypt (used by Supabase) ignores everything past 72 bytes
 MIN_PASSWORD_LENGTH = 10
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,128}$")
+# At least 16 characters, so a key is not guessable; the app sends a random UUID.
+_IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9-]{16,64}$")
 
 Text200 = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Text120 = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
@@ -128,9 +130,16 @@ def create_request(
     request: Request,
     response: Response,
     db: Session = Depends(get_db),
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
 ) -> RequestCreatedOut:
+    # WR-03: optional. The app sends one random key per form submission and repeats it on a retry,
+    # so a lost 201 can be answered again with a new status token instead of "username taken".
+    if idempotency_key is not None and not _IDEMPOTENCY_KEY_RE.fullmatch(idempotency_key):
+        raise ApiError(
+            422, "The Idempotency-Key header is not valid", "invalid_idempotency_key"
+        )
     token = account_requests.submit_request(
-        db, request.app.state.auth_admin, body, request.app.state.settings
+        db, request.app.state.auth_admin, body, request.app.state.settings, idempotency_key
     )
     response.headers["Cache-Control"] = "no-store"
     return RequestCreatedOut(status="pending", token=token)

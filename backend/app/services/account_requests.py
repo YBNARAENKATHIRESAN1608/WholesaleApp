@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.core.errors import ApiError
 from app.core.pagination import Page, PageParams, like_escape, paginate, parse_sort
+from app.models.engagement import AuditLog
 from app.models.profile import AccountRequest, Profile
 from app.services import audit
 from app.services.auth_admin import (
@@ -36,6 +37,10 @@ from app.services.auth_admin import (
 from app.services.gst_states import state_name
 
 logger = logging.getLogger(__name__)
+
+# The audit detail that holds the SHA-256 of the submit's idempotency key (WR-03). The name must
+# not contain "token", "password" or "secret", or audit.record would drop it.
+SUBMIT_KEY_DETAIL = "submit_key_sha256"
 
 
 def hash_token(token: str) -> str:
@@ -51,13 +56,69 @@ def _invalid_token() -> ApiError:
     return ApiError(401, "Invalid status token", "invalid_status_token")
 
 
-def submit_request(db: Session, auth_admin: AuthAdmin, data: Any, settings: Settings) -> str:
-    """Record a request and return its plain status token (shown to the requester once)."""
+def _replayed_request(db: Session, username: str, key_hash: str) -> AccountRequest | None:
+    """The pending request for ``username`` that was submitted with this idempotency key, locked.
+
+    The key's SHA-256 is kept in the details of the request's ``account_request.submit`` audit row
+    (WR-03): that avoids a schema change, and the audit log is never shown to requesters.
+    """
+    row = db.scalars(
+        select(AccountRequest)
+        .where(AccountRequest.username == username, AccountRequest.status == "pending")
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).first()
+    if row is None:
+        return None
+    submitted_with_key = db.scalar(
+        select(AuditLog.id)
+        .where(
+            AuditLog.entity_type == "account_request",
+            AuditLog.entity_id == str(row.id),
+            AuditLog.action == "account_request.submit",
+            AuditLog.details[SUBMIT_KEY_DETAIL].astext == key_hash,
+        )
+        .limit(1)
+    )
+    return row if submitted_with_key is not None else None
+
+
+def submit_request(
+    db: Session,
+    auth_admin: AuthAdmin,
+    data: Any,
+    settings: Settings,
+    idempotency_key: str | None = None,
+) -> str:
+    """Record a request and return its plain status token (shown to the requester once).
+
+    ``idempotency_key`` (WR-03) is the app's one key per form submission. When the same key comes
+    back for the same username while that request is still pending, the earlier answer was lost
+    on the way: the request is not created again, it gets a NEW status token (the stored hash is
+    replaced, so the lost token stops working) and that is answered instead of ``409``.
+    """
     token = _new_token()
     if data.website:
         # Honeypot: a person never sees this field. Answer like a success and create nothing.
         logger.info("account request honeypot tripped")
         return token
+
+    username = data.username
+    # Serialises two requests (or a request and an admin create) for the same username, so a
+    # retry waits for the first attempt to commit before it looks for it.
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"user:{username}"})
+    key_hash = hash_token(idempotency_key) if idempotency_key else None
+    if key_hash is not None:
+        replayed = _replayed_request(db, username, key_hash)
+        if replayed is not None:
+            replayed.token_hash = hash_token(token)
+            audit.record(
+                db, None, "account_request.token_reissued", "account_request", str(replayed.id),
+                {"username": username},
+            )
+            db.commit()
+            logger.info("Account request %s answered again after a retry", replayed.id)
+            return token
 
     pending = db.scalar(
         select(func.count()).select_from(AccountRequest).where(AccountRequest.status == "pending")
@@ -67,9 +128,6 @@ def submit_request(db: Session, auth_admin: AuthAdmin, data: Any, settings: Sett
             503, "Requests are closed for now. Please call the shop.", "requests_closed"
         )
 
-    username = data.username
-    # Serialises two requests (or a request and an admin create) for the same username.
-    db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"user:{username}"})
     taken = db.scalar(select(Profile.id).where(Profile.username == username)) is not None
     taken = taken or (
         db.scalar(
@@ -129,9 +187,11 @@ def submit_request(db: Session, auth_admin: AuthAdmin, data: Any, settings: Sett
         db.add(request)
         db.flush()
         request_id = request.id
+        details: dict[str, str] = {"username": username}
+        if key_hash is not None:
+            details[SUBMIT_KEY_DETAIL] = key_hash
         audit.record(
-            db, None, "account_request.submit", "account_request", str(request_id),
-            {"username": username},
+            db, None, "account_request.submit", "account_request", str(request_id), details
         )
         db.commit()
     except Exception:
