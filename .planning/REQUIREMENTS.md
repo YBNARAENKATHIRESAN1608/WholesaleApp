@@ -100,7 +100,7 @@
 
 ### Member App UX
 
-- [ ] **APP-01**: The member app implements all PRD screens:
+- [x] **APP-01**: The member app implements all PRD screens:
   - login
   - change password
   - home
@@ -113,14 +113,14 @@
   - confirmation
   - orders and order detail
   - account
-- [ ] **APP-02**: The visual design follows prototype v5:
+- [x] **APP-02**: The visual design follows prototype v5:
   - orange-red gradient header with a white search bar
   - round category icons
   - product cards with an ADD button
   - floating green cart bar
   - peach product-detail screen
   - cream background
-- [ ] **APP-03**: Quantity steppers respect MOQ and step, and show the line total live.
+- [x] **APP-03**: Quantity steppers respect MOQ and step, and show the line total live.
 
 ### Operations
 
@@ -205,9 +205,9 @@
 | ADM-01 | Phase 4 | Pending |
 | ADM-02 | Phase 2 | Complete |
 | ADM-03 | Phase 4 | Pending |
-| APP-01 | Phase 3 | Pending |
-| APP-02 | Phase 3 | Pending |
-| APP-03 | Phase 3 | Pending |
+| APP-01 | Phase 3 | Complete |
+| APP-02 | Phase 3 | Complete |
+| APP-03 | Phase 3 | Complete |
 | OPS-01 | Phase 5 | Pending |
 | OPS-02 | Phase 5 | Pending |
 | OPS-03 | Phase 5 | Pending |
