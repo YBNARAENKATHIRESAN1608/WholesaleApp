@@ -2047,3 +2047,27 @@ textarea.input {
   color: var(--danger-text);
   font-weight: var(--weight-strong);
 }
+
+/* Orders list: the export button with its helper line, and the two date filters. */
+.export-action {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-xs);
+}
+
+.filter-dates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-md);
+}
+
+.filter-dates .field {
+  flex: 0 1 200px;
+}
+
+@media (max-width: 480px) {
+  .filter-dates .field {
+    flex-basis: 100%;
+  }
+}

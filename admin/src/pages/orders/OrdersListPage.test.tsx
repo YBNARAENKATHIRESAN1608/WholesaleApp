@@ -77,7 +77,7 @@ describe("Orders list", () => {
     expect(within(line).getAllByText("Placed").length).toBeGreaterThan(0);
     expect(screen.getByRole("heading", { level: 1, name: "Orders" })).toBeInTheDocument();
     // The Order column is sticky and the low-priority columns hide on narrow screens.
-    expect(within(table).getByRole("columnheader", { name: "Order ↕" })).toHaveClass("col-sticky");
+    expect(within(table).getByRole("columnheader", { name: "Order" })).toHaveClass("col-sticky");
     expect(within(table).getByRole("columnheader", { name: "Items" })).toHaveClass("hide-below-1024");
     expect(within(table).getByRole("columnheader", { name: "Payment" })).toHaveClass("hide-below-1024");
   });
@@ -298,7 +298,7 @@ describe("Orders CSV export", () => {
   });
 
   it("says so when the download fails", async () => {
-    serve(() => page([row()]), { "GET /admin/orders/export.csv": jsonResponse(500, { detail: "boom" }) });
+    serve(() => page([row()]), { "GET /admin/orders/export.csv": jsonResponse(404, { detail: "gone" }) });
     stubDownload();
     renderRoutes("/orders");
     const user = userEvent.setup();
