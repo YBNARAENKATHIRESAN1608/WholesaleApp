@@ -11,7 +11,7 @@ import PaymentScreen from "../../app/(app)/payment/[orderId]";
 
 import { ApiError } from "../lib/api";
 import { isOnline, markOffline, onReconnect, resetOnlineForTests, startHealthPolling } from "../lib/online";
-import { OfflineBanner } from "./OfflineBanner";
+import { OfflineBanner, OfflineFrame } from "./OfflineBanner";
 import { ToastProvider } from "./Toast";
 
 // The real icon font loads asynchronously and updates state outside act().
@@ -836,7 +836,12 @@ describe("Offline", () => {
 
   it("the member layout polls while offline and refetches the screens when the server answers", async () => {
     jest.useFakeTimers();
-    const { queryClient } = renderWithApp(<AppLayout />);
+    // The banner frame now lives in the root layout (03-16), so the test supplies it around the member layout.
+    const { queryClient } = renderWithApp(
+      <OfflineFrame>
+        <AppLayout />
+      </OfflineFrame>,
+    );
     const refetch = jest.spyOn(queryClient, "refetchQueries");
     await act(async () => {
       markOffline();
