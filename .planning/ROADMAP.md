@@ -106,7 +106,7 @@ Plans:
   4. A member confirms the delivery address (pre-filled, editable per order), adds notes and places the order. The server re-checks active status, price, MOQ, step and stock, and saves a snapshot. When two members order the last units at once, exactly one succeeds. A member can see their order history and details with status, cancel an order while it is still `placed` (which restores the stock), and reorder a past order into the cart. Another member's order ID returns 404.
   5. An admin can list orders, filter them by status, member and date, open details and export CSV. They can move an order only through valid transitions (placed, confirmed, packed, dispatched, delivered, or cancelled). The member gets a push notification on each status change, the admin gets an e-mail for each new order, and the admin panel shows a new-orders counter.
   6. A new retailer can request an account in the app (with their own username and password). They cannot sign in or see anything until an admin accepts the request on the admin panel's Requests screen. A rejected request shows the admin's reason and can be resent. Acceptance e-mails the retailer. Admins can still add members directly, and staff/admin accounts are created only by an admin.
-**Plans:** 3/17 plans executed
+**Plans:** 4/17 plans executed
 
 Plans:
 - [x] 03-01-PLAN.md — Server cart tracer (₹4,914 reference cart), migration 0004, autonomy-rule approval record, live upgrade to 0004 (wave 1)
@@ -115,7 +115,7 @@ Plans:
 - [ ] 03-04-PLAN.md — Notifications: new-order e-mail (SMTP or no-op), status push via Expo, device token routes (wave 4)
 - [ ] 03-05-PLAN.md — Public account requests: banned user, status token, limits, honeypot, walker updates (wave 5)
 - [ ] 03-06-PLAN.md — Admin accept/reject of requests, acceptance e-mail, Members-flow guard, token clean-up on deactivate (wave 6)
-- [ ] 03-07-PLAN.md — Server carry-overs: GSTIN check digit, seed and live demo GSTIN fix, photo no-store, mobile env writer (wave 2)
+- [x] 03-07-PLAN.md — Server carry-overs: GSTIN check digit, seed and live demo GSTIN fix, photo no-store, mobile env writer (wave 2)
 - [x] 03-08-PLAN.md — Admin carry-overs: cache cleared on every session end, member-form GSTIN check digit (wave 1)
 - [ ] 03-09-PLAN.md — Admin Orders screens and the sidebar new-orders counter (wave 4)
 - [ ] 03-10-PLAN.md — Admin Requests screens and the pending-requests badge (wave 7)
@@ -165,6 +165,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 |-------|----------------|--------|-----------|
 | 1. Foundation & Secure API Core | 3/3 | Complete    | 2026-12-09 |
 | 2. Catalogue, Stock & Admin Panel | 14/14 | Complete    | 2026-12-10 |
-| 3. Member App, Cart, Checkout & Orders | 3/17 | In Progress | - |
+| 3. Member App, Cart, Checkout & Orders | 4/17 | In Progress | - |
 | 4. Payments, GST Invoices, Promotions & Dashboard | 0/TBD | Not started | - |
 | 5. Security Hardening & Deployment | 0/TBD | Not started | - |

@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 3
 current_phase_name: Member App, Cart, Checkout & Orders
 status: executing
-stopped_at: Completed 03-02-PLAN.md
-last_updated: "2026-12-10T02:05:05.660Z"
+stopped_at: Completed 03-07-PLAN.md
+last_updated: "2026-12-10T02:41:03.057Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 3 execution started
-state_head: 8d6482b36bc6826dda3f219fbd3f7df81a7c4938
+state_head: de9c515fb5aefef5059195522788328d2a8a12ed
 progress:
   total_phases: 5
   completed_phases: 2
   total_plans: 34
-  completed_plans: 20
+  completed_plans: 21
   percent: 40
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-08)
 ## Current Position
 
 Phase: 3 (Member App, Cart, Checkout & Orders) — EXECUTING
-Plan: 4 of 17
+Plan: 5 of 17
 Status: Ready to execute
 Last activity: 2026-12-10 — Phase 3 execution started
 
@@ -77,6 +77,7 @@ Progress: [████░░░░░░] 40%
 | Phase 3 P01 | 55min | 3 tasks | 14 files |
 | Phase 3 P08 | 15min | 2 tasks | 5 files |
 | Phase 03 P02 | 30min | 3 tasks | 12 files |
+| Phase 03 P07 | 25min | 3 tasks | 10 files |
 
 ## Accumulated Context
 
@@ -129,6 +130,7 @@ Recent decisions affecting current work:
 - [Phase 3]: 03-08: Settings keeps owner-accepted GSTIN wording; only the Members form adopts UI-SPEC B5
 - [Phase 03]: 03-02: a failing cart line reports one reason in the cart's own order; placement locks cart row, products by id, then the counter row
 - [Phase 03]: 03-02: GET /home reuses the GET /categories function; make_order stages orders without touching stock or cart
+- [Phase 03]: 03-07: GSTIN check digit runs after the format and state checks; write_mobile_env accepts only private or loopback IP literals or localhost as the API address
 
 ### Pending Todos
 
@@ -153,6 +155,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-10T02:05:04.699Z
-Stopped at: Completed 03-02-PLAN.md
+Last session: 2026-12-10T02:41:02.195Z
+Stopped at: Completed 03-07-PLAN.md
 Resume file: None
