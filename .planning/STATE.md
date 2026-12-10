@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 3
 current_phase_name: Member App, Cart, Checkout & Orders
 status: executing
-stopped_at: Completed 03-01-PLAN.md
-last_updated: "2026-12-10T01:28:22.356Z"
+stopped_at: Completed 03-08-PLAN.md
+last_updated: "2026-12-10T01:34:32.158Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 3 execution started
-state_head: 44fa8177e226eaf5c16c28f07feeb1d4306b30c9
+state_head: f4382334b7970af9105229983ab6d9902dac23b3
 progress:
   total_phases: 5
   completed_phases: 2
   total_plans: 34
-  completed_plans: 18
+  completed_plans: 19
   percent: 40
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-08)
 ## Current Position
 
 Phase: 3 (Member App, Cart, Checkout & Orders) — EXECUTING
-Plan: 2 of 17
+Plan: 3 of 17
 Status: Ready to execute
 Last activity: 2026-12-10 — Phase 3 execution started
 
@@ -75,6 +75,7 @@ Progress: [████░░░░░░] 40%
 | Phase 02 P13 | 15min | 3 tasks | 14 files |
 | Phase 02 P14 | 16 min | 2 tasks | 11 files |
 | Phase 3 P01 | 55min | 3 tasks | 14 files |
+| Phase 3 P08 | 15min | 2 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -124,6 +125,7 @@ Recent decisions affecting current work:
 - [Phase 02]: 02-14: Hiding a category asks for confirmation only when an existing visible category is switched off; a tab-separated CSV gets the same browser-side message as a semicolon one
 - [Phase 3]: 03-01: Cart GST is rounded half-up per line; totals are sums of line values (D-05)
 - [Phase 3]: 03-01: Hidden products stay in the cart as unavailable lines; out_of_stock lines do not also report insufficient_stock
+- [Phase 3]: 03-08: Settings keeps owner-accepted GSTIN wording; only the Members form adopts UI-SPEC B5
 
 ### Pending Todos
 
@@ -148,6 +150,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-10T01:28:21.425Z
-Stopped at: Completed 03-01-PLAN.md
+Last session: 2026-12-10T01:34:31.316Z
+Stopped at: Completed 03-08-PLAN.md
 Resume file: None
