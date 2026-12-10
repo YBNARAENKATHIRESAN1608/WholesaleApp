@@ -1,11 +1,16 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, within } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import type { ReactNode } from "react";
+import { AccessibilityInfo, FlatList } from "react-native";
 
+import CartScreen from "../../app/(app)/(tabs)/cart";
 import OrdersScreen from "../../app/(app)/(tabs)/orders";
 import OrderDetailScreen from "../../app/(app)/order/[id]";
 
-import type { OrderOut } from "../api/orders";
+import { cartKey } from "../api/cart";
+import { reorderNoticeKey, type OrderOut } from "../api/orders";
+import { ApiError } from "../lib/api";
+import { ConfirmSheet } from "./ConfirmSheet";
 import { ToastProvider } from "./Toast";
 
 // The real icon font loads asynchronously and updates state outside act().
@@ -18,6 +23,14 @@ jest.mock("react-native-safe-area-context", () => ({
   SafeAreaInsetsContext: jest.requireActual("react").createContext(null),
 }));
 
+jest.mock("expo-linear-gradient", () => {
+  const { View } = jest.requireActual("react-native");
+  return { LinearGradient: View };
+});
+jest.mock("expo-image", () => {
+  const { View } = jest.requireActual("react-native");
+  return { Image: View };
+});
 jest.mock("../lib/supabase", () => ({
   supabase: {
     auth: {
@@ -120,35 +133,115 @@ interface Call {
   path: string;
 }
 
+const MANGO_CART = {
+  lines: [
+    {
+      product_id: "tea-id",
+      sku: "TEA-250",
+      name: "Premium Tea",
+      unit: "250 g",
+      pack_size: "Carton of 12",
+      icon: null,
+      thumb_url: null,
+      price: "100.00",
+      gst_rate: "5.00",
+      moq: 12,
+      qty_step: 12,
+      quantity: 24,
+      line_subtotal: "2400.00",
+      line_gst: "120.00",
+      line_total: "2520.00",
+      stock_status: "in_stock",
+      issues: [],
+    },
+  ],
+  item_count: 1,
+  subtotal: "2400.00",
+  gst_total: "120.00",
+  total: "2520.00",
+  has_issues: false,
+};
+
 interface World {
-  orders: (OrderOut)[];
+  orders: OrderOut[];
   calls: Call[];
+  /** GET /orders answers with this error while set. */
+  listError: unknown;
+  /** GET /orders waits for this before answering. */
+  listGate: Promise<void> | null;
+  /** Page 2 of GET /orders fails with this error while set. */
+  page2Error: unknown;
+  /** Total reported by GET /orders (default: the number of orders). */
+  listTotal: number | null;
+  /** POST /orders/{id}/cancel: the error to throw once, and a gate to wait for. */
+  cancelError: unknown;
+  cancelGate: Promise<void> | null;
+  /** POST /cart/reorder/{id} answers with this. */
+  reorder: { added: number; skipped: { product_id: string; name: string; reason: string }[]; cart: unknown };
+  cart: unknown;
 }
 
 let world: World;
 
 function resetWorld() {
-  world = { orders: [{ ...NEWER }, { ...OLDER }], calls: [] };
+  world = {
+    orders: [{ ...NEWER }, { ...OLDER }],
+    calls: [],
+    listError: null,
+    listGate: null,
+    page2Error: null,
+    listTotal: null,
+    cancelError: null,
+    cancelGate: null,
+    reorder: { added: 1, skipped: [], cart: MANGO_CART },
+    cart: MANGO_CART,
+  };
 }
 
 mockApiJson.mockImplementation(async (path: string, init?: RequestInit) => {
   const method = init?.method ?? "GET";
   world.calls.push({ method, path });
-  if (path.startsWith("/orders?") && method === "GET") {
-    return { items: world.orders.map(summaryOf), page: 1, page_size: 20, total: world.orders.length };
+  const list = /^\/orders\?page=(\d+)&page_size=20$/.exec(path);
+  if (list && method === "GET") {
+    if (world.listGate) await world.listGate;
+    if (world.listError) throw world.listError;
+    const page = Number(list[1]);
+    if (page === 2 && world.page2Error) throw world.page2Error;
+    return {
+      items: page === 1 ? world.orders.map(summaryOf) : [],
+      page,
+      page_size: 20,
+      total: world.listTotal ?? world.orders.length,
+    };
+  }
+  const cancel = /^\/orders\/([^/]+)\/cancel$/.exec(path);
+  if (cancel && method === "POST") {
+    if (world.cancelGate) await world.cancelGate;
+    if (world.cancelError) throw world.cancelError;
+    const order = world.orders.find((entry) => entry.id === cancel[1]);
+    if (!order) throw new ApiError(404, "not_found", "Not found");
+    Object.assign(order, { status: "cancelled", cancelled_at: "2026-12-09T11:00:00+00:00", can_cancel: false });
+    return order;
   }
   const detail = /^\/orders\/([^/]+)$/.exec(path);
   if (detail && method === "GET") {
     const found = world.orders.find((order) => order.id === decodeURIComponent(detail[1]));
-    if (found) return found;
+    if (!found) throw new ApiError(404, "not_found", "Not found");
+    return found;
   }
+  const reorder = /^\/cart\/reorder\/([^/]+)$/.exec(path);
+  if (reorder && method === "POST") return world.reorder;
+  if (path === "/cart" && method === "GET") return world.cart;
   throw new Error(`unexpected request ${method} ${path}`);
 });
 
-function renderWithApp(node: ReactNode) {
-  const queryClient = new QueryClient({
+function newClient() {
+  return new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false, gcTime: Infinity } },
   });
+}
+
+function renderWithApp(node: ReactNode, queryClient: QueryClient = newClient()) {
   const utils = render(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>{node}</ToastProvider>
@@ -226,5 +319,432 @@ describe("tracer: My orders and the order timeline", () => {
     await screen.findByText("ORD/26-27/00001");
     fireEvent.press(screen.getByRole("button", { name: "Back to My orders" }));
     expect(mockRouter.dismissTo).toHaveBeenCalledWith("/orders");
+  });
+});
+
+
+// ---- Task 2: cancel, reorder, states ---------------------------------------------------------------
+
+const postCalls = () => world.calls.filter((call) => call.method === "POST");
+const sheet = () => screen.getByTestId("confirm-sheet");
+
+function gate() {
+  let open!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  return { promise, open };
+}
+
+describe("Cancel order (ORD-03, D-09)", () => {
+  beforeEach(() => {
+    mockParams = { id: "order-1" };
+  });
+
+  it("asks first, with Keep order first, and cancels only after the destructive choice", async () => {
+    renderWithApp(<OrderDetailScreen />);
+    await screen.findByText("ORD/26-27/00001");
+    expect(screen.getByRole("button", { name: "Reorder items" })).toBeTruthy();
+
+    fireEvent.press(screen.getByRole("button", { name: "Cancel order" }));
+    expect(screen.getByText("Cancel order ORD/26-27/00001?")).toBeTruthy();
+    expect(screen.getByText("The items go back on the shop's shelf. You can place a new order any time.")).toBeTruthy();
+    expect(postCalls()).toHaveLength(0);
+
+    // Keep order is the first button of the sheet, Cancel order the second.
+    const buttons = within(sheet()).getAllByRole("button");
+    expect(buttons.map((button) => button.props.accessibilityLabel)).toEqual(["Keep order", "Cancel order"]);
+    expect(sheet().props.accessibilityViewIsModal).toBe(true);
+
+    await act(async () => {
+      fireEvent.press(within(sheet()).getByRole("button", { name: "Cancel order" }));
+    });
+    await waitFor(() => expect(screen.getByText("Order cancelled.")).toBeTruthy());
+    expect(postCalls()).toEqual([{ method: "POST", path: "/orders/order-1/cancel" }]);
+    expect(screen.queryByTestId("confirm-sheet")).toBeNull();
+    // The detail now shows the cancelled order, with no Cancel button.
+    await waitFor(() => expect(screen.getByTestId("timeline-cancelled")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "Cancel order" })).toBeNull();
+    // And the orders list is fetched again the next time it is opened.
+  });
+
+  it("Keep order, the scrim and Android back all close the sheet without cancelling", async () => {
+    renderWithApp(<OrderDetailScreen />);
+    await screen.findByText("ORD/26-27/00001");
+
+    fireEvent.press(screen.getByRole("button", { name: "Cancel order" }));
+    fireEvent.press(within(sheet()).getByRole("button", { name: "Keep order" }));
+    expect(screen.queryByTestId("confirm-sheet")).toBeNull();
+
+    fireEvent.press(screen.getByRole("button", { name: "Cancel order" }));
+    fireEvent.press(screen.getByTestId("confirm-scrim", { includeHiddenElements: true }));
+    expect(screen.queryByTestId("confirm-sheet")).toBeNull();
+
+    fireEvent.press(screen.getByRole("button", { name: "Cancel order" }));
+    fireEvent(screen.getByTestId("confirm-modal"), "requestClose");
+    expect(screen.queryByTestId("confirm-sheet")).toBeNull();
+
+    expect(postCalls()).toHaveLength(0);
+    expect(screen.queryByText("Order cancelled.")).toBeNull();
+  });
+
+  it("disables both buttons and ignores back and scrim while the cancel is on its way", async () => {
+    const hold = gate();
+    world.cancelGate = hold.promise;
+    renderWithApp(<OrderDetailScreen />);
+    await screen.findByText("ORD/26-27/00001");
+
+    fireEvent.press(screen.getByRole("button", { name: "Cancel order" }));
+    await act(async () => {
+      fireEvent.press(within(sheet()).getByRole("button", { name: "Cancel order" }));
+    });
+    await waitFor(() => expect(within(sheet()).getByRole("button", { name: "Cancelling order" })).toBeTruthy());
+    const keep = within(sheet()).getByRole("button", { name: "Keep order" });
+    const cancelling = within(sheet()).getByRole("button", { name: "Cancelling order" });
+    expect(keep.props.accessibilityState.disabled).toBe(true);
+    expect(cancelling.props.accessibilityState.disabled).toBe(true);
+    fireEvent(screen.getByTestId("confirm-modal"), "requestClose");
+    fireEvent.press(screen.getByTestId("confirm-scrim", { includeHiddenElements: true }));
+    expect(screen.getByTestId("confirm-sheet")).toBeTruthy();
+
+    await act(async () => {
+      hold.open();
+    });
+    await waitFor(() => expect(screen.getByText("Order cancelled.")).toBeTruthy());
+    expect(postCalls()).toHaveLength(1);
+  });
+
+  it("shows no Cancel button once the shop has confirmed the order", async () => {
+    mockParams = { id: "order-2" };
+    renderWithApp(<OrderDetailScreen />);
+    await screen.findByText("ORD/26-27/00002");
+    expect(screen.queryByRole("button", { name: "Cancel order" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Reorder items" })).toBeTruthy();
+  });
+
+  it("explains a 409 (the shop confirmed it a moment ago) and refreshes the detail", async () => {
+    world.cancelError = new ApiError(409, "invalid_transition", "Cannot cancel");
+    renderWithApp(<OrderDetailScreen />);
+    await screen.findByText("ORD/26-27/00001");
+    // The shop confirms the order just before the retailer taps.
+    Object.assign(world.orders[1], { status: "confirmed", confirmed_at: "2026-12-09T11:00:00+00:00", can_cancel: false });
+
+    fireEvent.press(screen.getByRole("button", { name: "Cancel order" }));
+    await act(async () => {
+      fireEvent.press(within(sheet()).getByRole("button", { name: "Cancel order" }));
+    });
+    await waitFor(() =>
+      expect(
+        screen.getByText("The shop has already confirmed this order, so it cannot be cancelled here. Please call the shop."),
+      ).toBeTruthy(),
+    );
+    expect(screen.queryByTestId("confirm-sheet")).toBeNull();
+    // The detail was fetched again and now shows Confirmed with no Cancel button.
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Cancel order" })).toBeNull());
+    expect(world.calls.filter((call) => call.path === "/orders/order-1")).toHaveLength(2);
+  });
+
+  it("toasts the offline sentence when the app is offline", async () => {
+    world.cancelError = new ApiError(0, "offline", "offline");
+    renderWithApp(<OrderDetailScreen />);
+    await screen.findByText("ORD/26-27/00001");
+    fireEvent.press(screen.getByRole("button", { name: "Cancel order" }));
+    await act(async () => {
+      fireEvent.press(within(sheet()).getByRole("button", { name: "Cancel order" }));
+    });
+    await waitFor(() => expect(screen.getByText("You are offline. Connect to the internet and try again.")).toBeTruthy());
+  });
+});
+
+describe("ConfirmSheet", () => {
+  it("moves accessibility focus to the safe button when it opens", async () => {
+    const focus = jest.spyOn(AccessibilityInfo, "sendAccessibilityEvent").mockImplementation(() => undefined);
+    jest.useFakeTimers();
+    try {
+      render(
+        <ConfirmSheet
+          visible
+          title="Cancel order X?"
+          body="Body"
+          safeLabel="Keep order"
+          destructiveLabel="Cancel order"
+          pending={false}
+          onSafe={() => undefined}
+          onDestructive={() => undefined}
+        />,
+      );
+      await act(async () => {
+        jest.advanceTimersByTime(500);
+      });
+      expect(focus).toHaveBeenCalledTimes(1);
+      // Focus goes to the first button of the sheet, "Keep order".
+      expect(focus.mock.calls[0][1]).toBe("focus");
+      expect((focus.mock.calls[0][0] as unknown as { props: { accessibilityLabel: string } }).props.accessibilityLabel).toBe("Keep order");
+    } finally {
+      jest.useRealTimers();
+      focus.mockRestore();
+    }
+  });
+
+  it("renders nothing while hidden", () => {
+    render(
+      <ConfirmSheet
+        visible={false}
+        title="Cancel order X?"
+        body="Body"
+        safeLabel="Keep order"
+        destructiveLabel="Cancel order"
+        pending={false}
+        onSafe={() => undefined}
+        onDestructive={() => undefined}
+      />,
+    );
+    expect(screen.queryByTestId("confirm-sheet")).toBeNull();
+  });
+});
+
+describe("Reorder items (ORD-04)", () => {
+  it("copies the order into the cart, toasts, opens Cart and leaves a dismissible notice", async () => {
+    mockParams = { id: "order-1" };
+    world.reorder = {
+      added: 2,
+      skipped: [{ product_id: "mango-id", name: "Mango Juice", reason: "unavailable" }],
+      cart: MANGO_CART,
+    };
+    const queryClient = newClient();
+    const detail = renderWithApp(<OrderDetailScreen />, queryClient);
+    await screen.findByText("ORD/26-27/00001");
+
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Reorder items" }));
+    });
+    await waitFor(() => expect(mockRouter.dismissTo).toHaveBeenCalledWith("/cart"));
+    expect(postCalls()).toEqual([{ method: "POST", path: "/cart/reorder/order-1" }]);
+    expect(screen.getByText("Added 2 items to your cart. 1 could not be added.")).toBeTruthy();
+    // Only the order id travels: the cart cache is the server's answer.
+    expect(queryClient.getQueryData(cartKey)).toEqual(MANGO_CART);
+    expect(queryClient.getQueryData(reorderNoticeKey)).toEqual([
+      { product_id: "mango-id", name: "Mango Juice", reason: "unavailable" },
+    ]);
+    detail.unmount();
+
+    // The Cart tab shows what was skipped.
+    mockParams = {};
+    renderWithApp(<CartScreen />, queryClient);
+    expect(await screen.findByText("Not added: Mango Juice (no longer sold).")).toBeTruthy();
+    fireEvent.press(screen.getByRole("button", { name: "Hide notice" }));
+    await waitFor(() => expect(screen.queryByText("Not added: Mango Juice (no longer sold).")).toBeNull());
+    expect(queryClient.getQueryData(reorderNoticeKey)).toEqual([]);
+  });
+
+  it("says plainly when everything was added, with no notice", async () => {
+    mockParams = { id: "order-2" };
+    world.reorder = { added: 1, skipped: [], cart: MANGO_CART };
+    const queryClient = newClient();
+    renderWithApp(<OrderDetailScreen />, queryClient);
+    await screen.findByText("ORD/26-27/00002");
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Reorder items" }));
+    });
+    await waitFor(() => expect(screen.getByText("Added 1 item to your cart.")).toBeTruthy());
+    expect(queryClient.getQueryData(reorderNoticeKey)).toEqual([]);
+  });
+
+  it("lists every skipped item with its reason in the Cart notice", async () => {
+    const queryClient = newClient();
+    queryClient.setQueryData(reorderNoticeKey, [
+      { product_id: "a", name: "Mango Juice", reason: "out_of_stock" },
+      { product_id: "b", name: "Basmati Rice", reason: "quantity_rules_changed" },
+      { product_id: "c", name: "Premium Tea", reason: "insufficient_stock" },
+    ]);
+    renderWithApp(<CartScreen />, queryClient);
+    expect(
+      await screen.findByText(
+        "Not added: Mango Juice (out of stock), Basmati Rice (quantity rules changed), Premium Tea (not enough stock).",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("toasts the error and stays on the order when the reorder fails", async () => {
+    mockParams = { id: "order-1" };
+    const failing = mockApiJson.getMockImplementation();
+    mockApiJson.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path.startsWith("/cart/reorder/")) throw new ApiError(500, "http_500", "boom");
+      return failing?.(path, init);
+    });
+    try {
+      renderWithApp(<OrderDetailScreen />);
+      await screen.findByText("ORD/26-27/00001");
+      await act(async () => {
+        fireEvent.press(screen.getByRole("button", { name: "Reorder items" }));
+      });
+      await waitFor(() =>
+        expect(screen.getByText("Something went wrong on our side. Nothing was changed. Try again in a moment.")).toBeTruthy(),
+      );
+      expect(mockRouter.dismissTo).not.toHaveBeenCalled();
+    } finally {
+      mockApiJson.mockImplementation(failing);
+    }
+  });
+});
+
+describe("Order detail states", () => {
+  it("shows the same not-found state for an unknown or another member's order (404)", async () => {
+    mockParams = { id: "someone-elses-order" };
+    renderWithApp(<OrderDetailScreen />);
+    expect(await screen.findByText("We could not find that order")).toBeTruthy();
+    expect(screen.getByText("It may have been removed.")).toBeTruthy();
+    expect(screen.queryByText("12 Market Road, Chennai 600001")).toBeNull();
+    fireEvent.press(screen.getByRole("button", { name: "View my orders" }));
+    expect(mockRouter.dismissTo).toHaveBeenCalledWith("/orders");
+    // A 404 is the answer: the order was asked for once, not retried.
+    expect(world.calls.filter((call) => call.path === "/orders/someone-elses-order")).toHaveLength(1);
+  });
+
+  it("shows a load error with retry for other failures", async () => {
+    mockParams = { id: "order-1" };
+    world.orders = [];
+    const failing = mockApiJson.getMockImplementation();
+    mockApiJson.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === "/orders/order-1") throw new ApiError(0, "network_error", "down");
+      return failing?.(path, init);
+    });
+    try {
+      renderWithApp(<OrderDetailScreen />);
+      // The query retries once (about a second) before it gives up.
+      expect(await screen.findByText("We could not load this order", {}, { timeout: 4000 })).toBeTruthy();
+    } finally {
+      mockApiJson.mockImplementation(failing);
+    }
+  });
+
+  it("shows one red row for a cancelled order, no timeline and no Cancel button", async () => {
+    mockParams = { id: "order-1" };
+    Object.assign(world.orders[1], {
+      status: "cancelled",
+      cancelled_at: "2026-12-09T11:00:00+00:00",
+      can_cancel: false,
+    });
+    renderWithApp(<OrderDetailScreen />);
+    expect(await screen.findByText("Cancelled · 9 Dec 2026, 4:30 pm")).toBeTruthy();
+    expect(screen.queryByTestId("order-timeline")).toBeNull();
+    expect(screen.queryByTestId("timeline-placed")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel order" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Reorder items" })).toBeTruthy();
+  });
+
+  it("shows the full timeline and only Reorder items for a delivered order", async () => {
+    mockParams = { id: "order-2" };
+    Object.assign(world.orders[0], {
+      status: "delivered",
+      packed_at: "2026-12-09T12:00:00+00:00",
+      dispatched_at: "2026-12-10T04:00:00+00:00",
+      delivered_at: "2026-12-10T10:00:00+00:00",
+    });
+    renderWithApp(<OrderDetailScreen />);
+    expect(await screen.findByText("10 Dec 2026, 3:30 pm")).toBeTruthy();
+    expect(screen.getAllByTestId("timeline-dot-done")).toHaveLength(5);
+    expect(screen.queryByTestId("timeline-dot-future")).toBeNull();
+    expect(screen.getAllByRole("button").map((button) => button.props.accessibilityLabel)).toEqual([
+      "Back to My orders",
+      "Reorder items",
+    ]);
+  });
+
+  it("wraps a long address and notes without truncating them", async () => {
+    mockParams = { id: "order-1" };
+    const address = "Flat 4B, Sri Lakshmi Apartments, 27th Cross Street, Gandhi Nagar, Adyar, Chennai, Tamil Nadu 600020";
+    Object.assign(world.orders[1], { delivery_address: address, notes: "Call the watchman first. ".repeat(10).trim() });
+    renderWithApp(<OrderDetailScreen />);
+    const text = await screen.findByText(address);
+    expect(text.props.numberOfLines).toBeUndefined();
+    expect(screen.getByText(/Call the watchman first\./).props.numberOfLines).toBeUndefined();
+  });
+
+  it("omits the Notes row when the order has no notes", async () => {
+    mockParams = { id: "order-1" };
+    world.orders[1].notes = null;
+    renderWithApp(<OrderDetailScreen />);
+    await screen.findByText("ORD/26-27/00001");
+    expect(screen.queryByText("Notes")).toBeNull();
+    expect(screen.getByText("Deliver to")).toBeTruthy();
+  });
+});
+
+describe("Orders list states", () => {
+  it("shows the empty state with Browse products", async () => {
+    world.orders = [];
+    renderWithApp(<OrdersScreen />);
+    expect(await screen.findByText("No orders yet")).toBeTruthy();
+    expect(screen.getByText("Your orders will appear here after you place one.")).toBeTruthy();
+    fireEvent.press(screen.getByRole("button", { name: "Browse products" }));
+    expect(mockRouter.push).toHaveBeenCalledWith("/products");
+  });
+
+  it("shows 5 skeleton cards while loading", async () => {
+    const hold = gate();
+    world.listGate = hold.promise;
+    renderWithApp(<OrdersScreen />);
+    expect(screen.getAllByTestId("skeleton-row")).toHaveLength(5);
+    await act(async () => {
+      hold.open();
+    });
+    await screen.findAllByTestId("order-card");
+  });
+
+  it("shows the error state and loads again on retry", async () => {
+    world.listError = new ApiError(0, "network_error", "down");
+    renderWithApp(<OrdersScreen />);
+    expect(await screen.findByText("We could not load your orders")).toBeTruthy();
+    world.listError = null;
+    fireEvent.press(screen.getByRole("button", { name: "Try loading again" }));
+    expect(await screen.findAllByTestId("order-card")).toHaveLength(2);
+  });
+
+  it("keeps the rows at 60% while a refresh is on its way", async () => {
+    renderWithApp(<OrdersScreen />);
+    await screen.findAllByTestId("order-card");
+    expect(screen.getByTestId("order-list").props.style.opacity).toBe(1);
+    const hold = gate();
+    world.listGate = hold.promise;
+    await act(async () => {
+      fireEvent(screen.UNSAFE_getByType(FlatList), "refresh");
+    });
+    await waitFor(() => expect(screen.getByTestId("order-list").props.style.opacity).toBe(0.6));
+    expect(screen.getAllByTestId("order-card")).toHaveLength(2);
+    await act(async () => {
+      hold.open();
+    });
+    await waitFor(() => expect(screen.getByTestId("order-list").props.style.opacity).toBe(1));
+  });
+
+  it("pages 20 at a time, and offers a retry row when the next page fails", async () => {
+    world.listTotal = 40;
+    world.page2Error = new ApiError(0, "network_error", "down");
+    renderWithApp(<OrdersScreen />);
+    await screen.findAllByTestId("order-card");
+    expect(world.calls.map((call) => call.path)).toEqual(["/orders?page=1&page_size=20"]);
+
+    await act(async () => {
+      fireEvent(screen.UNSAFE_getByType(FlatList), "endReached");
+    });
+    expect(await screen.findByText("We could not load more orders.")).toBeTruthy();
+    expect(screen.getAllByTestId("order-card")).toHaveLength(2);
+
+    world.page2Error = null;
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Load more orders" }));
+    });
+    await waitFor(() => expect(screen.queryByText("We could not load more orders.")).toBeNull());
+    expect(world.calls.map((call) => call.path)).toContain("/orders?page=2&page_size=20");
+  });
+
+  it("does not ask for a second page when everything is already loaded", async () => {
+    renderWithApp(<OrdersScreen />);
+    await screen.findAllByTestId("order-card");
+    await act(async () => {
+      fireEvent(screen.UNSAFE_getByType(FlatList), "endReached");
+    });
+    expect(world.calls).toHaveLength(1);
   });
 });

@@ -125,3 +125,79 @@ export function useOrders() {
     getNextPageParam: (last) => (last.page * last.page_size < last.total ? last.page + 1 : undefined),
   });
 }
+
+/** POST /orders/{id}/cancel (ORD-03). The server allows it only while the order is placed (409 after that). */
+export function useCancelOrder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiJson<OrderOut>(`/orders/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
+    onSuccess: (order) => {
+      void queryClient.invalidateQueries({ queryKey: ordersKey });
+      // After the invalidation, so the screen shows the cancelled order without a second request.
+      queryClient.setQueryData(orderKey(order.id), order);
+    },
+  });
+}
+
+export type ReorderSkipReason = "unavailable" | "out_of_stock" | "quantity_rules_changed" | "insufficient_stock";
+
+export interface ReorderSkipped {
+  product_id: string;
+  name: string;
+  reason: ReorderSkipReason;
+}
+
+export interface ReorderOut {
+  added: number;
+  skipped: ReorderSkipped[];
+  cart: CartOut;
+}
+
+/** Items a reorder could not copy, kept until the member hides the notice on the Cart. */
+export const reorderNoticeKey = ["reorder-notice"] as const;
+
+const SKIP_COPY: Record<ReorderSkipReason, string> = {
+  unavailable: "no longer sold",
+  out_of_stock: "out of stock",
+  quantity_rules_changed: "quantity rules changed",
+  insufficient_stock: "not enough stock",
+};
+
+/** "Not added: Mango Juice (no longer sold), Basmati Rice (out of stock)." */
+export function reorderNoticeText(skipped: ReorderSkipped[]): string {
+  const parts = skipped.map((item) => `${item.name} (${SKIP_COPY[item.reason] ?? "not available"})`);
+  return `Not added: ${parts.join(", ")}.`;
+}
+
+/**
+ * POST /cart/reorder/{id} (ORD-04). Only the order id is sent: the server copies product ids and
+ * quantities and prices everything itself (T-03-79). The answer's cart replaces the cart cache and the
+ * skipped list is kept for the Cart's notice.
+ */
+export function useReorder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (orderId: string) =>
+      apiJson<ReorderOut>(`/cart/reorder/${encodeURIComponent(orderId)}`, { method: "POST" }),
+    onSuccess: (result) => {
+      queryClient.setQueryData(cartKey, result.cart);
+      queryClient.setQueryData(reorderNoticeKey, result.skipped);
+    },
+  });
+}
+
+/** The skipped items of the last reorder, and a way to hide them. Held in memory only. */
+export function useReorderNotice() {
+  const queryClient = useQueryClient();
+  const { data } = useQuery<ReorderSkipped[]>({
+    queryKey: reorderNoticeKey,
+    queryFn: () => Promise.resolve([]),
+    enabled: false,
+    staleTime: Infinity,
+    gcTime: Infinity,
+  });
+  return {
+    skipped: data ?? [],
+    hide: () => queryClient.setQueryData(reorderNoticeKey, [] as ReorderSkipped[]),
+  };
+}

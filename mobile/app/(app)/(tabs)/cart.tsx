@@ -18,6 +18,7 @@ import {
   type CartLine as CartLineData,
 } from "../../../src/api/cart";
 import { displayName } from "../../../src/api/catalogue";
+import { reorderNoticeText, useReorderNotice } from "../../../src/api/orders";
 import { CartLine, SummaryCard } from "../../../src/components/cart";
 import { useToast } from "../../../src/components/Toast";
 import { Button, Callout, EmptyState, ErrorState, ScreenHeader, Skeleton, Text } from "../../../src/components/ui";
@@ -59,6 +60,7 @@ export default function CartScreen() {
   const { notice } = useLocalSearchParams<{ notice?: string }>();
   const cartQuery = useCart();
   const cart = cartQuery.data;
+  const reorderNotice = useReorderNotice();
 
   const setQuantity = useSetQuantity({ debounceMs: QUANTITY_DEBOUNCE_MS });
   const removeLine = useRemoveLine();
@@ -225,6 +227,16 @@ export default function CartScreen() {
     );
   }
 
+  // After a reorder: what could not be copied into the cart (UI-SPEC "Cart after Reorder").
+  const skippedNotice =
+    cart && reorderNotice.skipped.length > 0 ? (
+      <View style={{ marginBottom: space.md }}>
+        <Callout tone="info" action={<Button variant="text" label="Hide notice" onPress={reorderNotice.hide} />}>
+          {reorderNoticeText(reorderNotice.skipped)}
+        </Callout>
+      </View>
+    ) : null;
+
   const count = cart && cart.lines.length > 0 ? plural(cart.item_count, "item") : null;
 
   return (
@@ -244,6 +256,7 @@ export default function CartScreen() {
         contentContainerStyle={{ padding: space.md, paddingBottom: space.lg }}
         keyboardShouldPersistTaps="handled"
       >
+        {skippedNotice}
         {body}
       </ScrollView>
       {footer}

@@ -1,7 +1,7 @@
 // Shared UI kit for the member app (UI-SPEC "Surface A: In-House Component Contract").
 // Every colour, size and radius comes from tokens. No component reads data or calls the API.
 import { Ionicons } from "@expo/vector-icons";
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactNode, type Ref } from "react";
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -76,6 +76,8 @@ export interface ButtonProps {
   accessibilityLabel?: string;
   onPress?: () => void;
   style?: StyleProp<ViewStyle>;
+  /** The button's view, for moving accessibility focus to it (ConfirmSheet). */
+  buttonRef?: Ref<View>;
 }
 
 const BUTTON_HEIGHT = 52;
@@ -106,6 +108,7 @@ export function Button({
   accessibilityLabel,
   onPress,
   style,
+  buttonRef,
 }: ButtonProps) {
   const look = buttonLook[variant];
   const inactive = disabled || pending;
@@ -115,6 +118,7 @@ export function Button({
 
   return (
     <Pressable
+      ref={buttonRef}
       accessibilityRole="button"
       accessibilityLabel={spokenLabel}
       accessibilityState={{ disabled: inactive, busy: pending }}
