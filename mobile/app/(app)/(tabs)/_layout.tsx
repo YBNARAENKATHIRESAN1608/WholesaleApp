@@ -11,8 +11,10 @@ const TAB_BAR_HEIGHT = 64;
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"];
 
-// Plans 03-13 and later add Home, Browse, Cart and Orders here, in that order before Account.
+// Home is the first tab and the initial route ("/"). Plan 03-14 and later add Cart and Orders
+// here, in that order before Account.
 const TABS: { name: string; title: string; icon: IconName; iconActive: IconName }[] = [
+  { name: "index", title: "Home", icon: "home-outline", iconActive: "home" },
   { name: "account", title: "Account", icon: "person-outline", iconActive: "person" },
 ];
 
@@ -46,8 +48,6 @@ export default function TabsLayout() {
         tabBarItemStyle: { minHeight: 48, justifyContent: "center" },
       }}
     >
-      {/* "/" is a route so the app can open; it has no tab of its own until Home exists. */}
-      <Tabs.Screen name="index" options={{ href: null }} />
       {TABS.map((tab) => (
         <Tabs.Screen
           key={tab.name}

@@ -1,7 +1,180 @@
-import { Redirect } from "expo-router";
+// Home (UI-SPEC A5): gradient header with search, category icons, the first 8 products.
+import { useRouter } from "expo-router";
+import { useCallback, useState } from "react";
+import { Pressable, RefreshControl, ScrollView, useWindowDimensions, View } from "react-native";
 
-// The app opens at "/". Home arrives in plan 03-13 and replaces this file; until then the member
-// lands on Account, the only tab there is.
-export default function Index() {
-  return <Redirect href="/account" />;
+import { quantityInCart, useCart } from "../../../src/api/cart";
+import { useHome, useHomeProducts, type ProductCardData } from "../../../src/api/catalogue";
+import { useAuth } from "../../../src/auth/AuthProvider";
+import {
+  BannerSlot,
+  CategoryTile,
+  GradientHeader,
+  ProductCard,
+  SearchField,
+  useQuickAdd,
+} from "../../../src/components/catalogue";
+import { CART_BAR_CLEARANCE, FloatingCartBar } from "../../../src/components/cart";
+import { Button, EmptyState, ErrorState, Text } from "../../../src/components/ui";
+import { colors, radius, space } from "../../../src/theme/tokens";
+
+const SKELETON_CARDS = 4;
+const SKELETON_TILES = 5;
+
+function HomeSkeleton({ cardWidth }: { cardWidth: number }) {
+  return (
+    <View accessible accessibilityLabel="Loading" accessibilityLiveRegion="polite" style={{ gap: space.lg }}>
+      <View style={{ flexDirection: "row", gap: space.md }}>
+        {Array.from({ length: SKELETON_TILES }, (_, i) => (
+          <View
+            key={i}
+            testID="skeleton-tile"
+            style={{ width: 64, height: 64, borderRadius: radius.pill, backgroundColor: colors.skeleton }}
+          />
+        ))}
+      </View>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.md }}>
+        {Array.from({ length: SKELETON_CARDS }, (_, i) => (
+          <View
+            key={i}
+            testID="skeleton-card"
+            style={{ width: cardWidth, height: 200, borderRadius: radius.lg, backgroundColor: colors.skeleton }}
+          />
+        ))}
+      </View>
+    </View>
+  );
+}
+
+export default function HomeScreen() {
+  const router = useRouter();
+  const { me } = useAuth();
+  const { width } = useWindowDimensions();
+  const home = useHome();
+  const products = useHomeProducts();
+  const { data: cart } = useCart();
+  const { add, pendingId } = useQuickAdd();
+  const [refreshing, setRefreshing] = useState(false);
+
+  const cardWidth = Math.floor((width - space.md * 2 - space.md) / 2);
+  const hasBar = Boolean(cart && cart.lines.length > 0);
+
+  const refresh = useCallback(async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([home.refetch(), products.refetch()]);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [home, products]);
+
+  const open = useCallback((product: ProductCardData) => router.push(`/product/${product.id}`), [router]);
+
+  const openCategory = (id: string, name: string, hasChildren: boolean) => {
+    if (hasChildren) router.push(`/category/${id}`);
+    else router.push({ pathname: "/products", params: { categoryId: id, title: name } });
+  };
+
+  const failed = home.isError || products.isError;
+  const loading = !failed && (!home.data || !products.data);
+  const categories = home.data?.categories ?? [];
+  const items = products.data?.items ?? [];
+  const productsTitle = (home.data?.featured.length ?? 0) > 0 ? "Featured products" : "Products";
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.cream }}>
+      <ScrollView
+        keyboardShouldPersistTaps="handled"
+        refreshControl={
+          <RefreshControl refreshing={refreshing} onRefresh={refresh} colors={[colors.accent]} tintColor={colors.accent} />
+        }
+        contentContainerStyle={{ paddingBottom: hasBar ? CART_BAR_CLEARANCE : space.lg }}
+      >
+        <GradientHeader businessName={me?.business_name ?? "Wholesale"}>
+          <SearchField onPress={() => router.push({ pathname: "/products", params: { autofocus: "1" } })} />
+        </GradientHeader>
+
+        <View style={{ padding: space.md, gap: space.lg }}>
+          {failed ? (
+            <ErrorState
+              things="the shop"
+              onRetry={() => {
+                void home.refetch();
+                void products.refetch();
+              }}
+            />
+          ) : loading ? (
+            <HomeSkeleton cardWidth={cardWidth} />
+          ) : (
+            <>
+              <BannerSlot banners={home.data?.banners ?? []} />
+
+              {categories.length > 0 ? (
+                <View style={{ gap: space.md }}>
+                  <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+                    <Text role="heading" accessibilityRole="header">
+                      Shop by category
+                    </Text>
+                    <Pressable
+                      accessibilityRole="link"
+                      accessibilityLabel="See all categories"
+                      onPress={() => router.push("/categories")}
+                      style={{ minHeight: 48, justifyContent: "center" }}
+                    >
+                      <Text role="label" color={colors.accent}>
+                        See all categories
+                      </Text>
+                    </Pressable>
+                  </View>
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: space.sm }}>
+                    {categories.map((category, index) => (
+                      <CategoryTile
+                        key={category.id}
+                        category={category}
+                        index={index}
+                        onPress={() => openCategory(category.id, category.name, category.children.length > 0)}
+                      />
+                    ))}
+                  </ScrollView>
+                </View>
+              ) : null}
+
+              {items.length === 0 ? (
+                <EmptyState
+                  icon="basket-outline"
+                  title="No products yet"
+                  body="The shop has not added products yet. Please check again soon."
+                />
+              ) : (
+                <View style={{ gap: space.md }}>
+                  <Text role="heading" accessibilityRole="header">
+                    {productsTitle}
+                  </Text>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.md, paddingBottom: space.sm }}>
+                    {items.slice(0, 8).map((product) => (
+                      <ProductCard
+                        key={product.id}
+                        product={product}
+                        width={cardWidth}
+                        inCart={quantityInCart(cart, product.id)}
+                        pending={pendingId === product.id}
+                        onAdd={add}
+                        onOpen={open}
+                      />
+                    ))}
+                  </View>
+                  <Button
+                    variant="secondary"
+                    label="See all products"
+                    onPress={() => router.push({ pathname: "/products", params: { title: "All products" } })}
+                  />
+                </View>
+              )}
+            </>
+          )}
+        </View>
+      </ScrollView>
+      <FloatingCartBar placement="tab" />
+    </View>
+  );
 }
