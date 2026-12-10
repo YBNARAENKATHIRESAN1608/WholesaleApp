@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 3
 current_phase_name: Member App, Cart, Checkout & Orders
 status: executing
-stopped_at: Completed 03-14-PLAN.md
-last_updated: "2026-12-10T08:15:00.164Z"
+stopped_at: Completed 03-06-PLAN.md
+last_updated: "2026-12-10T08:48:08.622Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 3 execution started
-state_head: d51cf4e15b5ef84e763d2093304d6634be51f339
+state_head: a13c085ef6afd536dc9fb5d17c2c35d88de2ba9d
 progress:
   total_phases: 5
   completed_phases: 2
   total_plans: 34
-  completed_plans: 29
+  completed_plans: 30
   percent: 40
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-08)
 ## Current Position
 
 Phase: 3 (Member App, Cart, Checkout & Orders) — EXECUTING
-Plan: 13 of 17
+Plan: 14 of 17
 Status: Ready to execute
 Last activity: 2026-12-10 — Phase 3 execution started
 
@@ -86,6 +86,7 @@ Progress: [████░░░░░░] 40%
 | Phase 3 P13 | 2 sessions | 3 tasks | 14 files |
 | Phase 3 P05 | 70min | 3 tasks | 12 files |
 | Phase 3 P14 | 1 session | 3 tasks | 14 files |
+| Phase 3 P06 | 25min | 3 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -153,6 +154,7 @@ Recent decisions affecting current work:
 - [Phase 3]: 03-05: both public account-request routes send Cache-Control no-store; the limiter is each route's first dependency; a public route without a limiter is caught by a walker and canary
 - [Phase 3]: 03-14: useSetQuantity debounce is opt-in (debounceMs); only the Cart screen debounces, ADD and Product detail stay immediate
 - [Phase 3]: 03-14: online.ts never imports api.ts; api.ts injects the API address and the offline ApiError through configureOnline()
+- [Phase 3]: 03-06: reject deletes only an inactive member profile; approve refuses a request whose profile is gone (409 profile_missing)
 
 ### Pending Todos
 
@@ -177,6 +179,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-10T08:14:59.070Z
-Stopped at: Completed 03-14-PLAN.md
+Last session: 2026-12-10T08:48:07.711Z
+Stopped at: Completed 03-06-PLAN.md
 Resume file: None
