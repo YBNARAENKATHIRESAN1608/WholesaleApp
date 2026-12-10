@@ -50,6 +50,19 @@ fails if the database is behind. Migrations only ever move forward. Going backwa
 downgraded), so a slip cannot wipe the live tables. Never edit a migration that has already
 been applied; add a new one instead.
 
+**Upgrading the live database.** Run `check_supabase.py` (section 7) before and after the
+upgrade, and both runs must end with `ALL CHECKS PASSED`:
+
+```powershell
+backend\.venv\Scripts\python backend\scripts\check_supabase.py --allow-pending-upgrade
+backend\.venv\Scripts\python -m alembic -c backend\alembic.ini upgrade head
+backend\.venv\Scripts\python backend\scripts\check_supabase.py
+```
+
+Only the "before" run uses `--allow-pending-upgrade`. With that flag, a live schema behind the
+code is an `INFO db_lockdown: ... upgrade pending` line instead of a failure. The "after" run
+has no flag, so a skipped or half-done upgrade fails.
+
 All 17 tables are locked against Supabase's public REST API: row level security is on, there
 are no policies and no access is granted to the `anon`, `authenticated` or `service_role`
 roles. Only this backend (which connects as the table owner) can read or write them.
@@ -181,9 +194,12 @@ backend\.venv\Scripts\python backend\scripts\check_supabase.py
 It prints one `PASS` or `FAIL` line per check and ends with `ALL CHECKS PASSED`. It confirms
 that sign-ups and anonymous sign-ins are off, the keys and the Admin API work, a real login
 token is accepted (and a damaged one refused), the REST API shows no table data, every table is
-locked down and the demo data is present. It never prints a key or a password. The last check
-expects `ramesh` to still be on his first password, so it reports a failure once he has
-changed it; that is expected after real use.
+locked down and the demo data is present. It never prints a key or a password. If `ramesh` has
+changed his first password, the last check prints an `INFO` line instead of failing.
+
+It also FAILS when the live database is behind the newest migration in the code, because the
+API then breaks with server errors. The only exception is the run just before a live upgrade,
+which passes `--allow-pending-upgrade` (see section 3). The flag must be typed in full.
 
 ## 8. Offline mode (no internet, no Supabase)
 

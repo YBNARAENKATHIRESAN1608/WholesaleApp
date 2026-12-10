@@ -2,14 +2,22 @@
 
 Usage, from the repo root (PowerShell or Git Bash):
     backend/.venv/Scripts/python backend/scripts/check_supabase.py
+    backend/.venv/Scripts/python backend/scripts/check_supabase.py --allow-pending-upgrade
 
 Prints one line per check, ``PASS <name>`` or ``FAIL <name>: <reason>``, then
 ``ALL CHECKS PASSED`` (exit 0) or exits 1. Reasons hold only status codes, counts and table
 names, never a key, token, password or a URL carrying credentials.
+
+A live schema behind the code's alembic head FAILS (WR-05): the API needs every applied
+revision. ``--allow-pending-upgrade`` is only for the documented step just BEFORE a live
+``alembic upgrade``: it turns "behind head" into an INFO line, and tables that the pending
+revisions create may be missing. The run after the upgrade uses no flag, so a skipped or
+half-done upgrade fails.
 """
 
 from __future__ import annotations
 
+import argparse
 import re
 import secrets
 import sys
@@ -78,22 +86,30 @@ def compare_tables(
     live_rev: str | None,
     head: str,
     pending: tuple[str, ...],
+    allow_pending: bool = False,
 ) -> tuple[str | None, str | None]:
     """Judge the live tables against the live revision: ``(fail reason, info line)``.
 
-    While the live schema is behind head, only tables that a not-yet-applied revision declares are
-    allowed to be missing, and that is always reported as an INFO line. At head nothing is exempt.
+    A live schema behind head is a failure (WR-05), unless ``allow_pending`` is set for the
+    pre-upgrade run: then it is an INFO line. Either way, only tables that a not-yet-applied
+    revision declares may be missing. At head nothing is exempt.
     """
     missing = sorted(set(model_tables) - set(present))
     unexpected = [name for name in missing if live_rev == head or name not in pending]
-    fail = ("missing tables: " + ", ".join(unexpected)) if unexpected else None
+    reasons: list[str] = []
     info = None
     if live_rev != head:
-        info = (
-            f"live schema at {live_rev}, code head {head}: upgrade pending "
-            f"(tables waiting: {', '.join(pending)})"
-        )
-    return fail, info
+        waiting = f"(tables waiting: {', '.join(pending) or 'none'})"
+        if allow_pending:
+            info = f"live schema at {live_rev}, code head {head}: upgrade pending {waiting}"
+        else:
+            reasons.append(
+                f"live schema at {live_rev}, code head {head}: run the upgrade {waiting}; "
+                "only the documented pre-upgrade check may pass --allow-pending-upgrade"
+            )
+    if unexpected:
+        reasons.append("missing tables: " + ", ".join(unexpected))
+    return ("; ".join(reasons) or None), info
 
 
 def seed_problems(
@@ -125,8 +141,9 @@ def _key_headers(key: str) -> dict[str, str]:
 
 
 class Checker:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, *, allow_pending_upgrade: bool = False) -> None:
         self.settings = settings
+        self.allow_pending_upgrade = allow_pending_upgrade
         self.base = (settings.SUPABASE_URL or "").rstrip("/")
         self.client = httpx.Client(timeout=TIMEOUT)
         self.failed = False
@@ -441,6 +458,7 @@ class Checker:
             live_rev,
             head,
             pending_tables(script_dir, live_rev, head),
+            allow_pending=self.allow_pending_upgrade,
         )
         if info:
             self.info("db_lockdown", info)
@@ -470,8 +488,25 @@ class Checker:
             raise CheckFailed(fail)
 
 
-def main() -> int:
-    checker = Checker(get_settings())
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    # No abbreviations: the gate flag must be typed in full, never switched on by a prefix.
+    parser = argparse.ArgumentParser(
+        description="Live checks of the Supabase project.", allow_abbrev=False
+    )
+    parser.add_argument(
+        "--allow-pending-upgrade",
+        action="store_true",
+        help=(
+            "only for the check just before a live alembic upgrade: a live schema behind the "
+            "code head is reported as INFO instead of FAIL"
+        ),
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    checker = Checker(get_settings(), allow_pending_upgrade=args.allow_pending_upgrade)
     checker.run("config", checker.config)
     checker.run("jwks", checker.jwks)
     checker.run("signup_disabled", checker.signup_disabled)

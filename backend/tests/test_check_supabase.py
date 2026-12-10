@@ -275,9 +275,11 @@ def test_a_missing_table_at_head_fails_and_names_it(script):
     assert fail == "missing tables: number_counters"
 
 
-def test_pending_tables_are_info_not_failure_behind_head(script):
+def test_pending_tables_are_info_not_failure_behind_head_with_the_flag(script):
     present = MODEL_TABLES - set(PENDING)
-    fail, info = script.compare_tables(MODEL_TABLES, present, "0003", "0004", PENDING)
+    fail, info = script.compare_tables(
+        MODEL_TABLES, present, "0003", "0004", PENDING, allow_pending=True
+    )
     assert fail is None
     assert "upgrade pending" in info
     assert "live schema at 0003, code head 0004" in info
@@ -286,17 +288,67 @@ def test_pending_tables_are_info_not_failure_behind_head(script):
 
 def test_a_table_no_pending_revision_declares_still_fails_behind_head(script):
     present = MODEL_TABLES - set(PENDING) - {"products"}
-    fail, info = script.compare_tables(MODEL_TABLES, present, "0003", "0004", PENDING)
+    fail, info = script.compare_tables(
+        MODEL_TABLES, present, "0003", "0004", PENDING, allow_pending=True
+    )
     assert fail == "missing tables: products"
     assert "upgrade pending" in info
 
 
-def test_everything_present_behind_head_only_notes_the_pending_upgrade(script):
-    fail, info = script.compare_tables(MODEL_TABLES, MODEL_TABLES, "0003", "0004", PENDING)
+def test_everything_present_behind_head_only_notes_the_pending_upgrade_with_the_flag(script):
+    fail, info = script.compare_tables(
+        MODEL_TABLES, MODEL_TABLES, "0003", "0004", PENDING, allow_pending=True
+    )
     assert fail is None
     assert "upgrade pending" in info
     fail, info = script.compare_tables(MODEL_TABLES, MODEL_TABLES, "0004", "0004", ())
     assert (fail, info) == (None, None)
+
+
+# ---- behind head fails unless the pre-upgrade flag is given (WR-05) ----------------------------
+
+
+def test_behind_head_fails_by_default_even_with_every_table_present(script):
+    fail, info = script.compare_tables(MODEL_TABLES, MODEL_TABLES, "0003", "0004", PENDING)
+    assert info is None
+    assert fail is not None
+    assert "live schema at 0003, code head 0004: run the upgrade" in fail
+    assert "--allow-pending-upgrade" in fail
+
+
+def test_behind_head_without_the_flag_also_names_unexpected_missing_tables(script):
+    present = MODEL_TABLES - set(PENDING) - {"products"}
+    fail, _ = script.compare_tables(MODEL_TABLES, present, "0003", "0004", PENDING)
+    assert "run the upgrade" in fail
+    assert fail.endswith("missing tables: products")
+
+
+def test_at_head_the_flag_changes_nothing(script):
+    fail, info = script.compare_tables(
+        MODEL_TABLES, MODEL_TABLES, "0004", "0004", (), allow_pending=True
+    )
+    assert (fail, info) == (None, None)
+    present = MODEL_TABLES - {"number_counters"}
+    fail, info = script.compare_tables(
+        MODEL_TABLES, present, "0004", "0004", (), allow_pending=True
+    )
+    assert (fail, info) == ("missing tables: number_counters", None)
+
+
+def test_the_flag_is_off_unless_given(script):
+    assert script.parse_args([]).allow_pending_upgrade is False
+    assert script.parse_args(["--allow-pending-upgrade"]).allow_pending_upgrade is True
+    with pytest.raises(SystemExit):
+        script.parse_args(["--allow-pending"])  # no abbreviation of the flag is accepted
+
+
+def test_the_checker_passes_the_flag_to_the_table_comparison(script, make_settings):
+    settings = make_settings(AUTH_MODE="supabase", SUPABASE_URL=BASE)
+    assert script.Checker(settings).allow_pending_upgrade is False
+    assert script.Checker(settings, allow_pending_upgrade=True).allow_pending_upgrade is True
+    source = SCRIPT.read_text(encoding="utf-8")
+    assert "allow_pending=self.allow_pending_upgrade" in source
+    assert "allow_pending_upgrade=args.allow_pending_upgrade" in source
 
 
 # ---- the seed check lets ramesh have set their own password -----------------------------------

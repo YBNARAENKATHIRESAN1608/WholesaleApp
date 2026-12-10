@@ -17,6 +17,9 @@ Supabase `public` schema. Safeguards:
 - Tested first on a throwaway `test_` schema, including the 0004 to 0003 round trip and the
   lock-down check (Task 1).
 - `check_supabase.py` must print `ALL CHECKS PASSED` before and after the upgrade.
+  Since the WR-05 review fix, the "before" run needs `--allow-pending-upgrade` (live behind
+  head is then an INFO line) and the "after" run uses no flag, so a skipped or half-done
+  upgrade fails.
 - `db_status.py` before and after, with the same `profiles_oid` (the profiles table is not
   rebuilt).
 - Both new tables get `_lock_down` (row level security on, no API-role privileges).
