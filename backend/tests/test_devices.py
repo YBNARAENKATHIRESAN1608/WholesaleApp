@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from sqlalchemy import select
@@ -58,6 +59,86 @@ def test_a_token_moves_to_the_member_who_registers_it_last(
 
     (row,) = rows(db_session)
     assert row.member_id == other.id
+
+
+# ---- at most five tokens per member (WR-06) ----------------------------------------------------
+
+
+def _phone(n: int) -> str:
+    return f"ExponentPushToken[phone{n:02d}abcdef]"
+
+
+def _seed_tokens(db_session, member, count: int) -> None:
+    """``count`` tokens for ``member``, phone00 seen longest ago, each a day apart."""
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    for n in range(count):
+        db_session.add(
+            DeviceToken(
+                member_id=member.id,
+                expo_push_token=_phone(n),
+                platform="android",
+                last_seen_at=start + timedelta(days=n),
+            )
+        )
+    db_session.flush()
+
+
+def _tokens_of(db_session, member) -> set[str]:
+    db_session.expire_all()
+    return set(
+        db_session.scalars(
+            select(DeviceToken.expo_push_token).where(DeviceToken.member_id == member.id)
+        )
+    )
+
+
+def test_a_sixth_token_deletes_the_least_recently_seen_one(
+    db_client, db_session, member, member_headers
+):
+    _seed_tokens(db_session, member, 5)
+
+    assert register(db_client, member_headers(member), token=_phone(99)).status_code == 204
+
+    kept = _tokens_of(db_session, member)
+    assert len(kept) == 5
+    assert _phone(0) not in kept  # the oldest went
+    assert kept == {_phone(1), _phone(2), _phone(3), _phone(4), _phone(99)}
+
+
+def test_far_more_tokens_than_the_cap_still_leave_only_five(
+    db_client, db_session, member, member_headers
+):
+    _seed_tokens(db_session, member, 12)
+    assert register(db_client, member_headers(member), token=_phone(99)).status_code == 204
+    assert _tokens_of(db_session, member) == {_phone(n) for n in (8, 9, 10, 11, 99)}
+
+
+def test_refreshing_a_known_token_at_the_cap_deletes_nothing(
+    db_client, db_session, member, member_headers
+):
+    _seed_tokens(db_session, member, 5)
+    assert register(db_client, member_headers(member), token=_phone(0)).status_code == 204
+    assert _tokens_of(db_session, member) == {_phone(n) for n in range(5)}
+
+
+def test_the_cap_never_touches_another_members_tokens(
+    db_client, db_session, member, other, member_headers
+):
+    _seed_tokens(db_session, other, 5)
+    for n in range(6):
+        register(db_client, member_headers(member), token=f"ExponentPushToken[mine{n:02d}abcdef]")
+    assert _tokens_of(db_session, other) == {_phone(n) for n in range(5)}
+    assert len(_tokens_of(db_session, member)) == 5
+
+
+def test_a_token_taken_over_at_the_cap_still_moves_to_the_latest_caller(
+    db_client, db_session, member, other, member_headers
+):
+    _seed_tokens(db_session, member, 5)
+    # The same phone, reinstalled and signed in by another member: the token moves to them.
+    assert register(db_client, member_headers(other), token=_phone(4)).status_code == 204
+    assert _phone(4) in _tokens_of(db_session, other)
+    assert _tokens_of(db_session, member) == {_phone(n) for n in range(4)}
 
 
 @pytest.mark.parametrize(
