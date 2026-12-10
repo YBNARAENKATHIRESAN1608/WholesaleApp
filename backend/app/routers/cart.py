@@ -116,3 +116,22 @@ def set_item(
 ) -> CartOut:
     cart.set_quantity(db, principal.user_id, product_id, body.quantity)
     return _out(cart.view_cart(db, principal.user_id))
+
+
+@router.delete("/items/{product_id}", response_model=CartOut)
+def remove_item(
+    product_id: UUID,
+    principal: Principal = Depends(require_member),
+    db: Session = Depends(get_db),
+) -> CartOut:
+    cart.remove_line(db, principal.user_id, product_id)
+    return _out(cart.view_cart(db, principal.user_id))
+
+
+@router.delete("", response_model=CartOut)
+def clear(
+    principal: Principal = Depends(require_member),
+    db: Session = Depends(get_db),
+) -> CartOut:
+    cart.clear_cart(db, principal.user_id)
+    return _out(cart.view_cart(db, principal.user_id))

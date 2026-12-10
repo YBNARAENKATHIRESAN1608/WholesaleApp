@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session
 
@@ -69,6 +69,20 @@ def set_quantity(db: Session, member_id: UUID, product_id: UUID, quantity: int) 
             set_={"quantity": insert.excluded.quantity, "updated_at": func.now()},
         )
     )
+    db.commit()
+
+
+def remove_line(db: Session, member_id: UUID, product_id: UUID) -> None:
+    cart_ids = select(Cart.id).where(Cart.member_id == member_id)
+    db.execute(
+        delete(CartItem).where(CartItem.cart_id.in_(cart_ids), CartItem.product_id == product_id)
+    )
+    db.commit()
+
+
+def clear_cart(db: Session, member_id: UUID) -> None:
+    cart_ids = select(Cart.id).where(Cart.member_id == member_id)
+    db.execute(delete(CartItem).where(CartItem.cart_id.in_(cart_ids)))
     db.commit()
 
 
