@@ -333,6 +333,83 @@ def test_blank_required_text_is_422(client, field):
     assert submit(client, **{field: "   "}).status_code == 422
 
 
+# ---- field rules (owner feedback in Phase 3 testing; same wording as the app) ----------------
+
+
+def _field_message(response, field: str) -> str:
+    assert response.status_code == 422
+    for item in response.json()["detail"]:
+        if item["loc"][-1] == field:
+            return item["msg"].removeprefix("Value error, ")
+    raise AssertionError(f"no error for {field}: {response.json()}")
+
+
+@pytest.mark.parametrize("name", ["98400 12345", "Ravi123", "@@@", "R"])
+def test_a_contact_name_with_numbers_or_symbols_is_422(client, name):
+    assert submit(client, contact_name=name).status_code == 422
+
+
+@pytest.mark.parametrize("name", ["Lakshmi", "S. Ravi Kumar", "O'Brien", "Anne-Marie"])
+def test_a_real_contact_name_is_accepted(client, name):
+    assert submit(client, contact_name=name, username=f"shop{len(name)}").status_code == 201
+
+
+@pytest.mark.parametrize("name", ["AB", "123", "12 34"])
+def test_a_business_name_without_three_characters_and_letters_is_422(client, name):
+    assert submit(client, business_name=name).status_code == 422
+
+
+def test_a_phone_with_five_digits_is_422(client):
+    assert submit(client, phone="98400").status_code == 422
+
+
+def test_a_ten_digit_number_not_starting_6_to_9_is_422(client):
+    response = submit(client, phone="1234567890")
+    assert _field_message(response, "phone") == "A mobile number starts with 6, 7, 8 or 9."
+
+
+@pytest.mark.parametrize("address", ["Chennai", "12 Market Street, Chennai", "600001"])
+def test_an_address_without_a_pin_code_or_too_short_is_422(client, address):
+    assert submit(client, address=address).status_code == 422
+
+
+def test_a_gstin_from_another_state_names_both_states(client):
+    response = submit(client, gstin="33ABCDE1234F1Z7", state_code="29")
+    assert _field_message(response, "gstin") == (
+        "This GSTIN is registered in Tamil Nadu, but you chose Karnataka. "
+        "Choose the right state or check the GSTIN."
+    )
+
+
+@pytest.mark.parametrize(
+    ("gstin", "starts"),
+    [
+        ("64368368763875638575", "A GSTIN has exactly 15"),
+        ("333333333333333", "This is not in the GSTIN format"),
+        ("33ABCDE1234F1Z5", "This GSTIN's last character"),
+    ],
+)
+def test_a_random_gstin_gets_a_clear_message(client, gstin, starts):
+    assert _field_message(submit(client, gstin=gstin), "gstin").startswith(starts)
+
+
+@pytest.mark.parametrize(
+    ("username", "message"),
+    [
+        ("my shop", "A username cannot have spaces."),
+        ("shop#1", "Use only letters a to z"),
+        ("ab", "A username needs at least 3 characters."),
+    ],
+)
+def test_a_bad_username_gets_a_clear_message(client, username, message):
+    assert _field_message(submit(client, username=username), "username").startswith(message)
+
+
+@pytest.mark.parametrize("email", ["anything", "a@b", "rebuild@gmail.comHHHH", "x@@y.com"])
+def test_a_bad_email_is_422(client, email):
+    assert submit(client, email=email).status_code == 422
+
+
 # ---- honeypot --------------------------------------------------------------------------------
 
 

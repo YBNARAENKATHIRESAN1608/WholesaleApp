@@ -29,9 +29,9 @@ from app.core.ratelimit import (
     enforce_request_status_rate_limit,
 )
 from app.services import account_requests
-from app.services.accounts import normalise_gstin, normalise_phone, normalise_username
+from app.services.accounts import normalise_phone, normalise_username
 from app.services.emailcheck import check_email
-from app.services.gst_states import GST_STATES
+from app.services.gst_states import GST_STATES, GSTIN_RE, gstin_checksum_ok, state_name
 
 router = APIRouter(prefix="/account-requests", tags=["account-requests"])
 
@@ -41,6 +41,57 @@ MIN_PASSWORD_LENGTH = 10
 _TOKEN_RE = re.compile(r"^[A-Za-z0-9_-]{20,128}$")
 # At least 16 characters, so a key is not guessable; the app sends a random UUID.
 _IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9-]{16,64}$")
+
+# The same rules and wording as mobile/src/lib/formChecks.ts (owner feedback, Phase 3 testing).
+_NAME_FORBIDDEN_RE = re.compile(r"[0-9@#$%^*_+=\[\]{}<>\\|/~`\"!?;:]")
+_PIN_CODE_RE = re.compile(r"\b[1-9][0-9]{5}\b", re.ASCII)
+ADDRESS_MIN = 15
+BUSINESS_NAME_MESSAGE = "Enter the shop's full name: at least 3 characters, with letters."
+CONTACT_NAME_MESSAGE = "Enter the person's name using letters only. No numbers or symbols."
+CONTACT_NAME_SHORT_MESSAGE = "Enter the person's full name: at least 2 letters."
+PHONE_START_MESSAGE = "A mobile number starts with 6, 7, 8 or 9."
+ADDRESS_SHORT_MESSAGE = "Enter the full address: shop number, street, area and city."
+ADDRESS_PIN_MESSAGE = "Add the 6-digit PIN code to the address, for example 600001."
+GSTIN_FORMAT_MESSAGE = (
+    "This is not in the GSTIN format. Example: 33ABCDE1234F1Z7 (state code, PAN, then 3 more)."
+)
+GSTIN_CHECKSUM_MESSAGE = (
+    "This GSTIN's last character does not match the rest. Check each character for a typo."
+)
+USERNAME_SPACES_MESSAGE = (
+    "A username cannot have spaces. Use a dot or _ instead, for example lakshmi.stores"
+)
+USERNAME_CHARACTERS_MESSAGE = "Use only letters a to z, numbers 0 to 9, and . - or _ in a username."
+USERNAME_SHORT_MESSAGE = "A username needs at least 3 characters."
+USERNAME_LONG_MESSAGE = "A username can have at most 32 characters."
+
+
+def _has_letter(value: str) -> bool:
+    return any(char.isalpha() for char in value)
+
+
+def _check_request_gstin(value: str, state_code: str | None) -> str:
+    gstin = "".join(value.split()).upper()
+    if len(gstin) != 15:
+        raise ValueError(f"A GSTIN has exactly 15 letters and numbers. You typed {len(gstin)}.")
+    if not GSTIN_RE.match(gstin):
+        raise ValueError(GSTIN_FORMAT_MESSAGE)
+    prefix = gstin[:2]
+    registered_in = state_name(prefix)
+    if registered_in is None:
+        raise ValueError(
+            f'A GSTIN starts with a 2-digit state code. "{prefix}" is not a state code.'
+        )
+    if state_code is not None and prefix != state_code:
+        chosen = state_name(state_code) or state_code
+        raise ValueError(
+            f"This GSTIN is registered in {registered_in}, but you chose {chosen}. "
+            "Choose the right state or check the GSTIN."
+        )
+    if not gstin_checksum_ok(gstin):
+        raise ValueError(GSTIN_CHECKSUM_MESSAGE)
+    return gstin
+
 
 Text200 = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Text120 = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
@@ -62,10 +113,29 @@ class AccountRequestIn(BaseModel):
     password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_BYTES)
     website: str = Field(default="", max_length=200)  # honeypot: people never fill this in
 
+    @field_validator("business_name")
+    @classmethod
+    def _business_name_valid(cls, value: str) -> str:
+        if len(value) < 3 or not _has_letter(value):
+            raise ValueError(BUSINESS_NAME_MESSAGE)
+        return value
+
+    @field_validator("contact_name")
+    @classmethod
+    def _contact_name_valid(cls, value: str) -> str:
+        if _NAME_FORBIDDEN_RE.search(value) or not _has_letter(value):
+            raise ValueError(CONTACT_NAME_MESSAGE)
+        if len(re.sub(r"[\s.'-]", "", value)) < 2:
+            raise ValueError(CONTACT_NAME_SHORT_MESSAGE)
+        return value
+
     @field_validator("phone")
     @classmethod
     def _phone_valid(cls, value: str) -> str:
-        return normalise_phone(value)
+        digits = normalise_phone(value)
+        if digits[0] not in "6789":
+            raise ValueError(PHONE_START_MESSAGE)
+        return digits
 
     @field_validator("email")
     @classmethod
@@ -85,12 +155,30 @@ class AccountRequestIn(BaseModel):
     def _gstin_valid(cls, value: str | None, info: ValidationInfo) -> str | None:
         if value is None or not value.strip():
             return None
-        return normalise_gstin(value, info.data.get("state_code"))
+        return _check_request_gstin(value, info.data.get("state_code"))
 
     @field_validator("username")
     @classmethod
     def _username_valid(cls, value: str) -> str:
-        return normalise_username(value)
+        username = value.strip().lower()
+        if any(char.isspace() for char in username):
+            raise ValueError(USERNAME_SPACES_MESSAGE)
+        if not re.fullmatch(r"[a-z0-9_.-]*", username):
+            raise ValueError(USERNAME_CHARACTERS_MESSAGE)
+        if len(username) < 3:
+            raise ValueError(USERNAME_SHORT_MESSAGE)
+        if len(username) > 32:
+            raise ValueError(USERNAME_LONG_MESSAGE)
+        return normalise_username(username)
+
+    @field_validator("address")
+    @classmethod
+    def _address_valid(cls, value: str) -> str:
+        if len(value) < ADDRESS_MIN or not _has_letter(value):
+            raise ValueError(ADDRESS_SHORT_MESSAGE)
+        if not _PIN_CODE_RE.search(value):
+            raise ValueError(ADDRESS_PIN_MESSAGE)
+        return value
 
     @field_validator("password")
     @classmethod

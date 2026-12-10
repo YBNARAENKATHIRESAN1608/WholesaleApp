@@ -780,7 +780,7 @@ def _submit_request(client, username: str = "waiting.shop") -> str:
         "phone": "9876543210",
         "email": "wati@gmail.com",
         "gstin": "33ABCDE1234F1Z7",
-        "address": "9 Lane, Chennai",
+        "address": "9 Lane, Chennai 600001",
         "state_code": "33",
         "username": username,
         "password": REQUEST_PASSWORD,

@@ -13,11 +13,22 @@ import { useToast } from "../../src/components/Toast";
 import { Button, Callout, PasswordField, ScreenHeader, Text, TextField } from "../../src/components/ui";
 import { ApiError, COPY as API_COPY, errorMessage } from "../../src/lib/api";
 import {
-  GSTIN_CHECK_MESSAGE,
-  GSTIN_PATTERN,
-  GST_STATES,
-  gstinChecksumOk,
-} from "../../src/lib/gstStates";
+  addressProblem,
+  businessNameProblem,
+  contactNameProblem,
+  emailProblem,
+  EMAIL_COPY,
+  gstinProblem,
+  GSTIN_COPY,
+  phoneDigits,
+  phoneProblem,
+  PHONE_COPY,
+  usernameProblem,
+  USERNAME_COPY,
+  ADDRESS_COPY,
+  NAME_COPY,
+} from "../../src/lib/formChecks";
+import { GSTIN_PATTERN, GST_STATES, stateName } from "../../src/lib/gstStates";
 import { OFFLINE_CODE } from "../../src/lib/online";
 import { colors, space } from "../../src/theme/tokens";
 
@@ -69,20 +80,9 @@ const MIN_PASSWORD = 10;
 const MAX_PASSWORD_BYTES = 72; // the API limit (bcrypt)
 const ADDRESS_MAX = 500;
 const ADDRESS_COUNTER_FROM = 400;
-const USERNAME_RE = /^[a-z0-9_.-]{3,32}$/;
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 const MESSAGES = {
-  businessName: "Enter business name.",
-  contactName: "Enter contact person.",
-  phoneEmpty: "Enter phone.",
-  phone: "Enter a 10-digit mobile number.",
-  emailEmpty: "Enter e-mail.",
-  email: "Enter an e-mail address like name@example.com.",
-  address: "Enter address.",
   state: "Choose state.",
-  usernameEmpty: "Enter username.",
-  username: "Use 3 to 32 letters, numbers, dots, dashes or underscores.",
   passwordEmpty: "Enter password.",
   passwordShort: "At least 10 characters.",
   passwordLong: "That password is too long. Use 72 characters or fewer.",
@@ -107,13 +107,34 @@ function byteLength(value: string): number {
   return bytes;
 }
 
-/** "+91 98400 00001" gives "9840000001": the same rules as the server, or null when it is not a mobile number. */
-function normalisePhone(value: string): string | null {
-  let digits = value.trim().replace(/[ -]/g, "");
-  if (digits.startsWith("+91")) digits = digits.slice(3);
-  else if (digits.startsWith("91") && digits.length === 12) digits = digits.slice(2);
-  else if (digits.startsWith("0") && digits.length === 11) digits = digits.slice(1);
-  return /^[0-9]{10}$/.test(digits) ? digits : null;
+/** The message for one field, or undefined when it is fine. Used on leaving a field and on Send. */
+function fieldProblem(key: FieldKey, values: Values): string | undefined {
+  switch (key) {
+    case "business_name":
+      return businessNameProblem(values.business_name) ?? undefined;
+    case "contact_name":
+      return contactNameProblem(values.contact_name) ?? undefined;
+    case "phone":
+      return phoneProblem(values.phone) ?? undefined;
+    case "email":
+      return emailProblem(values.email) ?? undefined;
+    case "gstin":
+      return gstinProblem(values.gstin, values.state_code) ?? undefined;
+    case "address":
+      return addressProblem(values.address) ?? undefined;
+    case "state_code":
+      return values.state_code === "" ? MESSAGES.state : undefined;
+    case "username":
+      return usernameProblem(values.username) ?? undefined;
+    case "password":
+      if (values.password === "") return MESSAGES.passwordEmpty;
+      if (values.password.length < MIN_PASSWORD) return MESSAGES.passwordShort;
+      if (byteLength(values.password) > MAX_PASSWORD_BYTES) return MESSAGES.passwordLong;
+      return undefined;
+    case "confirm":
+      if (values.confirm === "") return values.password === "" ? MESSAGES.confirmEmpty : MESSAGES.mismatch;
+      return values.confirm !== values.password ? MESSAGES.mismatch : undefined;
+  }
 }
 
 interface Validation {
@@ -124,40 +145,18 @@ interface Validation {
 
 function validate(values: Values): Validation {
   const errors: Errors = {};
+  for (const key of FIELD_ORDER) {
+    const problem = fieldProblem(key, values);
+    if (problem) errors[key] = problem;
+  }
+  if (Object.keys(errors).length > 0) return { errors, clean: null };
+  const gstin = values.gstin.trim().toUpperCase().replace(/\s/g, "");
   const businessName = values.business_name.trim();
   const contactName = values.contact_name.trim();
   const email = values.email.trim();
-  const gstin = values.gstin.trim().toUpperCase();
   const address = values.address.trim();
   const username = values.username.trim().toLowerCase();
-  const phone = normalisePhone(values.phone);
-
-  if (businessName === "") errors.business_name = MESSAGES.businessName;
-  if (contactName === "") errors.contact_name = MESSAGES.contactName;
-  if (values.phone.trim() === "") errors.phone = MESSAGES.phoneEmpty;
-  else if (phone === null) errors.phone = MESSAGES.phone;
-  if (email === "") errors.email = MESSAGES.emailEmpty;
-  else if (!EMAIL_RE.test(email)) errors.email = MESSAGES.email;
-  if (address === "") errors.address = MESSAGES.address;
-  if (values.state_code === "") errors.state_code = MESSAGES.state;
-  if (gstin !== "") {
-    const wrongState = values.state_code !== "" && gstin.slice(0, 2) !== values.state_code;
-    if (!GSTIN_PATTERN.test(gstin) || wrongState || !gstinChecksumOk(gstin)) {
-      errors.gstin = GSTIN_CHECK_MESSAGE;
-    }
-  }
-  if (username === "") errors.username = MESSAGES.usernameEmpty;
-  else if (!USERNAME_RE.test(username)) errors.username = MESSAGES.username;
-  if (values.password === "") errors.password = MESSAGES.passwordEmpty;
-  else if (values.password.length < MIN_PASSWORD) errors.password = MESSAGES.passwordShort;
-  else if (byteLength(values.password) > MAX_PASSWORD_BYTES) errors.password = MESSAGES.passwordLong;
-  if (values.confirm === "") {
-    errors.confirm = values.password === "" ? MESSAGES.confirmEmpty : MESSAGES.mismatch;
-  } else if (values.confirm !== values.password) {
-    errors.confirm = MESSAGES.mismatch;
-  }
-
-  if (Object.keys(errors).length > 0 || phone === null) return { errors, clean: null };
+  const phone = phoneDigits(values.phone);
   return {
     errors,
     clean: {
@@ -192,23 +191,23 @@ function serverFieldMessage(field: FieldKey, serverText: string): string {
   const text = serverText.replace(/^Value error, /, "");
   switch (field) {
     case "email":
-      return text.startsWith("Did you mean") ? text : MESSAGES.email;
+      return text.startsWith("Did you mean") ? text : EMAIL_COPY.shape;
     case "phone":
-      return MESSAGES.phone;
+      return /starts with/.test(text) ? PHONE_COPY.start : "Enter a 10-digit mobile number.";
     case "gstin":
-      return GSTIN_CHECK_MESSAGE;
+      return /registered in|state code|15 letters|GSTIN format|last character/.test(text) ? text : GSTIN_COPY.checksum;
     case "username":
-      return MESSAGES.username;
+      return USERNAME_COPY.characters;
     case "password":
       return /at most/i.test(text) ? MESSAGES.passwordLong : MESSAGES.passwordShort;
     case "state_code":
       return MESSAGES.state;
     case "business_name":
-      return MESSAGES.businessName;
+      return NAME_COPY.businessShort;
     case "contact_name":
-      return MESSAGES.contactName;
+      return NAME_COPY.contactShape;
     default:
-      return MESSAGES.address;
+      return ADDRESS_COPY.pin;
   }
 }
 
@@ -268,8 +267,50 @@ export default function RequestAccountScreen() {
     };
   }, [prefill]);
 
+  // A field is checked when the person leaves it (if it has something in it), and from then on
+  // as they type, so a fixed mistake clears at once. Empty required fields are named on Send.
+  const touched = useRef<Set<FieldKey>>(new Set());
+
+  /** Fields whose answer depends on this one: the confirm on the password, the GSTIN on the state. */
+  const DEPENDENTS: Partial<Record<FieldKey, FieldKey>> = { password: "confirm", state_code: "gstin" };
+
+  const recheck = (next: Values, keys: FieldKey[]) => {
+    setErrors((current) => {
+      const updated = { ...current };
+      for (const key of keys) {
+        if (!touched.current.has(key) && !current[key]) continue;
+        const problem = fieldProblem(key, next);
+        if (problem) updated[key] = problem;
+        else delete updated[key];
+      }
+      return updated;
+    });
+  };
+
   const set = (key: FieldKey) => (text: string) => {
-    setValues((current) => ({ ...current, [key]: text }));
+    let next = { ...values, [key]: text };
+    // A full, valid GSTIN fills in its state when none is chosen yet.
+    if (key === "gstin" && next.state_code === "") {
+      const gstin = text.trim().toUpperCase();
+      if (GSTIN_PATTERN.test(gstin) && stateName(gstin.slice(0, 2)) !== "") {
+        next = { ...next, state_code: gstin.slice(0, 2) };
+      }
+    }
+    setValues(next);
+    const dependent = DEPENDENTS[key];
+    recheck(next, dependent ? [key, dependent] : [key]);
+  };
+
+  const leave = (key: FieldKey) => {
+    if (values[key].trim() === "" && !errors[key]) return;
+    touched.current.add(key);
+    const problem = fieldProblem(key, values);
+    setErrors((current) => {
+      const updated = { ...current };
+      if (problem) updated[key] = problem;
+      else delete updated[key];
+      return updated;
+    });
   };
 
   const goLogin = () => router.dismissTo("/login");
@@ -298,6 +339,7 @@ export default function RequestAccountScreen() {
       inputs.current[key] = el;
     },
     onFocus: () => scrollTo(key),
+    onBlur: () => leave(key),
     ...(next
       ? { returnKeyType: "next" as const, onSubmitEditing: () => focusField(next) }
       : {}),
@@ -317,6 +359,7 @@ export default function RequestAccountScreen() {
   async function send() {
     if (pending) return;
     const { errors: found, clean } = validate(values);
+    for (const key of FIELD_ORDER) touched.current.add(key);
     setErrors(found);
     setFormError(null);
     if (!clean) {
@@ -404,6 +447,7 @@ export default function RequestAccountScreen() {
           <TextField
             label="Contact person"
             required
+            hint="The name of the person we can call."
             autoCapitalize="words"
             autoComplete="name"
             maxLength={120}
@@ -413,11 +457,12 @@ export default function RequestAccountScreen() {
         {place(
           "phone",
           <TextField
-            label="Phone"
+            label="Mobile number"
             required
+            hint="10 digits, for example 98400 12345."
             keyboardType="phone-pad"
             autoComplete="tel"
-            maxLength={20}
+            maxLength={16}
             {...bind("phone", "email")}
           />,
         )}
@@ -438,7 +483,7 @@ export default function RequestAccountScreen() {
           "gstin",
           <TextField
             label="GSTIN"
-            hint="Leave blank if your shop is not GST registered. Example: 33ABCDE1234F1Z7."
+            hint="15 letters and numbers, for example 33ABCDE1234F1Z7. Leave blank if your shop is not GST registered."
             autoCapitalize="characters"
             autoCorrect={false}
             maxLength={15}
@@ -453,7 +498,11 @@ export default function RequestAccountScreen() {
             required
             multiline
             maxLength={ADDRESS_MAX}
-            hint={addressLength >= ADDRESS_COUNTER_FROM ? `${addressLength} / ${ADDRESS_MAX}` : undefined}
+            hint={
+              addressLength >= ADDRESS_COUNTER_FROM
+                ? `${addressLength} / ${ADDRESS_MAX}`
+                : "Shop number, street, area, city and the 6-digit PIN code."
+            }
             autoComplete="street-address"
             {...bind("address")}
           />,
@@ -468,7 +517,10 @@ export default function RequestAccountScreen() {
             options={STATE_OPTIONS}
             value={values.state_code}
             error={errors.state_code}
-            onChange={set("state_code")}
+            onChange={(code) => {
+              touched.current.add("state_code");
+              set("state_code")(code);
+            }}
             onChosen={() => inputs.current.username?.focus?.()}
           />,
         )}
@@ -477,7 +529,7 @@ export default function RequestAccountScreen() {
           <TextField
             label="Username"
             required
-            hint="You will type this to log in. 3 to 32 letters, numbers, dots, dashes or underscores."
+            hint={USERNAME_COPY.hint}
             autoCapitalize="none"
             autoCorrect={false}
             autoComplete="username-new"
