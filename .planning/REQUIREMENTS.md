@@ -89,7 +89,7 @@
 
 ### Notifications
 
-- [ ] **NTF-01**: A member gets a push notification (through the Expo push service) when their order status changes.
+- [x] **NTF-01**: A member gets a push notification (through the Expo push service) when their order status changes.
 - [x] **NTF-02**: The admin gets an email for each new order, and the admin dashboard shows a new-orders counter.
 
 ### Admin Panel
@@ -200,7 +200,7 @@
 | PRM-01 | Phase 4 | Pending |
 | PRM-02 | Phase 4 | Pending |
 | PRM-03 | Phase 4 | Pending |
-| NTF-01 | Phase 3 | Pending |
+| NTF-01 | Phase 3 | Complete |
 | NTF-02 | Phase 3 | Complete |
 | ADM-01 | Phase 4 | Pending |
 | ADM-02 | Phase 2 | Complete |

@@ -2,17 +2,17 @@
 gsd_state_version: "1.0"
 current_phase: 3
 current_phase_name: Member App, Cart, Checkout & Orders
-status: executing
-stopped_at: Completed 03-16-PLAN.md
-last_updated: "2026-12-10T09:32:09.097Z"
+status: verifying
+stopped_at: Completed 03-17-PLAN.md
+last_updated: "2026-12-10T10:02:50.605Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 3 execution started
-state_head: fd0f52af2b92850abe524ee59059301abad08d73
+state_head: 60e2745544490011943dbb15532d7440c2a761cd
 progress:
   total_phases: 5
   completed_phases: 2
   total_plans: 34
-  completed_plans: 33
+  completed_plans: 34
   percent: 40
 ---
 
@@ -29,7 +29,7 @@ See: .planning/PROJECT.md (updated 2026-12-08)
 
 Phase: 3 (Member App, Cart, Checkout & Orders) — EXECUTING
 Plan: 17 of 17
-Status: Ready to execute
+Status: Phase complete — ready for verification
 Last activity: 2026-12-10 — Phase 3 execution started
 
 Progress: [████░░░░░░] 40%
@@ -90,6 +90,7 @@ Progress: [████░░░░░░] 40%
 | Phase 3 P15 | 1 session | 2 tasks | 9 files |
 | Phase 03 P10 | 35min | 2 tasks | 13 files |
 | Phase 03 P16 | 1 session | 2 tasks | 13 files |
+| Phase 03 P17 | 75min | 3 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -164,6 +165,7 @@ Recent decisions affecting current work:
 - [Phase 03]: 03-10: tel: and mailto: links are built from cleaned phone and e-mail values (T-03-55)
 - [Phase 03]: 03-16: Log in now and Back to log in use router.dismissTo; Apply again and the unknown-token restart use router.replace; clearRequest removes the token and the saved form
 - [Phase 03]: 03-16: the offline banner frame is mounted once in the root layout; the signed-out recovery loop starts there, the member loop stays in (app)/_layout
+- [Phase 03]: 03-17: expo-notifications is loaded through one replaceable lazy loader after the Expo Go and device guards (Jest cannot run native import()); eas-cli 27.11.0 recorded as owner-run npx only
 
 ### Pending Todos
 
@@ -188,6 +190,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-10T09:32:08.111Z
-Stopped at: Completed 03-16-PLAN.md
+Last session: 2026-12-10T10:02:49.776Z
+Stopped at: Completed 03-17-PLAN.md
 Resume file: None
