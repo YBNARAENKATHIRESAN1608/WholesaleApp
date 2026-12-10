@@ -14,12 +14,12 @@ const TAB_BAR_HEIGHT = 64;
 
 type IconName = React.ComponentProps<typeof Ionicons>["name"];
 
-// Home is the first tab and the initial route ("/"). Cart is third; plan 03-15 inserts Orders
-// before Account.
+// Home is the first tab and the initial route ("/"). Cart is third, Orders fourth, Account last.
 const TABS: { name: string; title: string; icon: IconName; iconActive: IconName }[] = [
   { name: "index", title: "Home", icon: "home-outline", iconActive: "home" },
   { name: "categories", title: "Browse", icon: "grid-outline", iconActive: "grid" },
   { name: "cart", title: "Cart", icon: "cart-outline", iconActive: "cart" },
+  { name: "orders", title: "Orders", icon: "receipt-outline", iconActive: "receipt" },
   { name: "account", title: "Account", icon: "person-outline", iconActive: "person" },
 ];
 

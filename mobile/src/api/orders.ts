@@ -2,9 +2,9 @@
 // notes, plus one Idempotency-Key per checkout visit: the server prices everything itself and, when
 // the same key arrives again, answers with the order it already made (SEC-04, T-03-72, T-03-73).
 // Money arrives as strings and is shown as it is.
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { apiJson } from "../lib/api";
+import { ApiError, apiJson } from "../lib/api";
 import { cartKey, type CartOut } from "./cart";
 
 export interface OrderItem {
@@ -44,7 +44,28 @@ export interface OrderOut {
   items: OrderItem[];
 }
 
+/** One row of "My orders" (GET /orders). */
+export interface OrderSummary {
+  id: string;
+  order_no: string;
+  status: string;
+  payment_status: string;
+  total: string;
+  item_count: number;
+  placed_at: string;
+}
+
+export interface OrderPage {
+  items: OrderSummary[];
+  page: number;
+  page_size: number;
+  total: number;
+}
+
+export const ORDERS_PAGE_SIZE = 20;
+
 export const ordersKey = ["orders"] as const;
+export const ordersListKey = ["orders", "list"] as const;
 export const orderKey = (id: string) => ["orders", id] as const;
 
 export const EMPTY_CART: CartOut = {
@@ -90,5 +111,17 @@ export function useOrder(id: string | undefined) {
     queryKey: orderKey(id ?? ""),
     queryFn: () => apiJson<OrderOut>(`/orders/${encodeURIComponent(id ?? "")}`),
     enabled: Boolean(id),
+    // A 404 (unknown id, or another member's order) is the answer; asking again changes nothing.
+    retry: (failures, error) => !(error instanceof ApiError && error.status === 404) && failures < 1,
+  });
+}
+
+/** GET /orders, newest first, 20 per page (ORD-02). */
+export function useOrders() {
+  return useInfiniteQuery({
+    queryKey: ordersListKey,
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) => apiJson<OrderPage>(`/orders?page=${pageParam}&page_size=${ORDERS_PAGE_SIZE}`),
+    getNextPageParam: (last) => (last.page * last.page_size < last.total ? last.page + 1 : undefined),
   });
 }
