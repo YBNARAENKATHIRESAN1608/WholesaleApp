@@ -7,15 +7,18 @@ before any handler. The admin panel keeps no transition table of its own: it sho
 
 from __future__ import annotations
 
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
 from app.core.auth import require_admin
 from app.core.db import get_db
+from app.core.pagination import Page, PageParams, page_params
 from app.routers.orders import OrderOut
 from app.services import orders
 from app.services.profiles import Principal
@@ -43,6 +46,62 @@ class OrderMemberOut(BaseModel):
 class AdminOrderOut(OrderOut):
     member: OrderMemberOut
     allowed_next: list[str]
+
+
+class AdminOrderRow(BaseModel):
+    id: UUID
+    order_no: str
+    status: str
+    payment_method: str
+    payment_status: str
+    total: Decimal
+    item_count: int
+    placed_at: datetime
+    member_id: UUID
+    username: str
+    business_name: str | None
+
+
+class CountersOut(BaseModel):
+    placed_orders: int
+    pending_requests: int
+
+
+def order_filters(
+    status: OrderStatus | None = None,
+    member_id: UUID | None = None,
+    q: str | None = Query(None, max_length=64),
+    placed_from: date | None = None,
+    placed_to: date | None = None,
+    sort: str = "-placed_at",
+) -> orders.OrderFilters:
+    """The filters of the list (and, later, the CSV export), read from the query string."""
+    return orders.OrderFilters(
+        status=status,
+        member_id=member_id,
+        q=q,
+        placed_from=placed_from,
+        placed_to=placed_to,
+        sort=sort,
+    )
+
+
+@router.get("/orders", response_model=Page[AdminOrderRow])
+def list_orders(
+    filters: orders.OrderFilters = Depends(order_filters),
+    params: PageParams = Depends(page_params),
+    _principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> Page[AdminOrderRow]:
+    return orders.list_orders_admin(db, filters, params)
+
+
+@router.get("/counters", response_model=CountersOut)
+def read_counters(
+    _principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> CountersOut:
+    return CountersOut(**orders.counters(db))
 
 
 @router.get("/orders/{order_id}", response_model=AdminOrderOut)

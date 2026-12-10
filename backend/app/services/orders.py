@@ -10,21 +10,31 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import Select, delete, func, or_, select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
-from app.core.pagination import Page, PageParams, paginate
+from app.core.pagination import Page, PageParams, like_escape, paginate, parse_sort
 from app.models import Cart, CartItem, Order, OrderItem, Product, Profile, StockMovement
+from app.models.profile import AccountRequest
 from app.services import audit, cart, catalogue, money, numbering, order_states
 from app.services.catalogue import now_utc
 from app.services.profiles import Principal
 
+IST = timezone(timedelta(hours=5, minutes=30))  # India has no daylight saving
+MAX_SEARCH_LENGTH = 64
+ADMIN_SORTS = {
+    "placed_at": Order.placed_at,
+    "total": Order.total,
+    "order_no": Order.order_no,
+}
 LOCK_TIMEOUT = "5s"
 LOCK_NOT_AVAILABLE = "55P03"  # Postgres: lock_not_available (lock_timeout reached)
 IDEMPOTENCY_KEY_RE = re.compile(r"^[A-Za-z0-9-]{8,64}$")
@@ -474,3 +484,95 @@ def _transition_order(db: Session, actor_id: UUID, order_id: UUID, target: str) 
     db.commit()
     db.refresh(order)
     return order
+
+
+# ---- admin: list, filters and counters (ORD-05, NTF-02) ------------------------------------------
+
+
+@dataclass(frozen=True)
+class OrderFilters:
+    """The admin Orders filters. The list and the CSV export read them the same way (D-15)."""
+
+    status: str | None = None
+    member_id: UUID | None = None
+    q: str | None = None
+    placed_from: date | None = None
+    placed_to: date | None = None
+    sort: str = "-placed_at"
+
+
+def _ist_day_start(day: date) -> datetime:
+    return datetime.combine(day, time.min, tzinfo=IST)
+
+
+def admin_orders_statement(filters: OrderFilters) -> Select:
+    """Every order with its member's names and line count, filtered and sorted (no paging)."""
+    if (
+        filters.placed_from is not None
+        and filters.placed_to is not None
+        and filters.placed_to < filters.placed_from
+    ):
+        raise ApiError(422, "The end date is before the start date", "invalid_date_range")
+
+    item_count = (
+        select(func.count())
+        .where(OrderItem.order_id == Order.id)
+        .correlate(Order)
+        .scalar_subquery()
+    )
+    stmt = select(
+        Order, Profile.username, Profile.business_name, item_count.label("item_count")
+    ).join(Profile, Profile.id == Order.member_id)
+
+    if filters.status is not None:
+        stmt = stmt.where(Order.status == filters.status)
+    if filters.member_id is not None:
+        stmt = stmt.where(Order.member_id == filters.member_id)
+    term = (filters.q or "").strip()[:MAX_SEARCH_LENGTH]
+    if term:
+        pattern = f"%{like_escape(term)}%"
+        stmt = stmt.where(
+            or_(
+                Order.order_no.ilike(pattern, escape="\\"),
+                Profile.username.ilike(pattern, escape="\\"),
+                Profile.business_name.ilike(pattern, escape="\\"),
+            )
+        )
+    # India dates: [from 00:00 IST, to + 1 day 00:00 IST), whatever the server's own zone is.
+    if filters.placed_from is not None:
+        stmt = stmt.where(Order.placed_at >= _ist_day_start(filters.placed_from))
+    if filters.placed_to is not None:
+        stmt = stmt.where(Order.placed_at < _ist_day_start(filters.placed_to + timedelta(days=1)))
+    return stmt.order_by(
+        *parse_sort(filters.sort, ADMIN_SORTS, "-placed_at", tiebreaker=Order.id)
+    )
+
+
+def _admin_row(row: Any) -> dict[str, Any]:
+    order, username, business_name, count = row[0], row[1], row[2], row[3]
+    return {
+        "id": order.id,
+        "order_no": order.order_no,
+        "status": order.status,
+        "payment_method": order.payment_method,
+        "payment_status": order.payment_status,
+        "total": order.total,
+        "item_count": count,
+        "placed_at": order.placed_at,
+        "member_id": order.member_id,
+        "username": username,
+        "business_name": business_name,
+    }
+
+
+def list_orders_admin(db: Session, filters: OrderFilters, params: PageParams) -> Page:
+    return paginate(db, admin_orders_statement(filters), params, _admin_row)
+
+
+def counters(db: Session) -> dict[str, int]:
+    """The two sidebar badges: orders waiting to be confirmed, account requests waiting."""
+    placed = db.scalar(select(func.count()).select_from(Order).where(Order.status == "placed"))
+    pending = db.scalar(
+        select(func.count()).select_from(AccountRequest).where(AccountRequest.status == "pending")
+    )
+    return {"placed_orders": placed or 0, "pending_requests": pending or 0}
