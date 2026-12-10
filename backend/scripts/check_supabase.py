@@ -22,6 +22,8 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import httpx  # noqa: E402
+from alembic.config import Config  # noqa: E402
+from alembic.script import ScriptDirectory  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 from sqlalchemy.pool import NullPool  # noqa: E402
 
@@ -49,6 +51,69 @@ PLATFORM_DEFAULT_ACL_GRANTORS = ("supabase_admin",)
 
 class CheckFailed(Exception):
     """A check failed; the message is safe to print."""
+
+
+def pending_tables(script_dir: ScriptDirectory, live_rev: str | None, head: str) -> tuple[str, ...]:
+    """Tables declared (``NEW_TABLES``) by revisions newer than the live one, up to ``head``.
+
+    Empty when the live schema is at head. A live revision this code does not know (or none at
+    all) is a failure: the check cannot say which tables should exist.
+    """
+    known = {revision.revision for revision in script_dir.walk_revisions()}
+    if live_rev is None or live_rev not in known:
+        raise CheckFailed(f"live revision {live_rev} is not in this code's history")
+    if live_rev == head:
+        return ()
+    pending: list[str] = []
+    for revision in reversed(list(script_dir.iterate_revisions(head, live_rev))):
+        if revision.revision == live_rev:
+            continue
+        pending.extend(getattr(revision.module, "NEW_TABLES", ()))
+    return tuple(pending)
+
+
+def compare_tables(
+    model_tables: set[str],
+    present: set[str],
+    live_rev: str | None,
+    head: str,
+    pending: tuple[str, ...],
+) -> tuple[str | None, str | None]:
+    """Judge the live tables against the live revision: ``(fail reason, info line)``.
+
+    While the live schema is behind head, only tables that a not-yet-applied revision declares are
+    allowed to be missing, and that is always reported as an INFO line. At head nothing is exempt.
+    """
+    missing = sorted(set(model_tables) - set(present))
+    unexpected = [name for name in missing if live_rev == head or name not in pending]
+    fail = ("missing tables: " + ", ".join(unexpected)) if unexpected else None
+    info = None
+    if live_rev != head:
+        info = (
+            f"live schema at {live_rev}, code head {head}: upgrade pending "
+            f"(tables waiting: {', '.join(pending)})"
+        )
+    return fail, info
+
+
+def seed_problems(
+    products: int, profiles: dict[str, tuple[str, bool]]
+) -> tuple[str | None, str | None]:
+    """Judge the seed data: ``(fail reason, info line)``.
+
+    ``profiles`` maps username to ``(role, must_change_password)``. ramesh may have set their own
+    password (the phone test does that), so that is an INFO line, not a failure.
+    """
+    if products < 16:
+        return f"only {products} products (expected at least 16)", None
+    ramesh = profiles.get("ramesh")
+    if ramesh is None or ramesh[0] != "member":
+        return "member ramesh is missing or is not a member", None
+    admin = profiles.get("admin")
+    if admin is None or admin[0] != "admin":
+        return "admin profile is missing", None
+    info = "ramesh has set their own password" if ramesh[1] is False else None
+    return None, info
 
 
 def _key_headers(key: str) -> dict[str, str]:
@@ -79,6 +144,10 @@ class Checker:
             self._report(name, f"unexpected {type(exc).__name__}")
         else:
             print(f"PASS {name}")
+
+    def info(self, name: str, message: str) -> None:
+        """A note that does not fail the check."""
+        print(f"INFO {name}: {message}")
 
     def _report(self, name: str, reason: str) -> None:
         self.failed = True
@@ -358,14 +427,25 @@ class Checker:
                         text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
                     )
                 }
+                live_rev = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
                 conn.rollback()
         finally:
             engine.dispose()
         if problems:
             raise CheckFailed(f"{len(problems)} lock-down problems: " + "; ".join(problems[:5]))
-        missing = sorted(set(Base.metadata.tables) - present)
-        if missing:
-            raise CheckFailed("missing tables: " + ", ".join(missing))
+        script_dir = ScriptDirectory.from_config(Config(str(BACKEND_DIR / "alembic.ini")))
+        head = script_dir.get_current_head()
+        fail, info = compare_tables(
+            set(Base.metadata.tables),
+            present,
+            live_rev,
+            head,
+            pending_tables(script_dir, live_rev, head),
+        )
+        if info:
+            self.info("db_lockdown", info)
+        if fail:
+            raise CheckFailed(fail)
 
     def seed_present(self) -> None:
         if not self.settings.DATABASE_URL:
@@ -383,14 +463,11 @@ class Checker:
                 conn.rollback()
         finally:
             engine.dispose()
-        if products < 16:
-            raise CheckFailed(f"only {products} products (expected at least 16)")
-        ramesh = profiles.get("ramesh")
-        if ramesh is None or ramesh[0] != "member" or ramesh[1] is not True:
-            raise CheckFailed("member ramesh is missing or has already changed the password")
-        admin = profiles.get("admin")
-        if admin is None or admin[0] != "admin":
-            raise CheckFailed("admin profile is missing")
+        fail, info = seed_problems(products, profiles)
+        if info:
+            self.info("seed_present", info)
+        if fail:
+            raise CheckFailed(fail)
 
 
 def main() -> int:

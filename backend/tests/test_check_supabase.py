@@ -9,6 +9,8 @@ from pathlib import Path
 
 import httpx
 import pytest
+from alembic.config import Config
+from alembic.script import ScriptDirectory
 
 BASE = "https://abcdefgh.supabase.co"
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "check_supabase.py"
@@ -236,3 +238,87 @@ def test_main_runs_the_ban_check_between_real_token_and_the_cleanup(script):
         < source.index('"ban_and_global_signout"')
         < source.index('"smoke_users_cleaned"')
     )
+
+
+# ---- the live table check follows the live revision -------------------------------------------
+
+MODEL_TABLES = {"profiles", "products", "account_requests", "number_counters"}
+PENDING = ("account_requests", "number_counters")
+
+
+@pytest.fixture(scope="module")
+def script_dir():
+    return ScriptDirectory.from_config(
+        Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    )
+
+
+def test_pending_tables_are_the_new_tables_of_newer_revisions(script, script_dir):
+    assert script.pending_tables(script_dir, "0003", "0004") == PENDING
+    assert script.pending_tables(script_dir, "0002", "0004") == PENDING
+    assert script.pending_tables(script_dir, "0004", "0004") == ()
+
+
+@pytest.mark.parametrize("live", ["9999", None])
+def test_a_live_revision_outside_this_history_fails(script, script_dir, live):
+    with pytest.raises(script.CheckFailed, match="not in this code's history"):
+        script.pending_tables(script_dir, live, "0004")
+
+
+def test_a_missing_table_at_head_fails_and_names_it(script):
+    present = MODEL_TABLES - {"number_counters"}
+    fail, info = script.compare_tables(MODEL_TABLES, present, "0004", "0004", ())
+    assert fail == "missing tables: number_counters"
+    assert info is None
+    # At head nothing is exempt, even a table some old revision declared.
+    fail, _ = script.compare_tables(MODEL_TABLES, present, "0004", "0004", PENDING)
+    assert fail == "missing tables: number_counters"
+
+
+def test_pending_tables_are_info_not_failure_behind_head(script):
+    present = MODEL_TABLES - set(PENDING)
+    fail, info = script.compare_tables(MODEL_TABLES, present, "0003", "0004", PENDING)
+    assert fail is None
+    assert "upgrade pending" in info
+    assert "live schema at 0003, code head 0004" in info
+    assert "account_requests, number_counters" in info
+
+
+def test_a_table_no_pending_revision_declares_still_fails_behind_head(script):
+    present = MODEL_TABLES - set(PENDING) - {"products"}
+    fail, info = script.compare_tables(MODEL_TABLES, present, "0003", "0004", PENDING)
+    assert fail == "missing tables: products"
+    assert "upgrade pending" in info
+
+
+def test_everything_present_behind_head_only_notes_the_pending_upgrade(script):
+    fail, info = script.compare_tables(MODEL_TABLES, MODEL_TABLES, "0003", "0004", PENDING)
+    assert fail is None
+    assert "upgrade pending" in info
+    fail, info = script.compare_tables(MODEL_TABLES, MODEL_TABLES, "0004", "0004", ())
+    assert (fail, info) == (None, None)
+
+
+# ---- the seed check lets ramesh have set their own password -----------------------------------
+
+
+def test_seed_passes_with_a_note_when_ramesh_changed_the_password(script):
+    profiles = {"ramesh": ("member", False), "admin": ("admin", False)}
+    assert script.seed_problems(16, profiles) == (None, "ramesh has set their own password")
+
+
+def test_seed_passes_quietly_while_ramesh_has_the_temporary_password(script):
+    profiles = {"ramesh": ("member", True), "admin": ("admin", False)}
+    assert script.seed_problems(16, profiles) == (None, None)
+
+
+def test_seed_fails_when_ramesh_admin_or_products_are_missing(script):
+    ok = {"ramesh": ("member", True), "admin": ("admin", False)}
+    fail, _ = script.seed_problems(16, {"admin": ("admin", False)})
+    assert "ramesh" in fail
+    fail, _ = script.seed_problems(16, {**ok, "ramesh": ("admin", True)})
+    assert "ramesh" in fail
+    fail, _ = script.seed_problems(16, {"ramesh": ("member", True)})
+    assert "admin" in fail
+    fail, _ = script.seed_problems(15, ok)
+    assert "15 products" in fail
