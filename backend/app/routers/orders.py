@@ -23,7 +23,7 @@ from app.core.errors import ApiError
 from app.core.pagination import Page, PageParams, member_page_params
 from app.models import BusinessSettings, Order, Profile
 from app.services import orders
-from app.services.notifications import NewOrderEvent
+from app.services.notifications import NewOrderEvent, run_safely
 from app.services.profiles import Principal
 
 logger = logging.getLogger(__name__)
@@ -110,7 +110,7 @@ def _queue_order_alert(
             total=f"{order.total:.2f}",
             alert_email=alert_email,
         )
-        background_tasks.add_task(request.app.state.notifier.order_placed, event)
+        background_tasks.add_task(run_safely, request.app.state.notifier.order_placed, event)
     except Exception as exc:  # noqa: BLE001 - the order is already committed
         logger.warning("order alert not queued: %s", type(exc).__name__)
 

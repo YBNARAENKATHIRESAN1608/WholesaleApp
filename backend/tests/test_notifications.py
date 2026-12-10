@@ -6,14 +6,17 @@ the SMTP class is replaced by a fake and the Expo service by ``httpx.MockTranspo
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import logging
 import smtplib
 import uuid
 from decimal import Decimal
+from pathlib import Path
 
 import httpx
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
@@ -34,6 +37,12 @@ from app.services.notifications import (
 from tests.fakes import RecordingNotifier
 
 OWNER_EMAIL = "owner@example.com"
+
+_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "send_test_email.py"
+_spec = importlib.util.spec_from_file_location("send_test_email", _SCRIPT)
+assert _spec is not None and _spec.loader is not None
+send_test_email = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(send_test_email)
 
 
 class FakeSMTP:
@@ -572,3 +581,152 @@ def test_push_logs_never_hold_a_token(caplog):
     )
 
     assert TOKEN_A not in caplog.text and TOKEN_B not in caplog.text
+
+
+# ---- failure isolation, log hygiene, owner script, settings (D-11, D-12) -----------------------
+
+
+@pytest.mark.db
+def test_a_broken_notifier_cannot_fail_or_undo_an_order(
+    db_client, db_app, db_session, headers, tea
+):
+    from app.models import Order
+
+    set_alert_email(db_session, OWNER_EMAIL)
+    db_app.state.notifier = RecordingNotifier(fail=True)
+    put_cart(db_client, headers, tea, 24)
+
+    response = db_client.post("/orders", json={}, headers=headers)
+
+    assert response.status_code == 201, response.text
+    assert db_session.scalar(select(Order.id).where(Order.order_no == response.json()["order_no"]))
+
+
+@pytest.mark.db
+def test_a_broken_notifier_cannot_fail_or_undo_a_status_change(
+    db_client, db_app, admin_headers, member, make_order, tea
+):
+    db_app.state.notifier = RecordingNotifier(fail=True)
+    order = make_order(member, [(tea, 24)])
+
+    response = set_status(db_client, admin_headers, order, "confirmed")
+
+    assert response.status_code == 200 and response.json()["status"] == "confirmed"
+
+
+def test_an_smtp_failure_escapes_nothing_and_logs_only_the_class(
+    fake_smtp, smtp_settings, caplog
+):
+    caplog.set_level(logging.DEBUG)
+    fake_smtp.fail_with = smtplib.SMTPAuthenticationError(535, b"bad credentials for owner")
+
+    Notifier(SmtpEmailSender(smtp_settings)).order_placed(EVENT)
+
+    assert "SMTPAuthenticationError" in caplog.text
+    for secret in (OWNER_EMAIL, "New order", "Ramesh", "4914", "bad credentials", "mailer-secret"):
+        assert secret not in caplog.text
+    assert fake_smtp.instances[0].closed
+
+
+def test_a_smtp_connection_error_escapes_nothing(monkeypatch, smtp_settings, caplog):
+    caplog.set_level(logging.DEBUG)
+
+    def refuse(*args, **kwargs):
+        raise ConnectionRefusedError("smtp.example.test:587")
+
+    monkeypatch.setattr(smtplib, "SMTP", refuse)
+
+    Notifier(SmtpEmailSender(smtp_settings)).order_placed(EVENT)
+
+    assert "ConnectionRefusedError" in caplog.text
+    assert "smtp.example.test" not in caplog.text
+
+
+def test_a_status_push_survives_every_kind_of_push_failure(caplog):
+    caplog.set_level(logging.DEBUG)
+    event = StatusEvent("i", "ORD/1", "confirmed", (TOKEN_A,))
+    for transport in (
+        httpx.MockTransport(lambda r: httpx.Response(500)),
+        httpx.MockTransport(lambda r: httpx.Response(200, text="not json")),
+        httpx.MockTransport(lambda r: httpx.Response(200, json={"data": "nope"})),
+    ):
+        _push_notifier(httpx.Client(transport=transport), []).order_status_changed(event)
+    assert TOKEN_A not in caplog.text
+
+
+def test_run_safely_swallows_whatever_a_task_raises(caplog):
+    from app.services.notifications import run_safely
+
+    caplog.set_level(logging.DEBUG)
+
+    def boom(value):
+        raise KeyError(value)
+
+    run_safely(boom, "secret-looking-value")
+
+    assert "KeyError" in caplog.text and "secret-looking-value" not in caplog.text
+
+
+def test_the_owner_script_says_so_when_smtp_is_not_set_up(make_settings, capsys):
+    code = send_test_email.main(["--to", OWNER_EMAIL], settings=make_settings())
+
+    assert code == 1
+    assert capsys.readouterr().out.strip() == (
+        "E-mail is not set up (SMTP settings are missing in backend/.env)."
+    )
+
+
+def test_the_owner_script_sends_one_message_and_prints_no_secret(
+    fake_smtp, smtp_settings, capsys
+):
+    code = send_test_email.main(["--to", OWNER_EMAIL], settings=smtp_settings)
+
+    out = capsys.readouterr().out
+    assert code == 0 and out.strip() == "Test e-mail sent."
+    (connection,) = fake_smtp.instances
+    (message,) = connection.messages
+    assert message["Subject"] == "Wholesale test e-mail" and message["To"] == OWNER_EMAIL
+    for secret in ("mailer-account", "mailer-secret-value", "smtp.example.test", OWNER_EMAIL):
+        assert secret not in out
+
+
+def test_the_owner_script_reports_a_failure_by_class_only(fake_smtp, smtp_settings, capsys):
+    fake_smtp.fail_with = smtplib.SMTPAuthenticationError(535, b"bad credentials for owner")
+
+    code = send_test_email.main(["--to", OWNER_EMAIL], settings=smtp_settings)
+
+    out = capsys.readouterr().out
+    assert code == 1 and out.strip() == "Sending failed (SMTPAuthenticationError)."
+    assert "bad credentials" not in out
+
+
+def test_the_owner_script_needs_an_address(smtp_settings):
+    with pytest.raises(SystemExit):
+        send_test_email.main([], settings=smtp_settings)
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"SMTP_PORT": 0},
+        {"SMTP_PORT": 70000},
+        {"SMTP_SECURITY": "plain"},
+        {"EXPO_PUSH_URL": "http://exp.host/--/api/v2/push/send"},
+        {"SMTP_FROM": "not-an-email"},
+    ],
+)
+def test_bad_notification_settings_are_refused(make_settings, overrides):
+    with pytest.raises(ValidationError):
+        make_settings(**overrides)
+
+
+@pytest.mark.parametrize("value", ["not-an-email", "a@b", "two words@example.com"])
+def test_a_bad_from_address_is_refused_and_never_echoed(make_settings, value):
+    with pytest.raises(ValidationError) as caught:
+        make_settings(SMTP_FROM=value)
+    assert value not in str(caught.value)
+
+
+def test_the_smtp_password_is_a_secret_in_the_settings_repr(smtp_settings):
+    assert "mailer-secret-value" not in repr(smtp_settings)
+    assert smtp_settings.smtp_configured is True

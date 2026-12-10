@@ -24,7 +24,7 @@ from app.core.pagination import Page, PageParams, page_params
 from app.models import DeviceToken
 from app.routers.orders import OrderOut
 from app.services import orders, orders_csv
-from app.services.notifications import StatusEvent
+from app.services.notifications import StatusEvent, run_safely
 from app.services.profiles import Principal
 
 logger = logging.getLogger(__name__)
@@ -162,7 +162,9 @@ def set_order_status(
         event = StatusEvent(
             order_id=str(order.id), order_no=order.order_no, status=order.status, tokens=tokens
         )
-        background_tasks.add_task(request.app.state.notifier.order_status_changed, event)
+        background_tasks.add_task(
+            run_safely, request.app.state.notifier.order_status_changed, event
+        )
     except Exception as exc:  # noqa: BLE001 - the status change is already saved
         logger.warning("status push not queued: %s", type(exc).__name__)
     return out

@@ -258,11 +258,26 @@ class Notifier:
             logger.warning("approval e-mail failed: %s", type(exc).__name__)
 
 
+def run_safely(task: Callable[..., None], *args: Any) -> None:
+    """Run a notification task and swallow anything it raises (logs the class name only).
+
+    The real ``Notifier`` already never raises; this is the second line of defence so that any
+    other notifier, or a future bug, still cannot turn a finished order into an error.
+    """
+    try:
+        task(*args)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("notification task failed: %s", type(exc).__name__)
+
+
+def build_email_sender(settings: Settings) -> EmailSender:
+    """SMTP when all four SMTP settings are present, otherwise the content-free no-op."""
+    return SmtpEmailSender(settings) if settings.smtp_configured else NoopEmailSender()
+
+
 def build_notifier(settings: Settings, sessionmaker_: sessionmaker | None) -> Notifier:
     """The real notifier: SMTP when it is configured, otherwise the content-free no-op."""
-    email: EmailSender = NoopEmailSender()
-    if settings.smtp_configured:
-        email = SmtpEmailSender(settings)
+    email = build_email_sender(settings)
     push = ExpoPushSender(httpx.Client(timeout=PUSH_TIMEOUT_SECONDS), settings.EXPO_PUSH_URL)
 
     def remove_tokens(tokens: Sequence[str]) -> None:
@@ -286,8 +301,10 @@ __all__ = [
     "NoopEmailSender",
     "Notifier",
     "PushSender",
+    "run_safely",
     "SmtpEmailSender",
     "StatusEvent",
+    "build_email_sender",
     "build_notifier",
     "clean_subject",
 ]
