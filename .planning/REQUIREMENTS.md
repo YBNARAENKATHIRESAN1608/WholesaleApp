@@ -48,21 +48,21 @@
 
 - [x] **STK-01**: Admin can set each product's stock quantity, and every change is recorded as a stock movement.
 - [x] **STK-02**: A member sees "out of stock" and cannot add or order more than the available stock.
-- [ ] **STK-03**: Placing an order reserves (decrements) stock atomically under a row lock, so two members can't both buy the last units. Cancelling an order restores the stock.
+- [x] **STK-03**: Placing an order reserves (decrements) stock atomically under a row lock, so two members can't both buy the last units. Cancelling an order restores the stock.
 
 ### Cart & Checkout
 
 - [x] **CART-01**: A member can add a product to a server-side cart. The quantity must be at least the MOQ and in multiples of the quantity step.
 - [x] **CART-02**: A member can change quantities, remove items and clear the cart. The cart survives logout and reinstall.
 - [x] **CART-03**: The cart and checkout show server-calculated subtotal, GST and total. Example: 24 Premium Tea + 24 Basmati Rice = ₹4,680 + ₹234 GST = ₹4,914.
-- [ ] **CART-04**: At checkout a member confirms the delivery address (pre-filled from the profile, editable per order) and can add notes.
+- [x] **CART-04**: At checkout a member confirms the delivery address (pre-filled from the profile, editable per order) and can add notes.
 
 ### Orders
 
-- [ ] **ORD-01**: Placing an order re-validates active status, price, MOQ, step and stock on the server, then stores a snapshot of product names, prices and the address.
-- [ ] **ORD-02**: A member can see their order history and order details with status and payment status.
-- [ ] **ORD-03**: A member can cancel an order while it is still `placed`.
-- [ ] **ORD-04**: A member can reorder: the items of a past order are copied into the cart.
+- [x] **ORD-01**: Placing an order re-validates active status, price, MOQ, step and stock on the server, then stores a snapshot of product names, prices and the address.
+- [x] **ORD-02**: A member can see their order history and order details with status and payment status.
+- [x] **ORD-03**: A member can cancel an order while it is still `placed`.
+- [x] **ORD-04**: A member can reorder: the items of a past order are copied into the cart.
 - [ ] **ORD-05**: Admin can list all orders, filter them by status, member and date, open the details, and export them to CSV.
 - [ ] **ORD-06**: Admin can move an order through `placed → confirmed → packed → dispatched → delivered`, or to `cancelled`. Only valid transitions are allowed.
 
@@ -176,16 +176,16 @@
 | CAT-07 | Phase 2 | Complete |
 | STK-01 | Phase 2 | Complete |
 | STK-02 | Phase 3 | Complete |
-| STK-03 | Phase 3 | Pending |
+| STK-03 | Phase 3 | Complete |
 | CART-01 | Phase 3 | Complete |
 | CART-02 | Phase 3 | Complete |
 | CART-03 | Phase 3 | Complete |
-| CART-04 | Phase 3 | Pending |
+| CART-04 | Phase 3 | Complete |
 | AUTH-08 | Phase 3 | Pending |
-| ORD-01 | Phase 3 | Pending |
-| ORD-02 | Phase 3 | Pending |
-| ORD-03 | Phase 3 | Pending |
-| ORD-04 | Phase 3 | Pending |
+| ORD-01 | Phase 3 | Complete |
+| ORD-02 | Phase 3 | Complete |
+| ORD-03 | Phase 3 | Complete |
+| ORD-04 | Phase 3 | Complete |
 | ORD-05 | Phase 3 | Pending |
 | ORD-06 | Phase 3 | Pending |
 | PAY-01 | Phase 4 | Pending |

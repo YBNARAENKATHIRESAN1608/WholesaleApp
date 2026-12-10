@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 3
 current_phase_name: Member App, Cart, Checkout & Orders
 status: executing
-stopped_at: Completed 03-08-PLAN.md
-last_updated: "2026-12-10T01:34:32.158Z"
+stopped_at: Completed 03-02-PLAN.md
+last_updated: "2026-12-10T02:05:05.660Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 3 execution started
-state_head: f4382334b7970af9105229983ab6d9902dac23b3
+state_head: 8d6482b36bc6826dda3f219fbd3f7df81a7c4938
 progress:
   total_phases: 5
   completed_phases: 2
   total_plans: 34
-  completed_plans: 19
+  completed_plans: 20
   percent: 40
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-08)
 ## Current Position
 
 Phase: 3 (Member App, Cart, Checkout & Orders) — EXECUTING
-Plan: 3 of 17
+Plan: 4 of 17
 Status: Ready to execute
 Last activity: 2026-12-10 — Phase 3 execution started
 
@@ -76,6 +76,7 @@ Progress: [████░░░░░░] 40%
 | Phase 02 P14 | 16 min | 2 tasks | 11 files |
 | Phase 3 P01 | 55min | 3 tasks | 14 files |
 | Phase 3 P08 | 15min | 2 tasks | 5 files |
+| Phase 03 P02 | 30min | 3 tasks | 12 files |
 
 ## Accumulated Context
 
@@ -126,6 +127,8 @@ Recent decisions affecting current work:
 - [Phase 3]: 03-01: Cart GST is rounded half-up per line; totals are sums of line values (D-05)
 - [Phase 3]: 03-01: Hidden products stay in the cart as unavailable lines; out_of_stock lines do not also report insufficient_stock
 - [Phase 3]: 03-08: Settings keeps owner-accepted GSTIN wording; only the Members form adopts UI-SPEC B5
+- [Phase 03]: 03-02: a failing cart line reports one reason in the cart's own order; placement locks cart row, products by id, then the counter row
+- [Phase 03]: 03-02: GET /home reuses the GET /categories function; make_order stages orders without touching stock or cart
 
 ### Pending Todos
 
@@ -150,6 +153,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-10T01:34:31.316Z
-Stopped at: Completed 03-08-PLAN.md
+Last session: 2026-12-10T02:05:04.699Z
+Stopped at: Completed 03-02-PLAN.md
 Resume file: None
