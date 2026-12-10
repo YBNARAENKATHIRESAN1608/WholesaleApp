@@ -14,7 +14,9 @@ import hashlib
 import hmac
 import logging
 import secrets
+from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
 from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
@@ -167,3 +169,57 @@ def request_status(db: Session, token: str) -> tuple[str, str | None]:
     if row is None or not hmac.compare_digest(row.token_hash, digest):
         raise _invalid_token()
     return row.status, (row.reject_reason if row.status == "rejected" else None)
+
+
+# ---- admin decisions (D-13, D-14) ------------------------------------------------------------
+
+
+def get_request(db: Session, request_id: UUID) -> AccountRequest:
+    row = db.get(AccountRequest, request_id)
+    if row is None:
+        raise ApiError(404, "Account request not found", "not_found")
+    return row
+
+
+def _lock_pending(db: Session, request_id: UUID) -> AccountRequest:
+    """Lock the request row, so two admins deciding at once are serialised, and require pending."""
+    stmt = (
+        select(AccountRequest)
+        .where(AccountRequest.id == request_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    row = db.scalars(stmt).one_or_none()
+    if row is None:
+        raise ApiError(404, "Account request not found", "not_found")
+    if row.status != "pending":
+        raise ApiError(409, "This request has already been decided", "not_pending")
+    return row
+
+
+def approve_request(
+    db: Session, actor_id: UUID, auth_admin: AuthAdmin, request_id: UUID
+) -> AccountRequest:
+    """Lift the Supabase ban first (a failure changes nothing), then activate and record it."""
+    row = _lock_pending(db, request_id)
+    profile = (
+        db.get(Profile, row.user_id, with_for_update=True) if row.user_id is not None else None
+    )
+    if profile is None:
+        raise ApiError(409, "The account for this request no longer exists", "profile_missing")
+    try:
+        auth_admin.set_banned(profile.id, False)
+    except AuthAdminError:
+        raise ApiError(502, "Account service unavailable", "auth_unavailable") from None
+    profile.is_active = True
+    row.status = "approved"
+    row.decided_by = actor_id
+    row.decided_at = datetime.now(UTC)
+    audit.record(
+        db, actor_id, "account_request.approve", "account_request", str(row.id),
+        {"username": row.username},
+    )
+    db.commit()
+    db.refresh(row)
+    logger.info("Account request %s approved by %s", row.id, actor_id)
+    return row

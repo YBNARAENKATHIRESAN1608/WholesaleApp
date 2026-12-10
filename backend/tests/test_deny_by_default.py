@@ -284,6 +284,7 @@ def test_the_walkers_see_every_known_route(app):
         ("GET", "/home"),
         ("PUT", "/me/device"),
         ("GET", "/admin/orders"),
+        ("POST", "/admin/account-requests/{request_id}/approve"),
         ("POST", "/account-requests"),
         ("GET", "/account-requests/status"),
     }
