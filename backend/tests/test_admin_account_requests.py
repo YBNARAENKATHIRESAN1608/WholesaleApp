@@ -507,4 +507,7 @@ def test_the_not_pending_answer_has_a_plain_message(client, admin_headers, db_se
     again = approve(client, admin_headers, request_id)
 
     assert again.status_code == 409
-    assert again.json() == {"detail": "This request has already been decided", "code": "not_pending"}
+    assert again.json() == {
+        "detail": "This request has already been decided",
+        "code": "not_pending",
+    }
