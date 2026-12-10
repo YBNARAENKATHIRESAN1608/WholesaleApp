@@ -176,6 +176,8 @@ interface World {
   /** GET /cart and POST /orders wait for these before answering (loading and "placing" states). */
   cartGate: Promise<void> | null;
   postGate: Promise<void> | null;
+  /** DELETE /cart/items/{id} waits for this before answering (a removal still on its way). */
+  deleteGate: Promise<void> | null;
 }
 
 let world: World;
@@ -192,6 +194,7 @@ function resetWorld() {
     putError: null,
     cartGate: null,
     postGate: null,
+    deleteGate: null,
   };
 }
 
@@ -220,6 +223,7 @@ mockApiJson.mockImplementation(async (path: string, init?: RequestInit) => {
       if (existing) existing.quantity = quantity;
       else world.entries.push({ product: id === TEA.id ? TEA : RICE, quantity });
     } else if (method === "DELETE") {
+      if (world.deleteGate) await world.deleteGate;
       world.entries = world.entries.filter((entry) => entry.product.id !== id);
     }
     return cartOf(world.entries);
@@ -408,6 +412,32 @@ describe("Cart editing", () => {
     expect(putCalls()[0].path).toBe("/cart/items/tea-id");
     expect(putCalls()[0].body).toEqual({ quantity: 24 });
     expect(await screen.findByText("Premium Tea 250 g")).toBeTruthy();
+  });
+
+  it("Continue to checkout waits while a removal is still on its way (WR-01)", async () => {
+    let open: () => void = () => undefined;
+    world.deleteGate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    renderWithApp(<CartScreen />);
+    await screen.findByText("Premium Tea 250 g");
+    expect(screen.getByRole("button", { name: "Continue to checkout" }).props.accessibilityState.disabled).toBe(false);
+
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Remove Premium Tea 250 g from cart" }));
+    });
+    const next = screen.getByRole("button", { name: "Continue to checkout" });
+    expect(next.props.accessibilityState.disabled).toBe(true);
+    fireEvent.press(next);
+    expect(mockRouter.push).not.toHaveBeenCalled();
+
+    await act(async () => {
+      open();
+    });
+    expect(await screen.findByText("Removed Premium Tea 250 g.")).toBeTruthy();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Continue to checkout" }).props.accessibilityState.disabled).toBe(false),
+    );
   });
 
   it("has no clear-cart button", async () => {

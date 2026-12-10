@@ -15,12 +15,13 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import func, select, text, update
+from sqlalchemy import delete, func, select, text, update
 from sqlalchemy.orm import Session
 
 from app.core.db import make_engine
 from app.core.errors import ApiError
 from app.models import Cart, CartItem, Category, Order, Product, Profile, StockMovement
+from app.services import cart as cart_service
 from app.services import numbering, orders
 from app.services.profiles import Principal
 from tests import dbutil
@@ -224,6 +225,82 @@ def test_a_placement_waits_for_the_row_lock_then_rechecks_the_stock(race_engine)
 
     assert results["waiter"][:3] == ("error", 409, "cart_invalid"), results
     assert totals(race_engine, world) == (0, 0, 0)
+
+
+# ---- cart writes wait for a placement (WR-01) --------------------------------------------------
+
+
+def _backend_waits_on_a_cart_lock(engine) -> bool:
+    with engine.connect() as conn:
+        waiting = conn.execute(
+            text(
+                "SELECT count(*) FROM pg_stat_activity "
+                "WHERE datname = current_database() AND wait_event_type = 'Lock' "
+                "AND query ILIKE '%FROM carts%' AND query ILIKE '%FOR UPDATE%'"
+            )
+        ).scalar_one()
+        conn.rollback()
+        return waiting > 0
+
+
+def write_in_thread(engine, write, results: dict) -> None:
+    try:
+        with Session(engine, expire_on_commit=False) as db:
+            try:
+                write(db)
+                results["writer"] = ("ok",)
+            except ApiError as exc:
+                results["writer"] = ("error", exc.status_code, exc.code)
+    except Exception as exc:  # noqa: BLE001 - surfaced by the assertions, never swallowed
+        results["writer"] = ("crash", type(exc).__name__, str(exc)[:200])
+
+
+def test_a_cart_change_during_a_placement_waits_and_is_not_lost(race_engine):
+    world = seed_world(race_engine, members=1, stock=120)
+    member_id = world.member_ids[0]
+    holder = Session(race_engine)  # stands in for place_order between reading and deleting the lines
+    results: dict = {}
+    thread = threading.Thread(
+        target=write_in_thread,
+        args=(
+            race_engine,
+            lambda db: cart_service.set_quantity(db, member_id, world.product_id, 24),
+            results,
+        ),
+    )
+    try:
+        cart_row = holder.execute(
+            select(Cart).where(Cart.member_id == member_id).with_for_update()
+        ).scalar_one()
+        assert holder.scalars(
+            select(CartItem.quantity).where(CartItem.cart_id == cart_row.id)
+        ).all() == [12]
+        thread.start()
+
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline and not _backend_waits_on_a_cart_lock(race_engine):
+            time.sleep(POLL_STEP)  # a bounded poll, not a stand-in for synchronisation
+        assert _backend_waits_on_a_cart_lock(race_engine), "the cart write never waited"
+        assert thread.is_alive() and "writer" not in results  # it is really blocked
+
+        # The "placement" spends the cart it read and commits, as place_order's step 4 does.
+        holder.execute(delete(CartItem).where(CartItem.cart_id == cart_row.id))
+        holder.commit()
+        thread.join(JOIN_SECONDS)
+        assert not thread.is_alive(), "the cart write stayed blocked after the lock was released"
+    finally:
+        holder.close()
+        thread.join(JOIN_SECONDS)
+
+    assert results["writer"] == ("ok",), results
+    # The change made during the placement survives in the cart instead of being deleted with it.
+    with Session(race_engine) as db:
+        kept = db.execute(
+            select(CartItem.product_id, CartItem.quantity)
+            .join(Cart, Cart.id == CartItem.cart_id)
+            .where(Cart.member_id == member_id)
+        ).all()
+    assert [tuple(row) for row in kept] == [(world.product_id, 24)]
 
 
 # ---- numbering ---------------------------------------------------------------------------------

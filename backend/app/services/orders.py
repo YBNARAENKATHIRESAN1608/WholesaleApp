@@ -107,7 +107,8 @@ def _place_order(
     _set_lock_timeout(db)
 
     # 1. The cart row serialises a double tap: the second request finds the order (same key) or an
-    #    empty cart.
+    #    empty cart. Every cart write takes this same lock first (cart.lock_cart, WR-01), so no
+    #    line can be added or changed between the read below and the delete in step 4.
     cart.get_or_create_cart(db, member_id)
     cart_row = db.execute(
         select(Cart)

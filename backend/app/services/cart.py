@@ -12,8 +12,9 @@ from dataclasses import dataclass, field
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
@@ -21,6 +22,8 @@ from app.models import Cart, CartItem, Order, OrderItem, Product
 from app.services import catalogue, money
 
 MAX_QTY = 1_000_000
+CART_LOCK_TIMEOUT = "5s"
+_LOCK_NOT_AVAILABLE = "55P03"  # Postgres: lock_not_available (lock_timeout reached)
 
 
 def valid_quantity(quantity: int, moq: int, qty_step: int) -> str | None:
@@ -41,7 +44,35 @@ def get_or_create_cart(db: Session, member_id: UUID) -> Cart:
     return db.execute(select(Cart).where(Cart.member_id == member_id)).scalar_one()
 
 
+def lock_cart(db: Session, member_id: UUID) -> Cart:
+    """The member's cart row, created if needed and locked ``FOR UPDATE`` until the commit (WR-01).
+
+    Every cart write takes this lock first. Placement takes the same lock first too, so a cart
+    write can never commit between placement reading the lines and deleting them: it waits for
+    the placement to finish, or the placement waits for it. The lock order everywhere stays the
+    cart row, then products in id order (placement only), then the counter row, so no deadlock.
+    A wait longer than ``CART_LOCK_TIMEOUT`` answers 503 ``busy_try_again``.
+    """
+    try:
+        db.execute(text(f"SET LOCAL lock_timeout = '{CART_LOCK_TIMEOUT}'"))
+        get_or_create_cart(db, member_id)
+        return db.execute(
+            select(Cart)
+            .where(Cart.member_id == member_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        ).scalar_one()
+    except OperationalError as exc:
+        if getattr(exc.orig, "sqlstate", None) != _LOCK_NOT_AVAILABLE:
+            raise
+        db.rollback()
+        raise ApiError(503, "The shop is busy, try again", "busy_try_again") from None
+
+
 def set_quantity(db: Session, member_id: UUID, product_id: UUID, quantity: int) -> None:
+    # The cart lock comes first, so the checks below read the product after any placement it
+    # waited for has committed.
+    cart = lock_cart(db, member_id)
     row = db.execute(catalogue.member_visible_products().where(Product.id == product_id)).first()
     if row is None:
         raise ApiError(404, "Not found", "not_found")
@@ -59,7 +90,6 @@ def set_quantity(db: Session, member_id: UUID, product_id: UUID, quantity: int) 
     if quantity > product.stock_qty:
         raise ApiError(409, "Not enough stock", "insufficient_stock")
 
-    cart = get_or_create_cart(db, member_id)
     _upsert_line(db, cart.id, product_id, quantity)
     db.commit()
 
@@ -77,16 +107,16 @@ def _upsert_line(db: Session, cart_id: UUID, product_id: UUID, quantity: int) ->
 
 
 def remove_line(db: Session, member_id: UUID, product_id: UUID) -> None:
-    cart_ids = select(Cart.id).where(Cart.member_id == member_id)
+    cart = lock_cart(db, member_id)
     db.execute(
-        delete(CartItem).where(CartItem.cart_id.in_(cart_ids), CartItem.product_id == product_id)
+        delete(CartItem).where(CartItem.cart_id == cart.id, CartItem.product_id == product_id)
     )
     db.commit()
 
 
 def clear_cart(db: Session, member_id: UUID) -> None:
-    cart_ids = select(Cart.id).where(Cart.member_id == member_id)
-    db.execute(delete(CartItem).where(CartItem.cart_id.in_(cart_ids)))
+    cart = lock_cart(db, member_id)
+    db.execute(delete(CartItem).where(CartItem.cart_id == cart.id))
     db.commit()
 
 
@@ -109,6 +139,7 @@ def reorder_into_cart(db: Session, member_id: UUID, order_id: UUID) -> ReorderRe
     if owned is None:
         raise ApiError(404, "Not found", "not_found")
 
+    cart_row = lock_cart(db, member_id)
     lines = db.execute(
         select(OrderItem.product_id, OrderItem.product_name, OrderItem.quantity)
         .where(OrderItem.order_id == order_id)
@@ -119,7 +150,6 @@ def reorder_into_cart(db: Session, member_id: UUID, order_id: UUID) -> ReorderRe
         catalogue.member_visible_products().where(Product.id.in_(product_ids))
     )
     visible = {row[0].id: row[0] for row in visible_rows}
-    cart_row = get_or_create_cart(db, member_id)
     existing = dict(
         db.execute(
             select(CartItem.product_id, CartItem.quantity).where(CartItem.cart_id == cart_row.id)

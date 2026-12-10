@@ -171,7 +171,10 @@ export default function CartScreen() {
     );
   } else {
     const hasIssues = cart.has_issues || cart.lines.some((line) => line.issues.length > 0);
-    const waiting = Object.keys(drafts).length > 0;
+    // A quantity, a removal or an undo still on its way to the server (WR-01): checkout waits for it,
+    // so the order is always placed from the cart the member last saw.
+    const waiting =
+      Object.keys(drafts).length > 0 || Object.keys(removing).length > 0 || undoRemove.isPending;
     body = (
       <View style={{ gap: space.md }}>
         {notice === "cart_changed" && hasIssues ? <Callout tone="error">{CHANGED_NOTICE}</Callout> : null}
