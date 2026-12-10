@@ -15,8 +15,9 @@ import { ConfirmProvider } from "./ConfirmDialog";
 import { Icon, type IconName } from "./Icon";
 import { LogoTile } from "./LogoTile";
 
-// UI-SPEC order. No Orders, Dashboard, Promotions or Audit log until those phases exist.
+// UI-SPEC order. Requests joins after Members (Plan 03-10); no Dashboard, Promotions or Audit log until those phases exist.
 const NAV_ITEMS: ReadonlyArray<{ to: string; label: string; icon: IconName }> = [
+  { to: "/orders", label: "Orders", icon: "receipt" },
   { to: "/products", label: "Products", icon: "box" },
   { to: "/categories", label: "Categories", icon: "folder" },
   { to: "/members", label: "Members", icon: "users" },

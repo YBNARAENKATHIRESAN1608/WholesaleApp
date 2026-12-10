@@ -63,7 +63,7 @@ const sidebar = () => screen.getByRole("navigation", { name: "Main" }).closest("
 const menuButton = () => screen.getByRole("button", { name: "Open menu" });
 
 describe("office shell (wide)", () => {
-  it("puts the skip link first, lists the five sections in order and marks the current one", async () => {
+  it("puts the skip link first, lists the six sections in order and marks the current one", async () => {
     await renderShell("/members");
     const user = userEvent.setup();
 
@@ -75,13 +75,14 @@ describe("office shell (wide)", () => {
     const nav = screen.getByRole("navigation", { name: "Main" });
     const links = within(nav).getAllByRole("link");
     expect(links.map((a) => a.textContent)).toEqual([
+      "Orders",
       "Products",
       "Categories",
       "Members",
       "Import / Export",
       "Settings",
     ]);
-    expect(links.filter((a) => a.getAttribute("aria-current") === "page")).toEqual([links[2]]);
+    expect(links.filter((a) => a.getAttribute("aria-current") === "page")).toEqual([links[3]]);
     expect(screen.getByText("Wholesale Admin", { selector: ".sidebar-brand span" })).toBeVisible();
   });
 
@@ -153,7 +154,7 @@ describe("office shell (narrow drawer)", () => {
     expect(menuButton()).toHaveAttribute("aria-expanded", "true");
     expect(sidebar()).not.toHaveAttribute("inert");
     expect(screen.getByTestId("scrim")).toBeInTheDocument();
-    expect(within(sidebar()).getByRole("link", { name: "Products" })).toHaveFocus();
+    expect(within(sidebar()).getByRole("link", { name: "Orders" })).toHaveFocus();
   });
 
   it("traps Tab and Shift+Tab inside the drawer", async () => {

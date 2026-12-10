@@ -32,6 +32,10 @@ const PATHS = {
   ],
   swap: ["M4 8h14", "M14 4l4 4-4 4", "M20 16H6", "M10 12l-4 4 4 4"],
   sliders: ["M4 7h9", "M17 7h3", "M13 4.5v5", "M4 17h3", "M11 17h9", "M7 14.5v5"],
+  receipt: ["M6 3h12v18l-3-2-3 2-3-2-3 2V3z", "M9 8h6", "M9 12h6"],
+  inbox: ["M4 13l2-8h12l2 8", "M4 13v6h16v-6", "M4 13h5l1 2h4l1-2h5"],
+  clock: ["M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z", "M12 8v4.5l3 1.5"],
+  truck: ["M3 6h11v10H3z", "M14 9h4l3 3v4h-7", "M7.5 16a2 2 0 1 0 0 4a2 2 0 1 0 0-4z", "M17.5 16a2 2 0 1 0 0 4a2 2 0 1 0 0-4z"],
 } as const;
 
 export type IconName = keyof typeof PATHS;
