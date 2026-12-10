@@ -12,7 +12,7 @@ from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
@@ -20,7 +20,7 @@ from app.core.auth import require_admin
 from app.core.db import get_db
 from app.core.pagination import Page, PageParams, page_params
 from app.routers.orders import OrderOut
-from app.services import orders
+from app.services import orders, orders_csv
 from app.services.profiles import Principal
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -94,6 +94,25 @@ def list_orders(
     db: Session = Depends(get_db),
 ) -> Page[AdminOrderRow]:
     return orders.list_orders_admin(db, filters, params)
+
+
+# Literal paths first: "/orders/export.csv" must win over "/orders/{order_id}" (see admin_csv).
+@router.get("/orders/export.csv")
+def export_orders(
+    filters: orders.OrderFilters = Depends(order_filters),
+    _principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> Response:
+    data = orders_csv.export_orders_csv(db, filters)
+    filename = orders_csv.export_file_name(datetime.now(orders.IST))
+    return Response(
+        content=data,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.get("/counters", response_model=CountersOut)

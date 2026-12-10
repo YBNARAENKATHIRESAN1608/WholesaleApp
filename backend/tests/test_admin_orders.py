@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import csv
+import io
+import re
 from datetime import UTC, datetime
 from decimal import Decimal
 
@@ -418,3 +421,98 @@ def test_counters_are_admin_only(db_client, member_headers, two_members):
     response = db_client.get("/admin/counters", headers=member_headers(alpha))
     assert response.status_code == 403
     assert db_client.get("/admin/counters").status_code == 401
+
+
+# ---- the CSV export -----------------------------------------------------------------------
+
+CSV_COLUMNS = [
+    "order_no", "placed_at", "status", "payment_method", "payment_status", "business_name",
+    "username", "item_count", "subtotal", "gst_total", "total", "delivery_address", "notes",
+]
+
+
+def read_csv(response):
+    assert response.status_code == 200, response.text
+    text = response.content.decode("utf-8-sig")
+    return list(csv.reader(io.StringIO(text, newline="")))
+
+
+def test_the_export_lists_all_orders_newest_first_with_the_contract_columns(
+    db_client, admin_headers, two_members, make_order, tea
+):
+    alpha, beta = two_members
+    older = make_order(alpha, [(tea, 24)], placed_at=at(1, 10))
+    newer = make_order(beta, [(tea, 12)], placed_at=at(9, 19), status="confirmed")
+
+    response = db_client.get("/admin/orders/export.csv", headers=admin_headers)
+
+    assert response.content.startswith(b"\xef\xbb\xbf")
+    assert response.headers["content-type"] == "text/csv; charset=utf-8"
+    assert response.headers["cache-control"] == "no-store"
+    disposition = response.headers["content-disposition"]
+    assert re.fullmatch(r'attachment; filename="orders-\d{8}-\d{4}\.csv"', disposition)
+    rows = read_csv(response)
+    assert rows[0] == CSV_COLUMNS
+    assert [row[0] for row in rows[1:]] == [newer.order_no, older.order_no]
+    first = dict(zip(CSV_COLUMNS, rows[1], strict=True))
+    assert first["placed_at"] == "2026-12-10 00:30"  # 19:00 UTC is half past midnight in India
+    assert first["status"] == "confirmed"
+    assert first["business_name"] == "Beta 100% Traders"
+    assert first["username"] == "beta"
+    assert first["item_count"] == "1"
+    assert (first["subtotal"], first["gst_total"], first["total"]) == (
+        "1200.00", "60.00", "1260.00",
+    )
+    second = dict(zip(CSV_COLUMNS, rows[2], strict=True))
+    assert second["total"] == "2520.00"
+
+
+def test_the_export_uses_the_same_filters_as_the_list(
+    db_client, admin_headers, two_members, make_order, tea
+):
+    alpha, beta = two_members
+    make_order(alpha, [(tea, 12)])
+    cancelled = make_order(beta, [(tea, 12)], status="cancelled")
+    rows = read_csv(
+        db_client.get("/admin/orders/export.csv?status=cancelled", headers=admin_headers)
+    )
+    assert [row[0] for row in rows[1:]] == [cancelled.order_no]
+    bad = db_client.get(
+        "/admin/orders/export.csv?placed_from=2026-12-10&placed_to=2026-12-01",
+        headers=admin_headers,
+    )
+    assert bad.status_code == 422
+    assert bad.json()["code"] == "invalid_date_range"
+
+
+def test_retailer_text_cannot_run_as_a_formula(
+    db_client, admin_headers, make_member, make_order, tea
+):
+    hostile = make_member(
+        username="mallory", business_name='=HYPERLINK("http://evil","click")'
+    )
+    make_order(hostile, [(tea, 12)], delivery_address="-x", notes="+1")
+    make_order(hostile, [(tea, 12)], delivery_address="@sum", notes="Call before 10am")
+
+    rows = read_csv(db_client.get("/admin/orders/export.csv", headers=admin_headers))
+    by_note = {row[CSV_COLUMNS.index("notes")]: row for row in rows[1:]}
+    plus = dict(zip(CSV_COLUMNS, by_note["'+1"], strict=True))
+    assert plus["business_name"] == '\'=HYPERLINK("http://evil","click")'
+    assert plus["delivery_address"] == "'-x"
+    plain = dict(zip(CSV_COLUMNS, by_note["Call before 10am"], strict=True))
+    assert plain["delivery_address"] == "'@sum"
+    assert plain["notes"] == "Call before 10am"
+    assert plain["total"] == "1260.00"
+
+
+def test_the_export_route_is_not_taken_for_an_order_id(db_client, admin_headers):
+    response = db_client.get("/admin/orders/export.csv", headers=admin_headers)
+    assert response.status_code == 200  # not 422 "export.csv is not a valid uuid"
+
+
+def test_the_export_is_admin_only(db_client, member_headers, two_members):
+    alpha, _ = two_members
+    response = db_client.get("/admin/orders/export.csv", headers=member_headers(alpha))
+    assert response.status_code == 403
+    assert response.json()["code"] == "admin_required"
+    assert db_client.get("/admin/orders/export.csv").status_code == 401
