@@ -5,6 +5,7 @@ import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
 
 import { AuthProvider, useAuth } from "../src/auth/AuthProvider";
+import { ToastProvider } from "../src/components/Toast";
 import { colors } from "../src/theme/tokens";
 
 // Hold the splash screen until the saved session has been read, so Login or the app appears with
@@ -56,9 +57,11 @@ export default function RootLayout() {
   return (
     <QueryClientProvider client={queryClient}>
       <StatusBar style="dark" />
-      <AuthProvider>
-        <RootNavigator />
-      </AuthProvider>
+      <ToastProvider>
+        <AuthProvider>
+          <RootNavigator />
+        </AuthProvider>
+      </ToastProvider>
     </QueryClientProvider>
   );
 }

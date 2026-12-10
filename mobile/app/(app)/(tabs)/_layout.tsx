@@ -1,8 +1,10 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Tabs } from "expo-router";
+import { useEffect } from "react";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Text } from "../../../src/components/ui";
+import { setToastOffset } from "../../../src/components/Toast";
 import { colors } from "../../../src/theme/tokens";
 
 const TAB_BAR_HEIGHT = 64;
@@ -16,6 +18,12 @@ const TABS: { name: string; title: string; icon: IconName; iconActive: IconName 
 
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
+
+  // Toasts sit above the tab bar.
+  useEffect(() => {
+    setToastOffset(TAB_BAR_HEIGHT);
+    return () => setToastOffset(0);
+  }, []);
 
   return (
     <Tabs

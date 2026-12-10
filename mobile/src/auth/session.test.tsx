@@ -205,3 +205,42 @@ describe("tracer: sign in, close, reopen (AUTH-02, AUTH-06)", () => {
     expect((init.headers as Headers).get("Authorization")).toMatch(/^Bearer tok-/);
   });
 });
+
+describe("sign-in failures (UI-SPEC Login errors)", () => {
+  async function failWith(error: unknown, rejects = false) {
+    mount();
+    await waitFor(() => expect(statusText()).toBe("signed-out|"));
+    if (rejects) (supabase.auth.signInWithPassword as jest.Mock).mockRejectedValueOnce(error);
+    else (supabase.auth.signInWithPassword as jest.Mock).mockResolvedValueOnce({ data: {}, error });
+    let message = "";
+    await act(async () => {
+      await auth.signIn("ramesh", "wrong-password-1").catch((e: Error) => {
+        message = e.message;
+      });
+    });
+    expect(statusText()).toBe("signed-out|"); // still on Login, nothing stored
+    expect(await chunkedSecureStorage.getItem(KEY)).toBeNull();
+    return message;
+  }
+
+  it("a wrong username or password gets one neutral message", async () => {
+    expect(await failWith({ status: 400, name: "AuthApiError", code: "invalid_credentials" })).toBe(
+      "That username or password is not right. Check both and try again.",
+    );
+  });
+
+  it("user_banned (pending or deactivated) gets the not-active message", async () => {
+    expect(await failWith({ status: 400, name: "AuthApiError", code: "user_banned" })).toBe(
+      "This account is not active yet. If you applied for an account, check your request status. Otherwise call the shop.",
+    );
+  });
+
+  it("a network failure gets the network message", async () => {
+    expect(await failWith({ status: 0, name: "AuthRetryableFetchError" })).toBe(
+      "Cannot reach the server. Check your internet connection and try again.",
+    );
+    expect(await failWith(new Error("Network request failed"), true)).toBe(
+      "Cannot reach the server. Check your internet connection and try again.",
+    );
+  });
+});
