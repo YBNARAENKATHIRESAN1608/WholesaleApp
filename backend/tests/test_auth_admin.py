@@ -68,6 +68,15 @@ def test_local_store_holds_no_plaintext_and_leaves_no_temp_files(tmp_path):
     assert [p.name for p in tmp_path.iterdir()] == ["users.json"]
 
 
+def test_local_create_user_banned_cannot_sign_in_until_unbanned(tmp_path):
+    admin = LocalAuthAdmin(tmp_path / "users.json")
+    user_id = admin.create_user("a@members.invalid", "pw-banned-1", banned=True)
+    assert admin.verify_password("a@members.invalid", "pw-banned-1") is None
+
+    admin.set_banned(user_id, False)
+    assert admin.verify_password("a@members.invalid", "pw-banned-1") == user_id
+
+
 def test_local_update_unknown_user_fails(tmp_path):
     with pytest.raises(AuthAdminError):
         LocalAuthAdmin(tmp_path / "users.json").update_password(uuid4(), "x")
@@ -100,6 +109,36 @@ def test_create_user_request_shape_legacy_key():
     }
     assert request.headers["apikey"] == LEGACY_KEY
     assert request.headers["authorization"] == f"Bearer {LEGACY_KEY}"
+
+
+def test_create_user_banned_is_one_call_with_a_ban_duration():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"id": str(uuid4())})
+
+    make_admin(handler).create_user("a@members.invalid", "pw-1", banned=True)
+    (request,) = seen  # one call: never a moment in which the account could sign in
+    assert request.method == "POST"
+    assert request.url.path == "/auth/v1/admin/users"
+    assert json.loads(request.content) == {
+        "email": "a@members.invalid",
+        "password": "pw-1",
+        "email_confirm": True,
+        "ban_duration": "876000h",
+    }
+
+
+def test_create_user_not_banned_sends_no_ban_duration():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={"id": str(uuid4())})
+
+    make_admin(handler).create_user("a@members.invalid", "pw-1", banned=False)
+    assert "ban_duration" not in json.loads(seen[0].content)
 
 
 def test_new_style_key_goes_only_in_apikey_header():
