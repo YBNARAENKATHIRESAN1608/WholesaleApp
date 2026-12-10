@@ -14,7 +14,7 @@ from typing import Literal
 from urllib.parse import quote, urlsplit
 
 from limits import parse_many
-from pydantic import Field, SecretStr, field_validator, model_validator
+from pydantic import Field, SecretStr, ValidationInfo, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
@@ -107,6 +107,10 @@ class Settings(BaseSettings):
     RATE_LIMIT_DEFAULT: str = "120/minute"
     RATE_LIMIT_PASSWORD: str = "5/minute"  # noqa: S105 (a rate, not a password)
     RATE_LIMIT_MEDIA: str = "1200/minute"
+    # Public account-request routes (D-13): submit and status poll, one bucket per client address.
+    RATE_LIMIT_ACCOUNT_REQUEST: str = "5/hour"
+    RATE_LIMIT_REQUEST_STATUS: str = "30/minute"
+    ACCOUNT_REQUEST_MAX_PENDING: int = 100
     RATE_LIMIT_STORAGE_URI: str = "memory://"
 
     # Product photos live here (relative: under backend/). Production: /data/media.
@@ -219,6 +223,24 @@ class Settings(BaseSettings):
             single = False
         if not single:
             raise ValueError("RATE_LIMIT_MEDIA must be one rate such as 1200/minute")
+        return value
+
+    @field_validator("RATE_LIMIT_ACCOUNT_REQUEST", "RATE_LIMIT_REQUEST_STATUS")
+    @classmethod
+    def _check_request_rates(cls, value: str, info: ValidationInfo) -> str:
+        try:
+            single = len(parse_many(value)) == 1
+        except ValueError:
+            single = False
+        if not single:
+            raise ValueError(f"{info.field_name} must be one rate such as 5/hour")
+        return value
+
+    @field_validator("ACCOUNT_REQUEST_MAX_PENDING")
+    @classmethod
+    def _check_max_pending(cls, value: int) -> int:
+        if not 1 <= value <= 10000:
+            raise ValueError("ACCOUNT_REQUEST_MAX_PENDING must be between 1 and 10000")
         return value
 
     @field_validator("JWKS_CACHE_TTL_SECONDS")

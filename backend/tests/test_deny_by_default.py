@@ -18,6 +18,10 @@ from fastapi.testclient import TestClient
 from starlette.routing import Route
 
 from app.core.auth import authenticate, get_current_user, require_admin
+from app.core.ratelimit import (
+    enforce_account_request_rate_limit,
+    enforce_request_status_rate_limit,
+)
 from app.main import PUBLIC_ROUTES
 from tests.fakes import InMemoryProfileRepository, add_profile, use_fake_repo
 
@@ -26,6 +30,25 @@ DOCS_PATHS = {"/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}
 BODY_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 SKIPPED_METHODS = {"HEAD", "OPTIONS"}
 WEBHOOK_SECRET = "whsec_test_secret"  # noqa: S105
+
+# What each reviewed public route answers to a request with no token and an empty body (D-13).
+# Everything not listed here must answer 401. The submit route has no database in these apps, so
+# it gets as far as its database dependency: 503 db_unavailable.
+PUBLIC_UNAUTHENTICATED_STATUS = {
+    ("GET", "/health"): 200,
+    ("POST", "/webhooks/razorpay"): 401,  # unsigned
+    ("GET", "/account-requests/status"): 401,  # no status token
+    ("POST", "/account-requests"): 503,  # passes its rate limiter, then needs the database
+}
+
+# Public routes that must depend on a rate limiter: the liveness probe and the webhook (which
+# is authenticated by its HMAC signature) are the two that do not.
+LIMITER_EXEMPT_PUBLIC = {("GET", "/health"), ("POST", "/webhooks/razorpay")}
+ACCOUNT_REQUEST_LIMITERS = {
+    ("POST", "/account-requests"): enforce_account_request_rate_limit,
+    ("GET", "/account-requests/status"): enforce_request_status_rate_limit,
+}
+LIMITERS = frozenset(ACCOUNT_REQUEST_LIMITERS.values())
 
 PRODUCTION = {
     "ENV": "production",
@@ -67,17 +90,15 @@ def _request(client: TestClient, method: str, path: str, token: str | None = Non
 
 
 def find_open_routes(app: FastAPI) -> list[str]:
-    """Routes that answer a request without a token, other than the two public ones."""
+    """Routes that answer a request without a token, other than the reviewed public ones."""
     client = TestClient(app, raise_server_exceptions=False)
     problems: list[str] = []
     for route in _contexts(app):
         if isinstance(route.original_route, APIRoute):
             for method in _methods(route):
                 response = _request(client, method, route.path)
-                if (method, route.path) == ("GET", "/health"):
-                    ok = response.status_code == 200
-                else:  # includes the webhook: unsigned means 401
-                    ok = response.status_code == 401
+                expected = PUBLIC_UNAUTHENTICATED_STATUS.get((method, route.path), 401)
+                ok = response.status_code == expected
                 if not ok:
                     problems.append(f"{method} {route.path} -> {response.status_code}")
         elif isinstance(route.original_route, Route) and route.path in DOCS_PATHS:
@@ -111,6 +132,20 @@ def routes_missing(app: FastAPI, dependency, predicate) -> list[str]:
 
 def _is_public(route: RouteContext) -> bool:
     return all((m, route.path) in PUBLIC_ROUTES for m in _methods(route))
+
+
+def public_routes_without_limiter(app: FastAPI, public=None) -> list[str]:
+    """Public routes (other than the liveness probe and the signed webhook) that do not depend
+    on one of the rate limiters. ``public`` lets a canary widen the set."""
+    public = PUBLIC_ROUTES if public is None else public
+    problems = []
+    for route in _api_routes(app):
+        for method in _methods(route):
+            key = (method, route.path)
+            if key in public and key not in LIMITER_EXEMPT_PUBLIC:
+                if not (LIMITERS & flattened_calls(route)):
+                    problems.append(f"{method} {route.path}")
+    return problems
 
 
 def _is_admin_path(route: RouteContext) -> bool:
@@ -225,8 +260,14 @@ def app(request, build):
 # ---- the public set ---------------------------------------------------------------------
 
 
-def test_public_routes_are_exactly_health_and_the_razorpay_webhook():
-    assert PUBLIC_ROUTES == {("GET", "/health"), ("POST", "/webhooks/razorpay")}
+def test_public_routes_are_exactly_the_four_reviewed_routes():
+    assert PUBLIC_ROUTES == {
+        ("GET", "/health"),
+        ("POST", "/webhooks/razorpay"),
+        ("POST", "/account-requests"),
+        ("GET", "/account-requests/status"),
+    }
+    assert set(PUBLIC_UNAUTHENTICATED_STATUS) == PUBLIC_ROUTES
 
 
 def test_the_walkers_see_every_known_route(app):
@@ -238,6 +279,13 @@ def test_the_walkers_see_every_known_route(app):
         ("GET", "/me"),
         ("POST", "/me/password"),
         ("GET", "/admin/session"),
+        ("GET", "/cart"),
+        ("POST", "/orders"),
+        ("GET", "/home"),
+        ("PUT", "/me/device"),
+        ("GET", "/admin/orders"),
+        ("POST", "/account-requests"),
+        ("GET", "/account-requests/status"),
     }
 
 
@@ -258,6 +306,30 @@ def test_no_route_answers_without_a_token(app):
 
 def test_every_non_public_route_depends_on_authenticate(app):
     assert routes_missing(app, authenticate, lambda r: not _is_public(r)) == []
+
+
+def test_every_account_request_route_depends_on_its_rate_limiter(app):
+    """D-13: the limiter is a dependency of each route, and the first one, so it runs before
+    anything that reads the database or the body."""
+    found = {}
+    for route in _api_routes(app):
+        for method in _methods(route):
+            if (method, route.path) in ACCOUNT_REQUEST_LIMITERS:
+                found[(method, route.path)] = route
+    assert set(found) == set(ACCOUNT_REQUEST_LIMITERS)
+    for key, limiter in ACCOUNT_REQUEST_LIMITERS.items():
+        assert limiter in flattened_calls(found[key]), key
+        assert found[key].dependant.dependencies[0].call is limiter, key
+    assert public_routes_without_limiter(app) == []
+
+
+def test_no_public_route_depends_on_authenticate(app):
+    """A public route must not be quietly authenticated: it would then be public on paper only."""
+    assert [
+        f"{','.join(_methods(route))} {route.path}"
+        for route in _api_routes(app)
+        if _is_public(route) and authenticate in flattened_calls(route)
+    ] == []
 
 
 def test_every_route_except_password_change_depends_on_get_current_user(app):
@@ -393,6 +465,27 @@ def test_canary_a_non_admin_open_route_is_caught(build):
     app.add_api_route("/orders-oops", lambda: {"open": True}, methods=["GET"])
     assert any("/orders-oops" in p for p in find_open_routes(app))
     assert routes_missing(app, authenticate, lambda r: not _is_public(r)) == ["GET /orders-oops"]
+
+
+def test_canary_a_public_route_without_a_limiter_is_caught(build):
+    app = build(ENV="development")
+    app.add_api_route("/canary-public", lambda: {"open": True}, methods=["GET"])
+    widened = PUBLIC_ROUTES | {("GET", "/canary-public")}
+
+    assert public_routes_without_limiter(app) == []  # not in the reviewed set: not its business
+    assert public_routes_without_limiter(app, widened) == ["GET /canary-public"]
+    # The two walkers that find an unreviewed open route report it as well.
+    assert any("/canary-public" in p for p in find_open_routes(app))
+
+
+def test_canary_a_public_route_that_only_has_the_wrong_dependency_is_caught(build):
+    app = build(ENV="development")
+    sneaky = APIRouter(dependencies=[Depends(get_current_user)])
+    sneaky.add_api_route("/canary-public-auth", lambda: {"ok": True}, methods=["GET"])
+    app.include_router(sneaky)
+    widened = PUBLIC_ROUTES | {("GET", "/canary-public-auth")}
+
+    assert public_routes_without_limiter(app, widened) == ["GET /canary-public-auth"]
 
 
 def test_a_mounted_sub_application_is_reported(build):

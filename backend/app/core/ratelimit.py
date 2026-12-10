@@ -165,6 +165,38 @@ class MediaRateLimiter:
         return self._strategy.hit(self._item, key)
 
 
+class KeyedRateLimiter:
+    """Moving-window limiter for one public route, one bucket per key (the client address)."""
+
+    def __init__(self, rate: str, storage_uri: str) -> None:
+        self._strategy = MovingWindowRateLimiter(storage_from_string(storage_uri))
+        self._item = parse(rate)
+
+    def hit(self, key: str) -> bool:
+        """Record a request; False when the key is over its limit."""
+        return self._strategy.hit(self._item, key)
+
+
+def _enforce_public_limit(request: Request, limiter_name: str) -> None:
+    """Public routes (D-13): per client address, fail closed when the limit storage fails."""
+    host = request.client.host if request.client else "unknown"
+    try:
+        allowed = getattr(request.app.state, limiter_name).hit(host)
+    except Exception as exc:  # noqa: BLE001 - fail closed, see the module docstring
+        logger.error("Rate limit check failed (%s) on a public route", type(exc).__name__)
+        raise ApiError(503, "Rate limiting unavailable", "rate_limit_unavailable") from None
+    if not allowed:
+        raise ApiError(429, "Too many requests", "rate_limited")
+
+
+def enforce_account_request_rate_limit(request: Request) -> None:
+    _enforce_public_limit(request, "account_request_limiter")
+
+
+def enforce_request_status_rate_limit(request: Request) -> None:
+    _enforce_public_limit(request, "request_status_limiter")
+
+
 def enforce_password_rate_limit(
     request: Request, principal: Principal = Depends(authenticate)
 ) -> None:

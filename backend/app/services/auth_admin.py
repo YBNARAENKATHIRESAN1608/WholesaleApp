@@ -50,7 +50,10 @@ class AuthAdminWeakPassword(AuthAdminError):
 
 
 class AuthAdmin(Protocol):
-    def create_user(self, email: str, password: str) -> UUID: ...
+    def create_user(self, email: str, password: str, *, banned: bool = False) -> UUID:
+        """Create the account; ``banned=True`` creates it already blocked from signing in (D-13),
+        in the same call, so there is no window in which it could sign in."""
+        ...
 
     def update_password(self, user_id: UUID, password: str) -> None: ...
 
@@ -121,18 +124,21 @@ class LocalAuthAdmin:
                 return user_id
         return None
 
-    def create_user(self, email: str, password: str) -> UUID:
+    def create_user(self, email: str, password: str, *, banned: bool = False) -> UUID:
         with self._lock:
             data = self._read()
             if self._find(data, email) is not None:
                 raise AuthAdminUserExists("User already exists")
             user_id = uuid4()
             salt = secrets.token_bytes(16)
-            data["users"][str(user_id)] = {
+            record = {
                 "email": email,
                 "salt": salt.hex(),
                 "hash": _hash_password(password, salt).hex(),
             }
+            if banned:
+                record["banned"] = True
+            data["users"][str(user_id)] = record
             self._write(data)
             return user_id
 
@@ -251,14 +257,12 @@ class SupabaseAuthAdmin:
     def _fail(method: str, template: str, status: int) -> AuthAdminError:
         return AuthAdminError(f"{method} {template} failed with HTTP {status}")
 
-    def create_user(self, email: str, password: str) -> UUID:
+    def create_user(self, email: str, password: str, *, banned: bool = False) -> UUID:
         template = "/auth/v1/admin/users"
-        response = self._request(
-            "POST",
-            template,
-            template,
-            json={"email": email, "password": password, "email_confirm": True},
-        )
+        payload: dict[str, object] = {"email": email, "password": password, "email_confirm": True}
+        if banned:
+            payload["ban_duration"] = BAN_FOREVER  # one call: never a moment of being active
+        response = self._request("POST", template, template, json=payload)
         if not response.is_success:
             # GoTrue uses 422 for several unrelated failures: branch on its error_code.
             code = _error_code(response)

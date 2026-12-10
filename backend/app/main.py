@@ -18,6 +18,7 @@ from app.core.errors import UnhandledErrorMiddleware, register_error_handlers
 from app.core.logging import configure_logging
 from app.core.ratelimit import (
     AppWideSlowAPIMiddleware,
+    KeyedRateLimiter,
     MediaRateLimiter,
     PasswordRateLimiter,
     build_limiter,
@@ -25,6 +26,7 @@ from app.core.ratelimit import (
 )
 from app.core.tokens import TokenVerifier, build_token_verifier
 from app.routers import (
+    account_requests,
     admin,
     admin_catalogue,
     admin_csv,
@@ -46,8 +48,16 @@ from app.services.auth_admin import AuthAdmin, build_auth_admin
 from app.services.notifications import Notifier, build_notifier
 
 # The only routes that answer without a login. A test pins this set; adding to it is a
-# deliberate, reviewed decision.
-PUBLIC_ROUTES = frozenset({("GET", "/health"), ("POST", "/webhooks/razorpay")})
+# deliberate, reviewed decision. The two account-request routes are reviewed public routes (D-13):
+# rate limited, body capped, and they return nothing but a status.
+PUBLIC_ROUTES = frozenset(
+    {
+        ("GET", "/health"),
+        ("POST", "/webhooks/razorpay"),
+        ("POST", "/account-requests"),
+        ("GET", "/account-requests/status"),
+    }
+)
 
 
 def create_app(
@@ -89,11 +99,19 @@ def create_app(
     app.state.limiter = build_limiter(settings)
     app.state.password_limiter = PasswordRateLimiter(settings)
     app.state.media_limiter = MediaRateLimiter(settings)
+    app.state.account_request_limiter = KeyedRateLimiter(
+        settings.RATE_LIMIT_ACCOUNT_REQUEST, settings.RATE_LIMIT_STORAGE_URI
+    )
+    app.state.request_status_limiter = KeyedRateLimiter(
+        settings.RATE_LIMIT_REQUEST_STATUS, settings.RATE_LIMIT_STORAGE_URI
+    )
     app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
 
-    # Public: the liveness probe, and the Razorpay webhook (authenticated by HMAC signature).
+    # Public: the liveness probe, the Razorpay webhook (authenticated by HMAC signature) and the
+    # account requests (D-13: each route depends on its rate limiter). Never under protected.
     app.include_router(health.router)
     app.include_router(webhooks.router)
+    app.include_router(account_requests.router)
 
     # Deny by default, admin side: every /admin router mounts under this parent. require_admin runs
     # the role check before the must-change gate (it still depends on get_current_user), so a

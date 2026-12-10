@@ -1,0 +1,169 @@
+"""Account requests: a would-be retailer asks for an account without getting any access (AUTH-08).
+
+The requester picks a username and password. The Supabase user is created already banned (one
+Admin API call), the profile is an inactive member and the request row is pending, so nothing
+can be signed in or ordered until an admin accepts (plan 03-06). The status token that the app
+keeps is random and 256 bits wide; only its SHA-256 hash is stored.
+
+Nothing here logs the request body, password, token, e-mail or phone (T-03-32).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import logging
+import secrets
+from typing import Any
+
+from sqlalchemy import func, select, text
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings
+from app.core.errors import ApiError
+from app.models.profile import AccountRequest, Profile
+from app.services import audit
+from app.services.auth_admin import (
+    AuthAdmin,
+    AuthAdminError,
+    AuthAdminUserExists,
+    AuthAdminWeakPassword,
+    member_email,
+)
+from app.services.gst_states import state_name
+
+logger = logging.getLogger(__name__)
+
+
+def hash_token(token: str) -> str:
+    """SHA-256 (hex) of the status token: the only form of it that is stored."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _new_token() -> str:
+    return secrets.token_urlsafe(32)
+
+
+def _invalid_token() -> ApiError:
+    return ApiError(401, "Invalid status token", "invalid_status_token")
+
+
+def submit_request(db: Session, auth_admin: AuthAdmin, data: Any, settings: Settings) -> str:
+    """Record a request and return its plain status token (shown to the requester once)."""
+    token = _new_token()
+    if data.website:
+        # Honeypot: a person never sees this field. Answer like a success and create nothing.
+        logger.info("account request honeypot tripped")
+        return token
+
+    pending = db.scalar(
+        select(func.count()).select_from(AccountRequest).where(AccountRequest.status == "pending")
+    )
+    if (pending or 0) >= settings.ACCOUNT_REQUEST_MAX_PENDING:
+        raise ApiError(
+            503, "Requests are closed for now. Please call the shop.", "requests_closed"
+        )
+
+    username = data.username
+    # Serialises two requests (or a request and an admin create) for the same username.
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:k))"), {"k": f"user:{username}"})
+    taken = db.scalar(select(Profile.id).where(Profile.username == username)) is not None
+    taken = taken or (
+        db.scalar(
+            select(AccountRequest.id).where(
+                AccountRequest.username == username, AccountRequest.status == "pending"
+            )
+        )
+        is not None
+    )
+    if taken:
+        raise ApiError(409, "Username already exists", "username_taken")
+
+    email = member_email(username)
+    try:
+        user_id = auth_admin.create_user(email, data.password, banned=True)
+    except AuthAdminUserExists:
+        user_id = _adopt_orphan(db, auth_admin, email, data.password)
+    except AuthAdminWeakPassword:
+        raise ApiError(502, "Account service refused the password", "auth_policy") from None
+    except AuthAdminError:
+        raise ApiError(502, "Account service unavailable", "auth_unavailable") from None
+
+    try:
+        db.add(
+            Profile(
+                id=user_id,
+                username=username,
+                role="member",  # a request can never create an admin
+                is_active=False,
+                must_change_password=False,
+                business_name=data.business_name,
+                contact_name=data.contact_name,
+                phone=data.phone,
+                gstin=data.gstin,
+                address=data.address,
+                state_code=data.state_code,
+                state=state_name(data.state_code),
+                email=data.email,
+            )
+        )
+        # The profile must exist before the request row that points at it.
+        db.flush()
+        request = AccountRequest(
+            status="pending",
+            user_id=user_id,
+            username=username,
+            business_name=data.business_name,
+            contact_name=data.contact_name,
+            phone=data.phone,
+            email=data.email,
+            gstin=data.gstin,
+            address=data.address,
+            state_code=data.state_code,
+            state=state_name(data.state_code),
+            token_hash=hash_token(token),
+        )
+        db.add(request)
+        db.flush()
+        request_id = request.id
+        audit.record(
+            db, None, "account_request.submit", "account_request", str(request_id),
+            {"username": username},
+        )
+        db.commit()
+    except Exception:
+        # Undo the auth user so the username is not stuck; a failure here leaves a harmless
+        # banned orphan that the next request for this username adopts.
+        db.rollback()
+        try:
+            auth_admin.delete_user(user_id)
+        except AuthAdminError:
+            logger.warning("Orphan auth user %s left after a failed account request", user_id)
+        raise
+    logger.info("Account request %s submitted", request_id)
+    return token
+
+
+def _adopt_orphan(db: Session, auth_admin: AuthAdmin, email: str, password: str) -> Any:
+    """An auth user without a profile is the leftover of an earlier half-failed create: reuse it,
+    banned first, so it never has a usable password while it is unbanned."""
+    try:
+        user_id = auth_admin.find_user_id(email)
+        if user_id is None or db.get(Profile, user_id) is not None:
+            raise ApiError(409, "Username already exists", "username_taken")
+        auth_admin.set_banned(user_id, True)
+        auth_admin.update_password(user_id, password)
+    except AuthAdminWeakPassword:
+        raise ApiError(502, "Account service refused the password", "auth_policy") from None
+    except AuthAdminError:
+        raise ApiError(502, "Account service unavailable", "auth_unavailable") from None
+    return user_id
+
+
+def request_status(db: Session, token: str) -> tuple[str, str | None]:
+    """The status of the request this token belongs to, and the reason only when rejected."""
+    digest = hash_token(token)
+    row = db.scalars(select(AccountRequest).where(AccountRequest.token_hash == digest)).first()
+    if row is None or not hmac.compare_digest(row.token_hash, digest):
+        raise _invalid_token()
+    return row.status, (row.reject_reason if row.status == "rejected" else None)
