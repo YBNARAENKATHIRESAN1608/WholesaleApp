@@ -28,7 +28,7 @@ from app.services.auth_admin import (
     AuthAdminWeakPassword,
     member_email,
 )
-from app.services.gst_states import GSTIN_RE, state_name
+from app.services.gst_states import GSTIN_RE, gstin_checksum_ok, state_name
 from app.services.passwords import generate_temporary_password
 from app.services.profiles import Principal
 
@@ -36,6 +36,10 @@ logger = logging.getLogger(__name__)
 
 USERNAME_RE = re.compile(r"^[a-z0-9_.-]{3,32}$")
 MAX_SEARCH_LENGTH = 64
+GSTIN_CHECK_MESSAGE = (
+    "That GSTIN does not look right. It has 15 letters and numbers, and the last character "
+    "is a check letter. Check each character."
+)
 
 SORTS = {
     "username": Profile.username,
@@ -73,6 +77,8 @@ def normalise_gstin(value: str, state_code: str | None = None) -> str:
         raise ValueError("GSTIN must be 15 characters in the standard format")
     if state_code is not None and gstin[:2] != state_code:
         raise ValueError("The first two digits of the GSTIN must match the state code")
+    if not gstin_checksum_ok(gstin):
+        raise ValueError(GSTIN_CHECK_MESSAGE)
     return gstin
 
 

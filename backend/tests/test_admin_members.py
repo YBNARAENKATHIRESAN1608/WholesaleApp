@@ -35,7 +35,7 @@ MEMBER = {
     "phone": "98765 43210",
     "address": "5 Main Street, Madurai",
     "state_code": "33",
-    "gstin": "33ABCDE1234F1Z5",
+    "gstin": "33ABCDE1234F1Z7",
 }
 
 
@@ -105,6 +105,46 @@ def test_repeated_username_is_409_and_creates_no_second_auth_user(
     users = json.loads(local_auth_admin._path.read_text(encoding="utf-8"))["users"]
     emails = [u["email"] for u in users.values() if u["email"] == "lakshmi.stores@members.invalid"]
     assert len(emails) == 1
+
+
+def _gstin_messages(response) -> list[str]:
+    return [
+        error["msg"].removeprefix("Value error, ")
+        for error in response.json()["detail"]
+        if error["loc"][-1] == "gstin"
+    ]
+
+
+def test_create_with_a_wrong_gstin_check_letter_is_refused_with_the_message(
+    db_client, admin_headers
+):
+    response = _create(db_client, admin_headers, gstin="33ABCDE1234F1Z5")
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"
+    assert _gstin_messages(response) == [accounts.GSTIN_CHECK_MESSAGE]
+
+
+def test_update_with_a_wrong_gstin_check_letter_is_refused_with_the_message(
+    db_client, admin_headers, member_login
+):
+    member, _ = member_login
+    response = db_client.patch(
+        f"/admin/members/{member.id}",
+        headers=admin_headers,
+        json={"state_code": "33", "gstin": "33ABCDE1234F1Z5"},
+    )
+    assert response.status_code == 422
+    assert _gstin_messages(response) == [accounts.GSTIN_CHECK_MESSAGE]
+
+
+def test_only_the_right_last_character_of_a_gstin_is_accepted():
+    valid = "33ABCDE1234F1Z7"
+    assert accounts.normalise_gstin(valid, "33") == valid
+    for char in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+        if char == valid[-1]:
+            continue
+        with pytest.raises(ValueError, match="does not look right"):
+            accounts.normalise_gstin(valid[:-1] + char, "33")
 
 
 @pytest.mark.parametrize(
@@ -599,7 +639,7 @@ def test_patch_edits_details_and_audits_the_changed_fields(
             "business_name": "  New Traders ",
             "phone": "+91 99887-76655",
             "state_code": "29",
-            "gstin": "29ABCDE1234F1Z5",
+            "gstin": "29ABCDE1234F1ZW",
             "expected_updated_at": current["updated_at"],
         },
     )

@@ -83,7 +83,7 @@ DEMO_MEMBER = {
     "business_name": "Ramesh Traders",
     "contact_name": "Ramesh Kumar",
     "phone": "98400 00001",
-    "gstin": "33ABCDE1234F1Z5",
+    "gstin": "33ABCDE1234F1Z7",
     "address": "12 Market Road, Sample City - 600001",
     "state": "Tamil Nadu",
     "state_code": "33",
