@@ -237,6 +237,10 @@ def reset_password(
     token the member already holds is stuck behind the change-password gate even if a later step
     fails. A failed password update leaves the flag set (fail closed) and the old password intact.
 
+    The same commit deletes the account's push tokens (WR-02, D-12): a reset is the owner's tool
+    for a lost or shared phone, and that phone cannot remove its own token once its session is
+    revoked. The member's phone registers again after the next sign-in.
+
     Returns the temporary password and the account's ``updated_at`` before and after the flag
     change, so an open edit page can move its version on without a false "changed by someone
     else" (T-02-43).
@@ -244,6 +248,7 @@ def reset_password(
     profile = _lock_target(db, member_id)
     previous_updated_at = profile.updated_at
     profile.must_change_password = True
+    db.execute(delete(DeviceToken).where(DeviceToken.member_id == profile.id))
     audit.record(
         db, actor.user_id, "member.reset_password", "profile", str(profile.id),
         {"username": profile.username},

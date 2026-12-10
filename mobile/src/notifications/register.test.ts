@@ -198,6 +198,14 @@ describe("unregisterPush", () => {
     await expect(unregisterPush()).resolves.toBeUndefined();
     expect(mockStore.has(PUSH_TOKEN_KEY)).toBe(false);
   });
+
+  it("forgets the token locally when the session was already revoked (401), and never throws", async () => {
+    mockStore.set(PUSH_TOKEN_KEY, TOKEN);
+    mockApiFetch.mockRejectedValue(Object.assign(new Error("unauthorised"), { status: 401, code: "http_401" }));
+    await expect(unregisterPush()).resolves.toBeUndefined();
+    expect(mockApiFetch).toHaveBeenCalledTimes(1);
+    expect(mockStore.has(PUSH_TOKEN_KEY)).toBe(false);
+  });
 });
 
 function tap(data: unknown, identifier = "n1"): Response {

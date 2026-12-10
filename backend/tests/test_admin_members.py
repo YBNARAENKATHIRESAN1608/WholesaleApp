@@ -833,6 +833,36 @@ def test_deactivating_a_member_deletes_their_device_tokens_only(
     assert sorted(remaining) == ["ExponentPushToken[staying-one]"]
 
 
+def test_a_password_reset_deletes_that_members_device_tokens_only(
+    db_client, admin_headers, member_login, make_member, db_session
+):
+    member, _ = member_login
+    staying = make_member(username="staying.member")
+    _token(db_session, member, "ExponentPushToken[lost-phone-one]")
+    _token(db_session, member, "ExponentPushToken[lost-phone-two]", "ios")
+    _token(db_session, staying, "ExponentPushToken[staying-one]")
+
+    response = db_client.post(f"/admin/members/{member.id}/reset-password", headers=admin_headers)
+
+    assert response.status_code == 200
+    remaining = db_session.scalars(select(DeviceToken.expo_push_token)).all()
+    assert sorted(remaining) == ["ExponentPushToken[staying-one]"]
+
+
+def test_a_reset_whose_password_update_fails_still_deletes_the_tokens(
+    spy_client, spy, admin_headers, member_login, db_session
+):
+    member, _ = member_login
+    _token(db_session, member, "ExponentPushToken[lost-phone-one]")
+    spy.fail["update_password"] = AuthAdminError("x")
+
+    response = spy_client.post(f"/admin/members/{member.id}/reset-password", headers=admin_headers)
+
+    # Fail closed: the flag and the token removal are committed before the password call.
+    assert response.status_code == 502
+    assert db_session.scalars(select(DeviceToken)).all() == []
+
+
 def test_deactivating_twice_keeps_a_token_registered_after_the_first_time(
     db_client, admin_headers, make_member, db_session
 ):

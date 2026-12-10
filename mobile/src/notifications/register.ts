@@ -97,7 +97,10 @@ export async function unregisterPush(): Promise<void> {
       { timeoutMs: REMOVE_TIMEOUT_MS },
     );
   } catch {
-    // Offline or a server error: the server also moves the token on the next sign-in of any member.
+    // Offline, a server error, or a 401 because the session was already revoked (a password reset
+    // or a deactivation by the shop): the local copy is still forgotten below. The server deletes
+    // the member's tokens itself on a reset or a deactivation (WR-02), and moves a token on the
+    // next sign-in of any member on this phone.
   }
   try {
     await chunkedSecureStorage.removeItem(PUSH_TOKEN_KEY);
