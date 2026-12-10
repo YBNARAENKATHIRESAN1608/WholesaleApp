@@ -6,6 +6,7 @@ import { FlatList } from "react-native";
 import BrowseScreen from "../../app/(app)/(tabs)/categories";
 import HomeScreen from "../../app/(app)/(tabs)/index";
 import CategoryScreen from "../../app/(app)/category/[id]";
+import ProductScreen from "../../app/(app)/product/[id]";
 import ProductsScreen from "../../app/(app)/products";
 import { ApiError } from "../lib/api";
 import { formatMoney } from "../lib/format";
@@ -58,6 +59,8 @@ jest.mock("../lib/api", () => {
   };
 });
 
+const HIDDEN = { includeHiddenElements: true } as const;
+
 // ---- server fakes ----------------------------------------------------------------------------
 
 const TEA = {
@@ -74,6 +77,15 @@ const TEA = {
   moq: 12,
   qty_step: 12,
   stock_status: "in_stock",
+};
+
+const DETAIL = {
+  ...TEA,
+  description: "Fresh CTC leaf tea.",
+  hsn_code: "0902",
+  category_id: "tea",
+  category_name: "Tea",
+  images: [] as { thumb_url: string; full_url: string }[],
 };
 
 const EMPTY_CART = { lines: [], item_count: 0, subtotal: "0.00", gst_total: "0.00", total: "0.00", has_issues: false };
@@ -123,6 +135,8 @@ interface World {
   /** Answers GET /products?... for the list screen (page_size 20). Throw to fail. */
   list: (params: URLSearchParams) => unknown;
   listCalls: string[];
+  /** GET /products/{id}: the detail, or an error to throw. */
+  detail: unknown;
 }
 
 let world: World;
@@ -138,6 +152,7 @@ function resetWorld() {
     categories: [],
     list: () => ({ items: [TEA], page: 1, page_size: 20, total: 1 }),
     listCalls: [],
+    detail: DETAIL,
   };
 }
 
@@ -153,6 +168,10 @@ mockApiJson.mockImplementation(async (path: string, init?: RequestInit) => {
   if (path === "/home") return world.home;
   if (path.startsWith("/products?page_size=8")) return world.products;
   if (path === "/categories") return world.categories;
+  if (path.startsWith("/products/")) {
+    if (world.detail instanceof Error) throw world.detail;
+    return world.detail;
+  }
   if (path.startsWith("/products?")) {
     world.listCalls.push(path);
     return world.list(new URLSearchParams(path.split("?")[1]));
@@ -573,5 +592,213 @@ describe("Products list and search (A7)", () => {
     world.list = () => pageOf([product(1)], 1, 1);
     renderWithApp(<ProductsScreen />);
     expect(await screen.findByText("₹1,260.00 incl. GST")).toBeTruthy();
+  });
+});
+
+// ---- Task 3: Product detail ---------------------------------------------------------------------
+
+describe("Product detail (A8)", () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  async function renderDetail() {
+    mockParams = { id: "tea-id" };
+    renderWithApp(<ProductScreen />);
+    await screen.findByText("Premium Tea 250 g");
+  }
+
+  it("shows the peach screen details, the MOQ in the stepper and the live line total", async () => {
+    await renderDetail();
+    expect(screen.getByText("SKU TEA-250")).toBeTruthy();
+    expect(screen.getByText("₹100.00")).toBeTruthy();
+    expect(screen.getByText("MRP ₹125.00")).toBeTruthy();
+    expect(screen.getByText("+ 5% GST")).toBeTruthy();
+    expect(screen.getByText("In stock")).toBeTruthy();
+    expect(screen.getByTestId("line-total")).toHaveTextContent("₹1,200.00");
+    expect(screen.getByTestId("line-gst")).toHaveTextContent("+ GST ₹60.00");
+    expect(screen.getByRole("button", { name: "Add to cart" })).toBeTruthy();
+    expect(screen.getByText("About this product")).toBeTruthy();
+    expect(screen.getByText("Carton of 12")).toBeTruthy();
+    expect(screen.getAllByText("12 units")).toHaveLength(2);
+    expect(screen.getByText("Fresh CTC leaf tea.")).toBeTruthy();
+    expect(screen.getByText(/Prices do not include GST/)).toBeTruthy();
+    // Names show in full on the detail screen.
+    expect(screen.getByText("Premium Tea 250 g").props.numberOfLines).toBeUndefined();
+  });
+
+  it("moves by the step, updates the line total on every press and never goes below the minimum", async () => {
+    await renderDetail();
+    const plus = screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" });
+    const minus = screen.getByRole("button", { name: "Decrease quantity of Premium Tea 250 g by 12" });
+    fireEvent.press(plus);
+    expect(screen.getByTestId("line-total")).toHaveTextContent("₹2,400.00");
+    expect(screen.getByTestId("line-gst")).toHaveTextContent("+ GST ₹120.00");
+    fireEvent.press(minus);
+    expect(screen.getByTestId("line-total")).toHaveTextContent("₹1,200.00");
+    fireEvent.press(minus);
+    expect(await screen.findByText("The minimum order is 12.")).toBeTruthy();
+    expect(screen.getByTestId("line-total")).toHaveTextContent("₹1,200.00");
+  });
+
+  it("adds the chosen quantity, toasts, and then offers Go to cart", async () => {
+    await renderDetail();
+    fireEvent.press(screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" }));
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Add to cart" }));
+    });
+    expect(world.puts).toEqual([{ path: "/cart/items/tea-id", body: { quantity: 24 } }]);
+    expect(await screen.findByText("Added 24 × Premium Tea 250 g to your cart.")).toBeTruthy();
+    const goToCart = await screen.findByRole("button", { name: "Go to cart" });
+    // The line total now comes from the server's cart line.
+    expect(screen.getByTestId("line-total")).toHaveTextContent("₹2,400.00");
+    fireEvent.press(goToCart);
+    expect(mockRouter.push).toHaveBeenCalledWith("/cart");
+  });
+
+  it("starts at the cart quantity, offers Update cart when it differs, and says Cart updated.", async () => {
+    world.cart = cartWith(TEA, 24);
+    await renderDetail();
+    expect(await screen.findByRole("button", { name: "Go to cart" })).toBeTruthy();
+    expect(screen.getByTestId("line-total")).toHaveTextContent("₹2,400.00");
+    fireEvent.press(screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" }));
+    expect(screen.getByRole("button", { name: "Update cart" })).toBeTruthy();
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Update cart" }));
+    });
+    expect(world.puts[0].body).toEqual({ quantity: 36 });
+    expect(await screen.findByText("Cart updated.")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Go to cart" })).toBeTruthy();
+  });
+
+  it("restores the last good quantity when the server says there is not enough stock", async () => {
+    world.cart = cartWith(TEA, 24);
+    await renderDetail();
+    await screen.findByRole("button", { name: "Go to cart" });
+    fireEvent.press(screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" }));
+    expect(screen.getByTestId("line-total")).toHaveTextContent("₹3,600.00");
+    world.putError = new ApiError(409, "insufficient_stock", "Not enough stock");
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Update cart" }));
+    });
+    expect(await screen.findByText("We do not have that much in stock. Try a smaller quantity.")).toBeTruthy();
+    expect(screen.getByTestId("line-total")).toHaveTextContent("₹2,400.00");
+    expect(screen.getByRole("button", { name: "Go to cart" })).toBeTruthy();
+    // The app never shows a stock number.
+    expect(screen.queryByText(/in stock:|available/i)).toBeNull();
+  });
+
+  it("replaces the stepper and button with the out-of-stock Callout when the server says out_of_stock", async () => {
+    await renderDetail();
+    world.putError = new ApiError(409, "out_of_stock", "Out of stock");
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Add to cart" }));
+    });
+    expect(await screen.findAllByText("This item is out of stock right now. Please check again later.")).not.toHaveLength(0);
+    expect(screen.queryByRole("button", { name: "Add to cart" })).toBeNull();
+    expect(screen.queryByLabelText("Quantity of Premium Tea 250 g")).toBeNull();
+  });
+
+  it("shows the Callout instead of the stepper for a product that is out of stock", async () => {
+    world.detail = { ...DETAIL, stock_status: "out_of_stock" };
+    await renderDetail();
+    expect(screen.getByText("This item is out of stock right now. Please check again later.")).toBeTruthy();
+    expect(screen.getByText("Out of stock")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add to cart" })).toBeNull();
+    expect(screen.queryByLabelText("Quantity of Premium Tea 250 g")).toBeNull();
+  });
+
+  it("is adjustable for TalkBack with increment and decrement actions and the value in units", async () => {
+    await renderDetail();
+    const quantity = screen.getByLabelText("Quantity of Premium Tea 250 g");
+    expect(quantity.props.accessibilityRole).toBe("adjustable");
+    expect(quantity.props.accessibilityValue).toEqual({ text: "12 units" });
+    expect(quantity.props.accessibilityActions.map((a: { name: string }) => a.name)).toEqual(["increment", "decrement"]);
+    await act(async () => {
+      quantity.props.onAccessibilityAction({ nativeEvent: { actionName: "increment" } });
+    });
+    expect(screen.getByLabelText("Quantity of Premium Tea 250 g").props.accessibilityValue).toEqual({ text: "24 units" });
+  });
+
+  it("repeats about 6 times a second after holding for 400 ms, and stops on release", async () => {
+    await renderDetail();
+    jest.useFakeTimers();
+    const plus = screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" });
+    await act(async () => {
+      fireEvent(plus, "longPress");
+    });
+    for (let i = 0; i < 3; i++) {
+      await act(async () => {
+        jest.advanceTimersByTime(167);
+      });
+    }
+    expect(screen.getByLabelText("Quantity of Premium Tea 250 g").props.accessibilityValue).toEqual({ text: "60 units" });
+    await act(async () => {
+      fireEvent(screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" }), "pressOut");
+    });
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(screen.getByLabelText("Quantity of Premium Tea 250 g").props.accessibilityValue).toEqual({ text: "60 units" });
+  });
+
+  it("shows the emoji on the peach tile when there is no photo", async () => {
+    await renderDetail();
+    // The emoji is decorative: hidden from TalkBack, so it is found only with hidden elements included.
+    expect(screen.getByText("🍵", HIDDEN)).toBeTruthy();
+    expect(screen.queryByTestId("product-photo")).toBeNull();
+  });
+
+  it("shows a neutral image icon when there is neither photo nor emoji", async () => {
+    world.detail = { ...DETAIL, icon: null };
+    await renderDetail();
+    expect(screen.getByText("image-outline", HIDDEN)).toBeTruthy();
+  });
+
+  it("sends the token as a header only, never in the URL, with a token-free disk cache key", async () => {
+    world.detail = { ...DETAIL, images: [{ thumb_url: "/media/m1/thumb", full_url: "/media/m1/full" }] };
+    await renderDetail();
+    const photo = await screen.findByTestId("product-photo");
+    expect(photo.props.source.uri).toBe("http://api.test/media/m1/full");
+    expect(photo.props.source.headers).toEqual({ Authorization: "Bearer test-token" });
+    expect(photo.props.source.cacheKey).toBe("/media/m1/full");
+    expect(photo.props.cachePolicy).toBe("disk");
+    expect(photo.props.accessibilityLabel).toBe("Premium Tea 250 g");
+    expect(screen.queryAllByTestId("photo-dot")).toHaveLength(0);
+    // A failed photo falls back to the emoji tile.
+    fireEvent(photo, "error");
+    expect(await screen.findByText("🍵", HIDDEN)).toBeTruthy();
+    expect(screen.queryByTestId("product-photo")).toBeNull();
+  });
+
+  it("shows a pager with dots and Photo 2 of 3 when there are several photos", async () => {
+    world.detail = {
+      ...DETAIL,
+      images: [1, 2, 3].map((n) => ({ thumb_url: `/media/m${n}/thumb`, full_url: `/media/m${n}/full` })),
+    };
+    await renderDetail();
+    expect(await screen.findAllByTestId("photo-dot")).toHaveLength(3);
+    expect(screen.getByLabelText("Photo 1 of 3")).toBeTruthy();
+    await act(async () => {
+      fireEvent(screen.UNSAFE_getByType(FlatList), "momentumScrollEnd", { nativeEvent: { contentOffset: { x: 750 } } });
+    });
+    expect(screen.getByLabelText("Photo 2 of 3")).toBeTruthy();
+  });
+
+  it("goes back with the Back to products button", async () => {
+    await renderDetail();
+    fireEvent.press(screen.getByRole("button", { name: "Back to products" }));
+    expect(mockRouter.back).toHaveBeenCalled();
+  });
+
+  it("shows the not-found and error states", async () => {
+    mockParams = { id: "gone" };
+    world.detail = new ApiError(404, "not_found", "Not found");
+    const first = renderWithApp(<ProductScreen />);
+    expect(await screen.findByText("We could not find that product")).toBeTruthy();
+    first.unmount();
+    world.detail = new ApiError(0, "network_error", "Cannot reach the server.");
+    renderWithApp(<ProductScreen />);
+    expect(await screen.findByText("We could not load this product")).toBeTruthy();
   });
 });

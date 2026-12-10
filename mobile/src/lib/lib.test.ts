@@ -1,4 +1,5 @@
 import { formatDate, formatDateTime, formatMoney, formatQty, plural } from "./format";
+import { lineTotalPaise, paiseToString, stepDown, stepUp, toPaise, validQuantity } from "./qty";
 
 describe("formatMoney (UI-06)", () => {
   it("groups in lakhs and always shows two decimals", () => {
@@ -65,5 +66,74 @@ describe("formatDateTime and formatDate (fixed +05:30)", () => {
   it("gives a dash for an invalid date", () => {
     expect(formatDateTime("not a date")).toBe("—");
     expect(formatDate("")).toBe("—");
+  });
+});
+
+
+describe("validQuantity (D-20: moq + k x step)", () => {
+  it("accepts only the minimum and whole steps above it", () => {
+    expect(validQuantity(36, 12, 12)).toBe(true);
+    expect(validQuantity(12, 12, 12)).toBe(true);
+    expect(validQuantity(18, 12, 12)).toBe(false);
+    expect(validQuantity(11, 12, 12)).toBe(false);
+    expect(validQuantity(0, 12, 12)).toBe(false);
+    expect(validQuantity(13, 10, 3)).toBe(true); // 10 + 1 x 3
+    expect(validQuantity(14, 10, 3)).toBe(false);
+    expect(validQuantity(12.5, 12, 1)).toBe(false);
+  });
+});
+
+describe("stepUp and stepDown", () => {
+  it("moves by the step and never goes below the minimum", () => {
+    expect(stepUp(12, 12, 12)).toBe(24);
+    expect(stepUp(13, 10, 3)).toBe(16);
+    expect(stepDown(24, 12, 12)).toBe(12);
+    expect(stepDown(12, 12, 12)).toBeNull();
+    expect(stepDown(13, 10, 3)).toBe(10);
+    expect(stepDown(10, 10, 3)).toBeNull();
+  });
+
+  it("stops at the largest quantity the server accepts", () => {
+    expect(stepUp(1_000_000, 12, 1)).toBe(1_000_000);
+    expect(stepUp(999_999, 12, 12)).toBe(999_999);
+  });
+});
+
+describe("toPaise and paiseToString", () => {
+  it("turns a money string into whole paise and back, with string work only", () => {
+    expect(toPaise("100.00")).toBe(10000);
+    expect(toPaise("95")).toBe(9500);
+    expect(toPaise("0.5")).toBe(50);
+    expect(toPaise("19.99")).toBe(1999);
+    expect(toPaise("1.005")).toBe(101); // half up
+    expect(paiseToString(240000)).toBe("2400.00");
+    expect(paiseToString(5)).toBe("0.05");
+    expect(paiseToString(0)).toBe("0.00");
+  });
+});
+
+describe("lineTotalPaise (display only, integer paise, half up)", () => {
+  it("24 x 100.00 at 5% is 240000 + 12000", () => {
+    expect(lineTotalPaise(10000, 24, "5.00")).toEqual({ sub: 240000, gst: 12000, total: 252000 });
+  });
+
+  it("24 x 95.00 at 5% is 228000 + 11400", () => {
+    expect(lineTotalPaise(9500, 24, "5.00")).toEqual({ sub: 228000, gst: 11400, total: 239400 });
+  });
+
+  it("the two lines together are 491400, shown as ₹4,914.00", () => {
+    const tea = lineTotalPaise(toPaise("100.00"), 24, "5.00");
+    const rice = lineTotalPaise(toPaise("95.00"), 24, "5.00");
+    const together = tea.total + rice.total;
+    expect(together).toBe(491400);
+    expect(formatMoney(paiseToString(together))).toBe("₹4,914.00");
+  });
+
+  it("rounds half a paisa up and a smaller fraction down", () => {
+    expect(lineTotalPaise(10, 1, "5.00").gst).toBe(1); // 0.5 paisa
+    expect(lineTotalPaise(9, 1, "5.00").gst).toBe(0); // 0.45 paisa
+    expect(lineTotalPaise(30, 1, "5.00").gst).toBe(2); // 1.5 paisa
+    expect(lineTotalPaise(1000, 3, "2.50").gst).toBe(75);
+    expect(lineTotalPaise(1000, 3, "0").gst).toBe(0);
   });
 });
