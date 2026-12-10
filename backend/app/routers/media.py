@@ -24,8 +24,9 @@ from app.services.profiles import Principal
 router = APIRouter(tags=["media"])
 
 MEDIA_HEADERS = {
-    # One day only, so a removed or reordered photo is not cached for long.
-    "Cache-Control": "private, max-age=86400",
+    # IN-03: never kept on disk, so nothing is left in a shared browser after sign-out. The admin
+    # panel holds the photo in memory for the session; the app clears its own cache on sign-out.
+    "Cache-Control": "private, no-store",
     "X-Content-Type-Options": "nosniff",
 }
 

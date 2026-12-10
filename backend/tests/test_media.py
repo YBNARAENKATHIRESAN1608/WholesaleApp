@@ -94,6 +94,9 @@ def test_a_member_sees_the_photo_of_a_visible_product(client, member_headers, ph
     response = client.get(f"/media/{photo.id}/thumb", headers=member_headers)
     assert response.status_code == 200
     assert response.headers["content-type"] == "image/webp"
+    # IN-03: nothing may stay in a shared browser's disk cache after sign-out.
+    assert response.headers["cache-control"] == "private, no-store"
+    assert response.headers["x-content-type-options"] == "nosniff"
 
 
 @pytest.mark.parametrize("hidden", ["product", "sub_category", "parent_category"])
