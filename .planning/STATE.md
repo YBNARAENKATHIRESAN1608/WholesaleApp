@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 3
 current_phase_name: Member App, Cart, Checkout & Orders
 status: executing
-stopped_at: Completed 03-03-PLAN.md
-last_updated: "2026-12-10T03:19:59.538Z"
+stopped_at: Completed 03-12-PLAN.md
+last_updated: "2026-12-10T03:43:11.833Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 3 execution started
-state_head: 6ad3e15a33ff6f6bb1fe5c11b7fc96df19c19af0
+state_head: d41cb3be7419b1ab53f3d26a014063178786de89
 progress:
   total_phases: 5
   completed_phases: 2
   total_plans: 34
-  completed_plans: 23
+  completed_plans: 24
   percent: 40
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-08)
 ## Current Position
 
 Phase: 3 (Member App, Cart, Checkout & Orders) — EXECUTING
-Plan: 7 of 17
+Plan: 8 of 17
 Status: Ready to execute
 Last activity: 2026-12-10 — Phase 3 execution started
 
@@ -80,6 +80,7 @@ Progress: [████░░░░░░] 40%
 | Phase 03 P07 | 25min | 3 tasks | 10 files |
 | Phase 3 P11 | 2 sessions | 2 tasks | 14 files |
 | Phase 3 P03 | 40min | 3 tasks | 7 files |
+| Phase 3 P12 | 1 session | 3 tasks | 15 files |
 
 ## Accumulated Context
 
@@ -136,6 +137,9 @@ Recent decisions affecting current work:
 - [Phase 3]: 03-11: expo-router 57.0.32 peers (reanimated 4.5.1, worklets 0.10.1, gesture-handler 2.32.0, react-dom 19.2.3) and expo-asset 57.0.22 pinned directly; decode-uri-component high advisory is a documented exception until SDK 58
 - [Phase 3]: 03-03: admin cancel reuses cancel_order(member_id=None) so member and admin cancel share one stock-restoring path; other status moves lock the order row and use check_transition
 - [Phase 3]: 03-03: the order list and the CSV export share one statement builder (admin_orders_statement), so filters and invalid_date_range cannot drift; csvsafe is the single formula-injection writer for product and order CSV
+- [Phase 3]: Chunked secure-store session adapter (1,500-char parts, count last, this-device-only); no AsyncStorage
+- [Phase 3]: Transient offline or 5xx failures while checking the saved session keep the stored session; only real refusals run endSession
+- [Phase 3]: Root Stack.Protected order is (auth), (app), change-password so members open the app and only needs-password-change lands on the forced screen
 
 ### Pending Todos
 
@@ -160,6 +164,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-10T03:19:58.561Z
-Stopped at: Completed 03-03-PLAN.md
+Last session: 2026-12-10T03:43:10.811Z
+Stopped at: Completed 03-12-PLAN.md
 Resume file: None

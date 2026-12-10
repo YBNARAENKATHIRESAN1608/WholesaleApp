@@ -9,11 +9,11 @@
 ### Authentication & Accounts
 
 - [x] **AUTH-01**: Admin can create a member account with a username, a temporary password and business details (name, contact, phone, GSTIN, address, state). There is no public sign-up path.
-- [ ] **AUTH-02**: A member can log in with a username and password. The username maps to the Supabase email `username@members.invalid`.
+- [x] **AUTH-02**: A member can log in with a username and password. The username maps to the Supabase email `username@members.invalid`.
 - [x] **AUTH-03**: A member with a temporary password is forced to set a new password (at least 10 characters) before any other API works. After that the temporary password no longer works.
 - [x] **AUTH-04**: Admin can deactivate a member, which blocks login and every API call immediately.
 - [x] **AUTH-05**: Admin can reset a member's password, which sets a new temporary password and forces a change again.
-- [ ] **AUTH-06**: The member app stays signed in between launches. The session is held in secure device storage (Keychain or Keystore).
+- [x] **AUTH-06**: The member app stays signed in between launches. The session is held in secure device storage (Keychain or Keystore).
 - [x] **AUTH-07**: Admin users log into the admin panel with the same login system, and only accounts with the admin role are admitted.
 - [ ] **AUTH-08**: A new retailer can request an account from the member app: business name, contact, phone, e-mail (required), optional GSTIN, address, state, and a username and password they choose. The request grants no access. The person cannot sign in or see any catalogue data until an admin approves. Admins see pending requests on a Requests screen in the admin panel and can accept them, or reject them with an optional reason that the requester sees in the app; a rejected requester may apply again. On acceptance the retailer receives an e-mail and can sign in with the password they chose. The public request endpoint is rate-limited and spam-protected. Admins can still add members directly, and admin or staff accounts can only be created by an admin, never by request.
 
@@ -153,11 +153,11 @@
 | Requirement | Phase | Status |
 |-------------|-------|--------|
 | AUTH-01 | Phase 2 | Complete |
-| AUTH-02 | Phase 3 | Pending |
+| AUTH-02 | Phase 3 | Complete |
 | AUTH-03 | Phase 1 | Complete |
 | AUTH-04 | Phase 2 | Complete |
 | AUTH-05 | Phase 2 | Complete |
-| AUTH-06 | Phase 3 | Pending |
+| AUTH-06 | Phase 3 | Complete |
 | AUTH-07 | Phase 2 | Complete |
 | SEC-01 | Phase 1 | Complete |
 | SEC-02 | Phase 1 | Complete |
