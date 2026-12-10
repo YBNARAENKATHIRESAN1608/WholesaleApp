@@ -180,3 +180,320 @@ def test_a_member_token_is_refused_on_approve(client, make_member, member_header
     )
     assert response.status_code == 403
     assert response.json()["code"] == "admin_required"
+
+
+# ---- reject ----------------------------------------------------------------------------------
+
+REASON = "We could not match your GSTIN."
+
+
+def reject(client, headers, request_id, reason=REASON):
+    return client.post(
+        f"/admin/account-requests/{request_id}/reject", headers=headers, json={"reason": reason}
+    )
+
+
+def approve(client, headers, request_id):
+    return client.post(f"/admin/account-requests/{request_id}/approve", headers=headers)
+
+
+def test_rejecting_deletes_the_account_keeps_the_reason_and_frees_the_username(
+    client, admin, admin_headers, db_session, local_auth_admin
+):
+    token = submit(client)
+    request_id = request_id_for(db_session)
+    email = member_email("lakshmi.stores")
+    user_id = local_auth_admin.find_user_id(email)
+    assert user_id is not None
+
+    response = reject(client, admin_headers, request_id)
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["status"] == "rejected"
+    assert body["reject_reason"] == REASON
+    assert body["decided_by_username"] == "the.owner"
+    assert local_auth_admin.find_user_id(email) is None
+    assert db_session.get(Profile, user_id) is None
+
+    row = db_session.get(AccountRequest, request_id)
+    assert row.status == "rejected"
+    assert row.reject_reason == REASON
+    assert row.decided_by == admin.id
+    assert row.decided_at is not None
+
+    assert status_of(client, token).json() == {"status": "rejected", "reason": REASON}
+
+    # The same person can apply again with the same username.
+    assert client.post("/account-requests", json=valid_body()).status_code == 201
+
+    rows = audit_rows(db_session, "account_request.reject")
+    assert len(rows) == 1
+    assert rows[0].actor_id == admin.id
+    assert rows[0].details == {"username": "lakshmi.stores", "reason_given": True}
+
+
+@pytest.mark.parametrize("reason", ["", "   ", None])
+def test_a_blank_or_missing_reason_is_stored_as_null(
+    client, admin_headers, db_session, reason, local_auth_admin
+):
+    token = submit(client)
+    response = reject(client, admin_headers, request_id_for(db_session), reason)
+
+    assert response.status_code == 200
+    assert response.json()["reject_reason"] is None
+    assert status_of(client, token).json() == {"status": "rejected", "reason": None}
+    rows = audit_rows(db_session, "account_request.reject")
+    assert rows[0].details["reason_given"] is False
+
+
+def test_the_reason_is_at_most_500_characters_and_nothing_else_is_accepted(
+    client, admin_headers, db_session
+):
+    submit(client)
+    request_id = request_id_for(db_session)
+
+    assert reject(client, admin_headers, request_id, "x" * 501).status_code == 422
+    too_much = client.post(
+        f"/admin/account-requests/{request_id}/reject",
+        headers=admin_headers,
+        json={"reason": "no", "status": "approved"},
+    )
+    assert too_much.status_code == 422
+    assert db_session.get(AccountRequest, request_id).status == "pending"
+
+    assert reject(client, admin_headers, request_id, "x" * 500).status_code == 200
+
+
+@pytest.mark.parametrize("first", ["approve", "reject"])
+@pytest.mark.parametrize("second", ["approve", "reject"])
+def test_a_decided_request_cannot_be_decided_again(
+    client, admin_headers, db_session, first, second
+):
+    submit(client)
+    request_id = request_id_for(db_session)
+    decide = {"approve": approve, "reject": reject}
+    assert decide[first](client, admin_headers, request_id).status_code == 200
+
+    again = decide[second](client, admin_headers, request_id)
+
+    assert again.status_code == 409
+    assert again.json()["code"] == "not_pending"
+    # Only the first decision was audited; the refused second one left no row.
+    assert len(audit_rows(db_session, f"account_request.{first}")) == 1
+    if first != second:
+        assert audit_rows(db_session, f"account_request.{second}") == []
+
+
+def test_an_unknown_request_is_404(client, admin_headers):
+    missing = "00000000-0000-4000-8000-000000000000"
+    assert approve(client, admin_headers, missing).status_code == 404
+    assert reject(client, admin_headers, missing).status_code == 404
+    detail = client.get(f"/admin/account-requests/{missing}", headers=admin_headers)
+    assert detail.status_code == 404
+
+
+def test_a_failed_unban_returns_502_and_changes_nothing(
+    client, spy, admin_headers, db_session, local_auth_admin
+):
+    from app.services.auth_admin import AuthAdminError
+
+    submit(client)
+    request_id = request_id_for(db_session)
+    spy.fail["set_banned"] = AuthAdminError("boom")
+
+    response = approve(client, admin_headers, request_id)
+
+    assert response.status_code == 502
+    assert response.json()["code"] == "auth_unavailable"
+    row = db_session.get(AccountRequest, request_id)
+    db_session.refresh(row)
+    assert row.status == "pending"
+    assert row.decided_by is None
+    profile = db_session.scalars(select(Profile).where(Profile.username == "lakshmi.stores")).one()
+    assert profile.is_active is False
+    assert local_auth_admin.verify_password(member_email("lakshmi.stores"), PASSWORD) is None
+    assert audit_rows(db_session, "account_request.approve") == []
+
+
+def test_a_failed_auth_delete_returns_502_and_keeps_the_request(
+    client, spy, admin_headers, db_session
+):
+    from app.services.auth_admin import AuthAdminError
+
+    submit(client)
+    request_id = request_id_for(db_session)
+    spy.fail["delete_user"] = AuthAdminError("boom")
+
+    response = reject(client, admin_headers, request_id)
+
+    assert response.status_code == 502
+    assert response.json()["code"] == "auth_unavailable"
+    row = db_session.get(AccountRequest, request_id)
+    db_session.refresh(row)
+    assert row.status == "pending"
+    assert row.reject_reason is None
+    assert (
+        db_session.scalars(select(Profile).where(Profile.username == "lakshmi.stores")).one()
+        is not None
+    )
+    assert audit_rows(db_session, "account_request.reject") == []
+
+
+# ---- list and detail -------------------------------------------------------------------------
+
+
+def _backdate(db_session, request_id, minutes_ago: int) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    row = db_session.get(AccountRequest, request_id)
+    row.created_at = datetime.now(UTC) - timedelta(minutes=minutes_ago)
+    db_session.flush()
+
+
+@pytest.fixture
+def three_requests(client, admin_headers, db_session):
+    """oldest: approved, middle: rejected, newest: pending (plus a second pending, newer)."""
+    submit(client, username="first.shop", business_name="Alpha Traders", contact_name="Asha",
+           email="asha@gmail.com")
+    submit(client, username="second.shop", business_name="Beta 100% Stores", contact_name="Bala",
+           email="bala@gmail.com")
+    submit(client, username="third.shop", business_name="Gamma Mart", contact_name="Gita",
+           email="gita@gmail.com")
+    submit(client, username="fourth.shop", business_name="Delta Mart", contact_name="Dev",
+           email="dev@gmail.com")
+    ids = {
+        name: request_id_for(db_session, f"{name}.shop")
+        for name in ("first", "second", "third", "fourth")
+    }
+    for minutes_ago, name in ((40, "first"), (30, "second"), (20, "third"), (10, "fourth")):
+        _backdate(db_session, ids[name], minutes_ago)
+    assert approve(client, admin_headers, ids["first"]).status_code == 200
+    assert reject(client, admin_headers, ids["second"]).status_code == 200
+    return ids
+
+
+def usernames(response) -> list[str]:
+    assert response.status_code == 200, response.text
+    return [item["username"] for item in response.json()["items"]]
+
+
+def test_the_list_shows_pending_first_oldest_first(client, admin_headers, three_requests):
+    response = client.get("/admin/account-requests", headers=admin_headers)
+
+    assert usernames(response) == ["third.shop", "fourth.shop"]
+    body = response.json()
+    assert body["total"] == 2
+    assert body["page_size"] == 25
+    assert set(body["items"][0]) == {
+        "id", "business_name", "contact_name", "phone", "email", "username", "status",
+        "requested_at", "decided_at",
+    }
+
+
+def test_status_all_is_newest_first_and_status_filters(client, admin_headers, three_requests):
+    everything = client.get("/admin/account-requests?status=all", headers=admin_headers)
+    assert usernames(everything) == ["fourth.shop", "third.shop", "second.shop", "first.shop"]
+
+    approved = client.get("/admin/account-requests?status=approved", headers=admin_headers)
+    assert usernames(approved) == ["first.shop"]
+    rejected = client.get("/admin/account-requests?status=rejected", headers=admin_headers)
+    assert usernames(rejected) == ["second.shop"]
+    assert client.get(
+        "/admin/account-requests?status=bogus", headers=admin_headers
+    ).status_code == 422
+
+
+def test_sort_allow_list(client, admin_headers, three_requests):
+    by_name = client.get(
+        "/admin/account-requests?status=all&sort=business_name", headers=admin_headers
+    )
+    assert usernames(by_name) == ["first.shop", "second.shop", "fourth.shop", "third.shop"]
+    oldest = client.get(
+        "/admin/account-requests?status=all&sort=requested_at", headers=admin_headers
+    )
+    assert usernames(oldest) == ["first.shop", "second.shop", "third.shop", "fourth.shop"]
+    assert client.get(
+        "/admin/account-requests?sort=token_hash", headers=admin_headers
+    ).status_code == 422
+
+
+def test_search_matches_business_contact_and_username_with_literal_wildcards(
+    client, admin_headers, three_requests
+):
+    def found(q: str) -> list[str]:
+        return usernames(
+            client.get("/admin/account-requests", params={"status": "all", "q": q},
+                       headers=admin_headers)
+        )
+
+    assert found("gamma") == ["third.shop"]  # business
+    assert found("dev") == ["fourth.shop"]  # contact
+    assert found("fourth.") == ["fourth.shop"]  # username
+    assert found("%") == ["second.shop"]  # only the business with a literal percent sign
+    assert found("_") == []  # no business, contact or username has a literal underscore
+    assert found("zzz") == []
+    too_long = client.get(
+        "/admin/account-requests", params={"q": "x" * 65}, headers=admin_headers
+    )
+    assert too_long.status_code == 422
+
+
+def test_paging(client, admin_headers, three_requests):
+    page = client.get(
+        "/admin/account-requests?status=all&page_size=2&page=2", headers=admin_headers
+    )
+    assert usernames(page) == ["second.shop", "first.shop"]
+    assert page.json()["total"] == 4
+
+
+def test_the_detail_has_every_field_and_no_secret(
+    client, admin_headers, three_requests, db_session
+):
+    response = client.get(
+        f"/admin/account-requests/{three_requests['second']}", headers=admin_headers
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["gstin"] == GSTIN
+    assert body["address"] == "12 Market Street, Chennai 600001"
+    assert body["state"] == "Tamil Nadu"
+    assert body["state_code"] == "33"
+    assert body["reject_reason"] == REASON
+    assert body["decided_by_username"] == "the.owner"
+    assert body["status"] == "rejected"
+    assert not [key for key in body if "password" in key or "token" in key]
+    pending = client.get(
+        f"/admin/account-requests/{three_requests['third']}", headers=admin_headers
+    ).json()
+    assert pending["decided_by_username"] is None
+    assert pending["decided_at"] is None
+
+
+def test_a_member_token_is_refused_on_every_route(
+    client, make_member, member_headers, three_requests
+):
+    headers = member_headers(make_member())
+    request_id = three_requests["third"]
+    calls = [
+        client.get("/admin/account-requests", headers=headers),
+        client.get(f"/admin/account-requests/{request_id}", headers=headers),
+        client.post(f"/admin/account-requests/{request_id}/approve", headers=headers),
+        client.post(
+            f"/admin/account-requests/{request_id}/reject", headers=headers, json={"reason": None}
+        ),
+    ]
+    for response in calls:
+        assert response.status_code == 403
+        assert response.json()["code"] == "admin_required"
+
+
+def test_no_token_is_401_on_every_route(client, three_requests):
+    request_id = three_requests["third"]
+    assert client.get("/admin/account-requests").status_code == 401
+    assert client.get(f"/admin/account-requests/{request_id}").status_code == 401
+    assert client.post(f"/admin/account-requests/{request_id}/approve").status_code == 401
+    assert client.post(
+        f"/admin/account-requests/{request_id}/reject", json={"reason": None}
+    ).status_code == 401

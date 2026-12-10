@@ -18,11 +18,12 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.errors import ApiError
+from app.core.pagination import Page, PageParams, like_escape, paginate, parse_sort
 from app.models.profile import AccountRequest, Profile
 from app.services import audit
 from app.services.auth_admin import (
@@ -223,3 +224,66 @@ def approve_request(
     db.refresh(row)
     logger.info("Account request %s approved by %s", row.id, actor_id)
     return row
+
+
+def reject_request(
+    db: Session, actor_id: UUID, auth_admin: AuthAdmin, request_id: UUID, reason: str | None
+) -> AccountRequest:
+    """Delete the Supabase user first (a failure changes nothing), then the inactive profile.
+
+    The request row stays, with the reason, so the app can show it; once it is no longer pending
+    the partial unique index lets the same username apply again.
+    """
+    row = _lock_pending(db, request_id)
+    if row.user_id is not None:
+        try:
+            auth_admin.delete_user(row.user_id)
+        except AuthAdminError:
+            raise ApiError(502, "Account service unavailable", "auth_unavailable") from None
+        profile = db.get(Profile, row.user_id, with_for_update=True)
+        # Only a profile that is still waiting on this request may be removed.
+        if profile is not None and not profile.is_active and profile.role == "member":
+            db.delete(profile)
+    row.status = "rejected"
+    row.reject_reason = reason
+    row.decided_by = actor_id
+    row.decided_at = datetime.now(UTC)
+    audit.record(
+        db, actor_id, "account_request.reject", "account_request", str(row.id),
+        {"username": row.username, "reason_given": reason is not None},
+    )
+    db.commit()
+    db.refresh(row)
+    logger.info("Account request %s rejected by %s", row.id, actor_id)
+    return row
+
+
+MAX_SEARCH_LENGTH = 64
+REQUEST_SORTS = {
+    "requested_at": AccountRequest.created_at,
+    "business_name": AccountRequest.business_name,
+}
+
+
+def list_requests(
+    db: Session, status: str, q: str | None, sort: str | None, params: PageParams, to_item: Any
+) -> Page:
+    """One page of requests. Pending shows oldest first (the queue), the rest newest first."""
+    stmt = select(AccountRequest)
+    if status != "all":
+        stmt = stmt.where(AccountRequest.status == status)
+    term = (q or "").strip()[:MAX_SEARCH_LENGTH]
+    if term:
+        pattern = f"%{like_escape(term)}%"
+        stmt = stmt.where(
+            or_(
+                AccountRequest.business_name.ilike(pattern, escape="\\"),
+                AccountRequest.contact_name.ilike(pattern, escape="\\"),
+                AccountRequest.username.ilike(pattern, escape="\\"),
+            )
+        )
+    default = "requested_at" if status == "pending" else "-requested_at"
+    stmt = stmt.order_by(
+        *parse_sort(sort, REQUEST_SORTS, default, tiebreaker=AccountRequest.id)
+    )
+    return paginate(db, stmt, params, to_item)
