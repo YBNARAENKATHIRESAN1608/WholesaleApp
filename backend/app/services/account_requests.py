@@ -11,7 +11,6 @@ Nothing here logs the request body, password, token, e-mail or phone (T-03-32).
 from __future__ import annotations
 
 import hashlib
-import hmac
 import logging
 import secrets
 from datetime import UTC, datetime
@@ -243,10 +242,15 @@ def _adopt_orphan(db: Session, auth_admin: AuthAdmin, email: str, password: str)
 
 
 def request_status(db: Session, token: str) -> tuple[str, str | None]:
-    """The status of the request this token belongs to, and the reason only when rejected."""
+    """The status of the request this token belongs to, and the reason only when rejected.
+
+    The lookup by hash is the whole check, and it is not constant-time (an index lookup). That is
+    safe: tokens are 256-bit random values and only their SHA-256 is stored, so the timing of a
+    lookup can reveal at most something about a hash, which gives no usable hint towards a token.
+    """
     digest = hash_token(token)
     row = db.scalars(select(AccountRequest).where(AccountRequest.token_hash == digest)).first()
-    if row is None or not hmac.compare_digest(row.token_hash, digest):
+    if row is None:
         raise _invalid_token()
     return row.status, (row.reject_reason if row.status == "rejected" else None)
 
