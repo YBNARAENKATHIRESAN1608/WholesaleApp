@@ -6,19 +6,28 @@ the SMTP class is replaced by a fake and the Expo service by ``httpx.MockTranspo
 
 from __future__ import annotations
 
+import json
 import logging
 import smtplib
+import uuid
 from decimal import Decimal
 
+import httpx
 import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session, sessionmaker
 
-from app.models import BusinessSettings
+from app.models import BusinessSettings, DeviceToken, Profile
 from app.services import orders
 from app.services.notifications import (
+    PUSH_BODIES,
+    PUSH_TITLE,
+    ExpoPushSender,
     NewOrderEvent,
     NoopEmailSender,
     Notifier,
     SmtpEmailSender,
+    StatusEvent,
     build_notifier,
     clean_subject,
 )
@@ -299,3 +308,267 @@ def test_the_recording_notifier_can_fail_on_demand():
     notifier = RecordingNotifier(fail=True)
     with pytest.raises(RuntimeError):
         notifier.order_placed(EVENT)
+
+
+# ---- push on every admin status change (NTF-01) ----------------------------------------------
+
+TOKEN_A = "ExponentPushToken[aaaaaaaaaa01]"  # noqa: S105
+TOKEN_B = "ExponentPushToken[bbbbbbbbbb02]"  # noqa: S105
+PUSH_URL = "https://push.example.test/send"
+
+
+@pytest.fixture
+def admin(make_profile):
+    return make_profile(role="admin", username="owner")
+
+
+@pytest.fixture
+def admin_headers(admin, member_headers):
+    return member_headers(admin)
+
+
+def add_token(db_session, member, token, platform="android"):
+    db_session.add(DeviceToken(member_id=member.id, expo_push_token=token, platform=platform))
+    db_session.flush()
+
+
+def set_status(client, headers, order, status):
+    return client.post(f"/admin/orders/{order.id}/status", json={"status": status}, headers=headers)
+
+
+@pytest.mark.db
+def test_confirming_an_order_queues_one_push_for_both_of_the_members_devices(
+    db_client, db_app, db_session, admin_headers, member, make_order, tea
+):
+    add_token(db_session, member, TOKEN_A)
+    add_token(db_session, member, TOKEN_B, "ios")
+    order = make_order(member, [(tea, 24)])
+
+    assert set_status(db_client, admin_headers, order, "confirmed").status_code == 200
+
+    (event,) = db_app.state.notifier.status_changes
+    assert (event.order_id, event.order_no, event.status) == (
+        str(order.id),
+        order.order_no,
+        "confirmed",
+    )
+    assert sorted(event.tokens) == [TOKEN_A, TOKEN_B]
+
+
+@pytest.mark.db
+def test_a_member_with_no_device_still_gets_an_event_with_no_tokens(
+    db_client, db_app, admin_headers, member, make_order, tea
+):
+    order = make_order(member, [(tea, 24)])
+
+    assert set_status(db_client, admin_headers, order, "confirmed").status_code == 200
+    assert [e.tokens for e in db_app.state.notifier.status_changes] == [()]
+
+
+@pytest.mark.db
+def test_a_refused_status_move_queues_no_push(
+    db_client, db_app, admin_headers, member, make_order, tea
+):
+    order = make_order(member, [(tea, 24)])
+
+    assert set_status(db_client, admin_headers, order, "delivered").status_code == 409
+    assert db_app.state.notifier.status_changes == []
+
+
+@pytest.mark.db
+def test_the_other_members_devices_are_not_in_the_event(
+    db_client, db_app, db_session, admin_headers, member, make_member, make_order, tea
+):
+    other = make_member(username="someoneelse")
+    add_token(db_session, other, TOKEN_B)
+    add_token(db_session, member, TOKEN_A)
+    order = make_order(member, [(tea, 24)])
+
+    set_status(db_client, admin_headers, order, "confirmed")
+
+    assert db_app.state.notifier.status_changes[0].tokens == (TOKEN_A,)
+
+
+@pytest.mark.db
+def test_admin_cancel_pushes_but_a_member_cancel_does_not(
+    db_client, db_app, db_session, admin_headers, headers, member, make_order, tea
+):
+    add_token(db_session, member, TOKEN_A)
+    by_admin = make_order(member, [(tea, 12)])
+    by_member = make_order(member, [(tea, 12)])
+
+    assert set_status(db_client, admin_headers, by_admin, "cancelled").status_code == 200
+    assert [e.status for e in db_app.state.notifier.status_changes] == ["cancelled"]
+
+    cancelled = db_client.post(f"/orders/{by_member.id}/cancel", headers=headers)
+    assert cancelled.status_code == 200, cancelled.text
+    assert [e.order_no for e in db_app.state.notifier.status_changes] == [by_admin.order_no]
+
+
+def _expo_service(dead: set[str] | None = None):
+    """A fake Expo push service: records every request and answers one ticket per message."""
+    requests: list[list[dict]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        messages = json.loads(request.content)
+        requests.append(messages)
+        tickets = []
+        for message in messages:
+            if message["to"] in (dead or set()):
+                tickets.append(
+                    {
+                        "status": "error",
+                        "message": "gone",
+                        "details": {"error": "DeviceNotRegistered"},
+                    }
+                )
+            else:
+                tickets.append({"status": "ok", "id": "ticket-id"})
+        return httpx.Response(200, json={"data": tickets})
+
+    return requests, httpx.Client(transport=httpx.MockTransport(handler))
+
+
+def _push_notifier(client, removed):
+    return Notifier(NoopEmailSender(), ExpoPushSender(client, PUSH_URL), removed.extend)
+
+
+def test_the_push_message_has_the_ui_spec_copy_data_and_channel():
+    requests, client = _expo_service()
+    notifier = _push_notifier(client, [])
+
+    notifier.order_status_changed(
+        StatusEvent("order-id-1", "ORD/26-27/00001", "confirmed", (TOKEN_A,))
+    )
+
+    assert requests == [
+        [
+            {
+                "to": TOKEN_A,
+                "title": "Order update",
+                "body": "Order ORD/26-27/00001 is confirmed.",
+                "data": {"orderId": "order-id-1", "type": "order_status"},
+                "channelId": "orders",
+            }
+        ]
+    ]
+
+
+def test_every_status_has_its_ui_spec_body():
+    assert PUSH_TITLE == "Order update"
+    assert PUSH_BODIES == {
+        "confirmed": "Order {no} is confirmed.",
+        "packed": "Order {no} has been packed.",
+        "dispatched": "Order {no} is on its way.",
+        "delivered": "Order {no} has been delivered.",
+        "cancelled": "Order {no} was cancelled.",
+    }
+
+
+def test_a_status_with_no_copy_sends_nothing():
+    requests, client = _expo_service()
+    _push_notifier(client, []).order_status_changed(StatusEvent("i", "ORD/1", "placed", (TOKEN_A,)))
+    assert requests == []
+
+
+def test_no_tokens_means_no_request():
+    requests, client = _expo_service()
+    _push_notifier(client, []).order_status_changed(StatusEvent("i", "ORD/1", "confirmed", ()))
+    assert requests == []
+
+
+def test_150_tokens_go_out_as_two_requests_of_100_and_50():
+    requests, client = _expo_service()
+    tokens = tuple(f"ExponentPushToken[token{i:06d}]" for i in range(150))
+
+    _push_notifier(client, []).order_status_changed(
+        StatusEvent("i", "ORD/1", "packed", tokens)
+    )
+
+    assert [len(r) for r in requests] == [100, 50]
+    assert [m["to"] for r in requests for m in r] == list(tokens)
+
+
+def test_a_device_not_registered_ticket_removes_exactly_that_token():
+    _, client = _expo_service(dead={TOKEN_B})
+    removed: list[str] = []
+
+    _push_notifier(client, removed).order_status_changed(
+        StatusEvent("i", "ORD/1", "confirmed", (TOKEN_A, TOKEN_B))
+    )
+
+    assert removed == [TOKEN_B]
+
+
+def test_remove_tokens_runs_on_its_own_short_lived_session(db_engine, make_settings):
+    """build_notifier's clean-up deletes the dead rows through ``sessionmaker()``, not a request."""
+    conn = db_engine.connect()
+    trans = conn.begin()
+    try:
+        factory = sessionmaker(bind=conn, join_transaction_mode="create_savepoint")
+        with Session(bind=conn, join_transaction_mode="create_savepoint") as setup:
+            member = Profile(
+                id=uuid.uuid4(), username=f"u{uuid.uuid4().hex[:8]}", must_change_password=False
+            )
+            setup.add(member)
+            setup.flush()
+            setup.add_all(
+                [
+                    DeviceToken(member_id=member.id, expo_push_token=TOKEN_A, platform="android"),
+                    DeviceToken(member_id=member.id, expo_push_token=TOKEN_B, platform="ios"),
+                ]
+            )
+            setup.commit()
+
+        notifier = build_notifier(make_settings(), factory)
+        notifier._remove_tokens([TOKEN_A])
+
+        with factory() as check:
+            assert check.scalars(select(DeviceToken.expo_push_token)).all() == [TOKEN_B]
+    finally:
+        trans.rollback()
+        conn.close()
+
+
+def test_build_notifier_without_a_database_removes_nothing_and_does_not_fail(make_settings):
+    build_notifier(make_settings(), None)._remove_tokens([TOKEN_A])
+
+
+def test_a_failing_push_service_raises_nothing_and_logs_only_the_class(caplog):
+    caplog.set_level(logging.DEBUG)
+
+    def boom(request):
+        raise httpx.ConnectError("no route to " + str(request.url))
+
+    client = httpx.Client(transport=httpx.MockTransport(boom))
+    removed: list[str] = []
+
+    _push_notifier(client, removed).order_status_changed(
+        StatusEvent("i", "ORD/26-27/00009", "confirmed", (TOKEN_A,))
+    )
+
+    assert removed == []
+    assert "ConnectError" in caplog.text
+    assert TOKEN_A not in caplog.text and "ORD/26-27/00009" not in caplog.text
+
+
+def test_a_500_from_the_push_service_raises_nothing(caplog):
+    caplog.set_level(logging.DEBUG)
+    client = httpx.Client(transport=httpx.MockTransport(lambda r: httpx.Response(500)))
+
+    _push_notifier(client, []).order_status_changed(
+        StatusEvent("i", "ORD/1", "confirmed", (TOKEN_A,))
+    )
+
+    assert TOKEN_A not in caplog.text
+
+
+def test_push_logs_never_hold_a_token(caplog):
+    caplog.set_level(logging.DEBUG)
+    _, client = _expo_service(dead={TOKEN_B})
+
+    _push_notifier(client, []).order_status_changed(
+        StatusEvent("i", "ORD/1", "confirmed", (TOKEN_A, TOKEN_B))
+    )
+
+    assert TOKEN_A not in caplog.text and TOKEN_B not in caplog.text
