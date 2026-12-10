@@ -34,6 +34,7 @@ from app.routers import (
     admin_settings,
     cart,
     catalogue,
+    devices,
     health,
     home,
     me,
@@ -111,6 +112,7 @@ def create_app(
     # Deny by default: every member router mounts under this parent.
     protected = APIRouter(dependencies=[Depends(get_current_user)])
     protected.include_router(me.router)
+    protected.include_router(devices.router, dependencies=[Depends(require_member)])  # members only
     protected.include_router(catalogue.router)  # member routes: get_current_user only
     protected.include_router(home.router)  # any signed-in user, like the catalogue
     protected.include_router(media.router)  # any signed-in user; members see visible products only

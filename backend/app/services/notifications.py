@@ -22,15 +22,28 @@ from decimal import Decimal, InvalidOperation
 from email.message import EmailMessage
 from typing import Any, Protocol
 
+import httpx
+from sqlalchemy import delete
 from sqlalchemy.orm import sessionmaker
 
 from app.core.config import Settings
+from app.models.engagement import DeviceToken
 
 logger = logging.getLogger(__name__)
 
 SMTP_TIMEOUT_SECONDS = 10
 PUSH_TIMEOUT_SECONDS = 10
 MAX_SUBJECT_CHARS = 150
+PUSH_BATCH_SIZE = 100  # the Expo push service accepts at most 100 messages per request
+
+PUSH_TITLE = "Order update"
+PUSH_BODIES = {
+    "confirmed": "Order {no} is confirmed.",
+    "packed": "Order {no} has been packed.",
+    "dispatched": "Order {no} is on its way.",
+    "delivered": "Order {no} has been delivered.",
+    "cancelled": "Order {no} was cancelled.",
+}
 
 _CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f-\x9f  ]+")
 
@@ -119,6 +132,50 @@ class SmtpEmailSender:
                 client.close()
 
 
+# ---- push --------------------------------------------------------------------------------------
+
+
+class PushSender(Protocol):
+    def send(self, messages: list[dict[str, Any]]) -> list[str]:
+        """Send the messages. Returns the tokens the push service says no longer exist."""
+        ...
+
+
+class ExpoPushSender:
+    """Posts messages to the Expo push service in batches of at most 100 (best effort, D-12).
+
+    Reads the ticket of each message; a ``DeviceNotRegistered`` ticket marks that token dead. A
+    failed batch is logged by exception class only and the remaining batches are still sent.
+    Receipts are not polled in this phase.
+    """
+
+    def __init__(self, client: httpx.Client, url: str) -> None:
+        self._client = client
+        self._url = url
+
+    def send(self, messages: list[dict[str, Any]]) -> list[str]:
+        dead: list[str] = []
+        for start in range(0, len(messages), PUSH_BATCH_SIZE):
+            batch = messages[start : start + PUSH_BATCH_SIZE]
+            try:
+                response = self._client.post(
+                    self._url,
+                    json=batch,
+                    headers={"Accept": "application/json", "Content-Type": "application/json"},
+                )
+                response.raise_for_status()
+                tickets = response.json().get("data", [])
+                for message, ticket in zip(batch, tickets, strict=False):
+                    details = ticket.get("details") or {}
+                    if ticket.get("status") == "error" and (
+                        details.get("error") == "DeviceNotRegistered"
+                    ):
+                        dead.append(message["to"])
+            except Exception as exc:  # noqa: BLE001 - best effort; never log the batch
+                logger.warning("push batch failed: %s", type(exc).__name__)
+        return dead
+
+
 # ---- the notifier ------------------------------------------------------------------------------
 
 
@@ -165,6 +222,28 @@ class Notifier:
         except Exception as exc:  # noqa: BLE001 - a notification must never break an order
             logger.warning("order e-mail failed: %s", type(exc).__name__)
 
+    def order_status_changed(self, event: StatusEvent) -> None:
+        try:
+            template = PUSH_BODIES.get(event.status)
+            if template is None or not event.tokens or self._push is None:
+                return
+            body = template.format(no=event.order_no)
+            messages = [
+                {
+                    "to": token,
+                    "title": PUSH_TITLE,
+                    "body": body,
+                    "data": {"orderId": event.order_id, "type": "order_status"},
+                    "channelId": "orders",
+                }
+                for token in event.tokens
+            ]
+            dead = self._push.send(messages)
+            if dead and self._remove_tokens is not None:
+                self._remove_tokens(dead)
+        except Exception as exc:  # noqa: BLE001 - a notification must never break a status change
+            logger.warning("order push failed: %s", type(exc).__name__)
+
     def account_approved(self, event: AccountApprovedEvent) -> None:
         try:
             subject = "Your wholesale account is approved"
@@ -184,15 +263,29 @@ def build_notifier(settings: Settings, sessionmaker_: sessionmaker | None) -> No
     email: EmailSender = NoopEmailSender()
     if settings.smtp_configured:
         email = SmtpEmailSender(settings)
-    return Notifier(email)
+    push = ExpoPushSender(httpx.Client(timeout=PUSH_TIMEOUT_SECONDS), settings.EXPO_PUSH_URL)
+
+    def remove_tokens(tokens: Sequence[str]) -> None:
+        """Delete dead tokens on a short-lived session of its own, never the request's."""
+        if sessionmaker_ is None or not tokens:
+            return
+        with sessionmaker_() as session:
+            session.execute(delete(DeviceToken).where(DeviceToken.expo_push_token.in_(tokens)))
+            session.commit()
+
+    return Notifier(email, push, remove_tokens)
 
 
 __all__ = [
+    "PUSH_BODIES",
+    "PUSH_TITLE",
     "AccountApprovedEvent",
     "EmailSender",
+    "ExpoPushSender",
     "NewOrderEvent",
     "NoopEmailSender",
     "Notifier",
+    "PushSender",
     "SmtpEmailSender",
     "StatusEvent",
     "build_notifier",

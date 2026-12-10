@@ -7,21 +7,27 @@ before any handler. The admin panel keeps no transition table of its own: it sho
 
 from __future__ import annotations
 
+import logging
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response
 from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.auth import require_admin
 from app.core.db import get_db
 from app.core.pagination import Page, PageParams, page_params
+from app.models import DeviceToken
 from app.routers.orders import OrderOut
 from app.services import orders, orders_csv
+from app.services.notifications import StatusEvent
 from app.services.profiles import Principal
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -137,8 +143,26 @@ def read_order(
 def set_order_status(
     order_id: UUID,
     body: StatusIn,
+    request: Request,
+    background_tasks: BackgroundTasks,
     principal: Principal = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> AdminOrderOut:
     order = orders.transition_order(db, principal.user_id, order_id, body.status)
-    return AdminOrderOut(**orders.admin_order_out(db, order))
+    out = AdminOrderOut(**orders.admin_order_out(db, order))
+    # The move is committed. The push runs after the response, on plain values (D-09, D-12).
+    try:
+        tokens = tuple(
+            db.scalars(
+                select(DeviceToken.expo_push_token)
+                .where(DeviceToken.member_id == order.member_id)
+                .order_by(DeviceToken.created_at, DeviceToken.id)
+            )
+        )
+        event = StatusEvent(
+            order_id=str(order.id), order_no=order.order_no, status=order.status, tokens=tokens
+        )
+        background_tasks.add_task(request.app.state.notifier.order_status_changed, event)
+    except Exception as exc:  # noqa: BLE001 - the status change is already saved
+        logger.warning("status push not queued: %s", type(exc).__name__)
+    return out
