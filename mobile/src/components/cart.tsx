@@ -1,13 +1,17 @@
-// Cart pieces shared by the screens: the floating cart bar and the quantity Stepper.
+// Cart pieces shared by the screens: the floating cart bar, the quantity Stepper, the cart line and
+// the summary card (Subtotal, GST, Total as the server sent them).
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useRef } from "react";
 import { AccessibilityInfo, Animated, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { useCart } from "../api/cart";
+import { issueMessage, useCart, type CartLine as CartLineData } from "../api/cart";
+import { displayName } from "../api/catalogue";
 import { formatMoney, formatQty, plural } from "../lib/format";
-import { colors, radius, space } from "../theme/tokens";
+import { lineTotalPaise, paiseToString, toPaise } from "../lib/qty";
+import { colors, radius, shadow, space } from "../theme/tokens";
+import { ProductImage } from "./catalogue";
 import { Text } from "./ui";
 
 /** Height of the bar, and what a screen adds to its bottom padding while the bar shows. */
@@ -233,6 +237,150 @@ export function Stepper({ value, unit, step, productName, onIncrement, onDecreme
         onStep={onIncrement}
         disabled={disabled}
       />
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Summary card
+
+export interface SummaryCardProps {
+  /** Server strings such as "4680.00". The card does no arithmetic. */
+  subtotal: string;
+  gst: string;
+  total: string;
+  /** When given the first row reads "Subtotal (2 items)" (Checkout). */
+  itemCount?: number;
+}
+
+function SummaryRow({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: space.md }}>
+      <Text role="body" muted style={{ flexShrink: 1 }}>
+        {label}
+      </Text>
+      <Text role="bodyStrong" style={{ fontVariant: ["tabular-nums"], textAlign: "right" }}>
+        {value}
+      </Text>
+    </View>
+  );
+}
+
+/** The `#f7f9fb` card: Subtotal, GST, a dashed divider, then the Total in Heading. */
+export function SummaryCard({ subtotal, gst, total, itemCount }: SummaryCardProps) {
+  return (
+    <View
+      testID="summary-card"
+      accessibilityLiveRegion="polite"
+      style={{ backgroundColor: colors.summaryCard, borderRadius: radius.lg, padding: space.md, gap: space.sm }}
+    >
+      <SummaryRow label={itemCount === undefined ? "Subtotal" : `Subtotal (${plural(itemCount, "item")})`} value={formatMoney(subtotal)} />
+      <SummaryRow label="GST" value={formatMoney(gst)} />
+      <View style={{ borderTopWidth: 1, borderStyle: "dashed", borderColor: colors.fieldBorder, marginVertical: space.xs }} />
+      <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "flex-start", gap: space.md }}>
+        <Text role="heading">Total</Text>
+        <Text role="heading" style={{ fontVariant: ["tabular-nums"], textAlign: "right", flexShrink: 1 }}>
+          {formatMoney(total)}
+        </Text>
+      </View>
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
+// Cart line
+
+export interface CartLineProps {
+  line: CartLineData;
+  /** The quantity shown: the server's, or the one the retailer has just tapped to (not sent yet). */
+  quantity: number;
+  onIncrement: () => void;
+  onDecrement: () => void;
+  onRemove: () => void;
+  /** A removal is on its way: the line is not interactive. */
+  removing?: boolean;
+}
+
+/** One cart line: image, name, "₹100.00 × 24 = ₹2,400.00", stepper, trash button, and any problem sentences. */
+export function CartLine({ line, quantity, onIncrement, onDecrement, onRemove, removing = false }: CartLineProps) {
+  const name = displayName(line);
+  // The server's figure when it matches the quantity shown; otherwise display-only integer paise.
+  const subtotal =
+    quantity === line.quantity
+      ? line.line_subtotal
+      : paiseToString(lineTotalPaise(toPaise(line.price), quantity, line.gst_rate).sub);
+  const hasIssues = line.issues.length > 0;
+
+  return (
+    <View
+      testID="cart-line"
+      style={[
+        {
+          backgroundColor: colors.card,
+          borderRadius: radius.lg,
+          padding: space.sm + space.xs,
+          gap: space.sm,
+          borderWidth: 1.5,
+          borderColor: hasIssues ? colors.destructive : "transparent",
+          opacity: removing ? 0.6 : 1,
+        },
+        shadow.card,
+      ]}
+    >
+      <View style={{ flexDirection: "row", gap: space.sm + space.xs }}>
+        <ProductImage path={line.thumb_url} icon={line.icon} name={name} width={72} height={72} radius={radius.md} />
+        <View style={{ flex: 1, gap: space.xs }}>
+          <Text role="bodyStrong" numberOfLines={2}>
+            {name}
+          </Text>
+          <Text role="small" muted>
+            {`${formatMoney(line.price)} × ${formatQty(quantity)} = `}
+            <Text role="bodyStrong">{formatMoney(subtotal)}</Text>
+          </Text>
+        </View>
+      </View>
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
+        <Stepper
+          value={quantity}
+          unit="units"
+          step={line.qty_step}
+          productName={name}
+          onIncrement={onIncrement}
+          onDecrement={onDecrement}
+          disabled={removing}
+        />
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`Remove ${name} from cart`}
+          accessibilityState={{ disabled: removing }}
+          disabled={removing}
+          onPress={onRemove}
+          android_ripple={{ color: colors.destructiveTint, borderless: true, radius: 24 }}
+          style={{ width: 48, height: 48, alignItems: "center", justifyContent: "center" }}
+        >
+          <Ionicons
+            name="trash-outline"
+            size={24}
+            color={colors.destructive}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+          />
+        </Pressable>
+      </View>
+      {line.issues.map((issue) => (
+        <View key={issue} style={{ flexDirection: "row", alignItems: "flex-start", gap: space.xs }}>
+          <Ionicons
+            name="alert-circle"
+            size={20}
+            color={colors.destructive}
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants"
+          />
+          <Text role="small" color={colors.destructive} style={{ flex: 1 }}>
+            {issueMessage(issue, line)}
+          </Text>
+        </View>
+      ))}
     </View>
   );
 }

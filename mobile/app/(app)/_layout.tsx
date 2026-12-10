@@ -10,6 +10,9 @@ export default function AppLayout() {
   return (
     <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.cream } }}>
       <Stack.Screen name="(tabs)" />
+      {/* After placing an order the swipe-back gesture must not return into Checkout (UI-SPEC: nav). */}
+      <Stack.Screen name="payment/[orderId]" options={{ gestureEnabled: false }} />
+      <Stack.Screen name="confirmation/[orderId]" options={{ gestureEnabled: false }} />
     </Stack>
   );
 }

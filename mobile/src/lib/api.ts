@@ -5,6 +5,7 @@
 // decides what a member may see.
 import Constants from "expo-constants";
 
+import { assertOnline, configureOnline, markOffline, markOnline, OFFLINE_CODE, OFFLINE_MESSAGE } from "./online";
 import { supabase } from "./supabase";
 
 export class ApiError extends Error {
@@ -39,6 +40,12 @@ export function apiBaseUrl(): string {
   );
 }
 
+// online.ts cannot import this module (this one imports online.ts), so it is handed what it needs.
+configureOnline({
+  baseUrl: apiBaseUrl,
+  offlineError: () => new ApiError(0, OFFLINE_CODE, OFFLINE_MESSAGE),
+});
+
 export type SessionEndReason = "session_ended" | "account_inactive";
 export type SessionEndedListener = (reason: SessionEndReason) => void;
 
@@ -71,6 +78,9 @@ export async function apiFetch(
   init: RequestInit = {},
   opts: FetchOptions = {},
 ): Promise<Response> {
+  // A change is refused before any request while offline; reads are always tried (UI-SPEC offline).
+  const method = (init.method ?? "GET").toUpperCase();
+  if (method !== "GET" && method !== "HEAD") assertOnline();
   return request(path, init, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS, false);
 }
 
@@ -80,11 +90,16 @@ async function send(path: string, init: RequestInit, timeoutMs: number): Promise
   const headers = new Headers(init.headers);
   if (token) headers.set("Authorization", `Bearer ${token}`);
 
+  const url = `${apiBaseUrl()}${path}`; // a missing address is a setup error, not "offline"
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(`${apiBaseUrl()}${path}`, { ...init, headers, signal: controller.signal });
+    const res = await fetch(url, { ...init, headers, signal: controller.signal });
+    markOnline(); // any answer, even an error status, proves the server can be reached
+    return res;
   } catch (cause) {
+    // A network failure or the 10 s timeout (abort) marks the app offline (UI-SPEC: error | Offline).
+    markOffline();
     throw new ApiError(0, "network_error", "Cannot reach the server.", cause);
   } finally {
     clearTimeout(timer);
@@ -133,11 +148,13 @@ export const COPY = {
   tooFast: "You are doing that too fast. Wait a minute and try again.",
   sessionEnded: "Your session ended. Please log in again.",
   generic: "Something went wrong. Nothing was changed. Try again in a moment.",
+  offline: OFFLINE_MESSAGE,
 } as const;
 
 /** The shop's wording for an error from the API client (UI-SPEC "Error" rows). */
 export function errorMessage(err: unknown): string {
   if (!(err instanceof ApiError)) return COPY.generic;
+  if (err.code === OFFLINE_CODE) return COPY.offline;
   if (err.status === 0 || err.code === "network_error") return COPY.network;
   if (err.status === 429) return COPY.tooFast;
   if (err.status >= 500) return COPY.server;
