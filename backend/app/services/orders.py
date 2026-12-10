@@ -9,15 +9,17 @@ delivery snapshot come only from rows read under those locks, never from the cli
 from __future__ import annotations
 
 import re
+from collections import defaultdict
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
+from app.core.pagination import Page, PageParams, paginate
 from app.models import Cart, CartItem, Order, OrderItem, Product, Profile, StockMovement
 from app.services import audit, cart, catalogue, money, numbering, order_states
 from app.services.catalogue import now_utc
@@ -256,6 +258,34 @@ def get_member_order(db: Session, member_id: UUID, order_id: UUID) -> Order:
     return order
 
 
+def list_member_orders(db: Session, member_id: UUID, params: PageParams) -> Page:
+    item_count = (
+        select(func.count())
+        .where(OrderItem.order_id == Order.id)
+        .correlate(Order)
+        .scalar_subquery()
+    )
+    stmt = (
+        select(Order, item_count.label("item_count"))
+        .where(Order.member_id == member_id)
+        .order_by(Order.placed_at.desc(), Order.id.desc())
+    )
+
+    def summary(row: Any) -> dict[str, Any]:
+        order, count = row[0], row[1]
+        return {
+            "id": order.id,
+            "order_no": order.order_no,
+            "status": order.status,
+            "payment_status": order.payment_status,
+            "total": order.total,
+            "item_count": count,
+            "placed_at": order.placed_at,
+        }
+
+    return paginate(db, stmt, params, summary)
+
+
 def order_out(db: Session, order: Order) -> dict[str, Any]:
     """The order and its snapshot lines as one plain dict, for the response model."""
     items = list(
@@ -302,3 +332,73 @@ def order_out(db: Session, order: Order) -> dict[str, Any]:
             for item in items
         ],
     }
+
+
+# ---- cancel -------------------------------------------------------------------------------------
+
+
+def cancel_order(
+    db: Session, actor_id: UUID, order_id: UUID, *, member_id: UUID | None
+) -> Order:
+    """Cancel an order and put its stock back. ``member_id`` None means an admin cancels."""
+    try:
+        return _cancel_order(db, actor_id, order_id, member_id=member_id)
+    except OperationalError as exc:
+        if not _is_lock_timeout(exc):
+            raise
+        db.rollback()
+        raise _busy() from None
+
+
+def _cancel_order(
+    db: Session, actor_id: UUID, order_id: UUID, *, member_id: UUID | None
+) -> Order:
+    _set_lock_timeout(db)
+    stmt = (
+        select(Order)
+        .where(Order.id == order_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    if member_id is not None:
+        stmt = stmt.where(Order.member_id == member_id)
+    order = db.execute(stmt).scalar_one_or_none()
+    if order is None:
+        raise ApiError(404, "Not found", "not_found")
+
+    order_states.check_transition(order.status, "cancelled", as_admin=member_id is None)
+
+    returned: dict[UUID, int] = defaultdict(int)
+    for item in db.scalars(select(OrderItem).where(OrderItem.order_id == order.id)):
+        returned[item.product_id] += item.quantity
+    products = _lock_products(db, sorted(returned))
+    now = now_utc()
+    for product_id in sorted(returned):
+        product = products[product_id]
+        quantity = returned[product_id]
+        product.stock_qty = product.stock_qty + quantity
+        db.add(
+            StockMovement(
+                product_id=product.id,
+                change=quantity,
+                stock_after=product.stock_qty,
+                reason="order_cancelled",
+                order_id=order.id,
+                actor_id=actor_id,
+                created_at=now,
+            )
+        )
+
+    order.status = "cancelled"
+    order.cancelled_at = now
+    audit.record(
+        db,
+        actor_id,
+        "order.cancel",
+        "order",
+        str(order.id),
+        {"order_no": order.order_no, "by": "member" if member_id is not None else "admin"},
+    )
+    db.commit()
+    db.refresh(order)
+    return order

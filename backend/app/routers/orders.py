@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import require_member
 from app.core.db import get_db
 from app.core.errors import ApiError
+from app.core.pagination import Page, PageParams, member_page_params
 from app.services import orders
 from app.services.profiles import Principal
 
@@ -72,6 +73,16 @@ class OrderOut(BaseModel):
     items: list[OrderItemOut]
 
 
+class OrderSummaryOut(BaseModel):
+    id: UUID
+    order_no: str
+    status: str
+    payment_status: str
+    total: Decimal
+    item_count: int
+    placed_at: datetime
+
+
 @router.post("", response_model=OrderOut, status_code=201)
 def place_order(
     body: PlaceOrderIn,
@@ -96,6 +107,15 @@ def place_order(
     return OrderOut(**orders.order_out(db, order))
 
 
+@router.get("", response_model=Page[OrderSummaryOut])
+def list_orders(
+    params: PageParams = Depends(member_page_params),
+    principal: Principal = Depends(require_member),
+    db: Session = Depends(get_db),
+) -> Page[OrderSummaryOut]:
+    return orders.list_member_orders(db, principal.user_id, params)
+
+
 @router.get("/{order_id}", response_model=OrderOut)
 def read_order(
     order_id: UUID,
@@ -103,4 +123,14 @@ def read_order(
     db: Session = Depends(get_db),
 ) -> OrderOut:
     order = orders.get_member_order(db, principal.user_id, order_id)
+    return OrderOut(**orders.order_out(db, order))
+
+
+@router.post("/{order_id}/cancel", response_model=OrderOut)
+def cancel_order(
+    order_id: UUID,
+    principal: Principal = Depends(require_member),
+    db: Session = Depends(get_db),
+) -> OrderOut:
+    order = orders.cancel_order(db, principal.user_id, order_id, member_id=principal.user_id)
     return OrderOut(**orders.order_out(db, order))

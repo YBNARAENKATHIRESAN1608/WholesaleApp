@@ -67,6 +67,18 @@ class CartOut(BaseModel):
     has_issues: bool
 
 
+class ReorderSkippedOut(BaseModel):
+    product_id: UUID
+    name: str
+    reason: Literal["unavailable", "out_of_stock", "quantity_rules_changed", "insufficient_stock"]
+
+
+class ReorderOut(BaseModel):
+    added: int
+    skipped: list[ReorderSkippedOut]
+    cart: CartOut
+
+
 def _out(view: cart.CartView) -> CartOut:
     return CartOut(
         lines=[
@@ -135,3 +147,18 @@ def clear(
 ) -> CartOut:
     cart.clear_cart(db, principal.user_id)
     return _out(cart.view_cart(db, principal.user_id))
+
+
+@router.post("/reorder/{order_id}", response_model=ReorderOut)
+def reorder(
+    order_id: UUID,
+    principal: Principal = Depends(require_member),
+    db: Session = Depends(get_db),
+) -> ReorderOut:
+    """Copy one of the caller's past orders into the cart (ORD-04); someone else's is a 404."""
+    result = cart.reorder_into_cart(db, principal.user_id, order_id)
+    return ReorderOut(
+        added=result.added,
+        skipped=[ReorderSkippedOut(**item) for item in result.skipped],  # type: ignore[arg-type]
+        cart=_out(cart.view_cart(db, principal.user_id)),
+    )

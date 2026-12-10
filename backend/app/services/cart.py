@@ -17,7 +17,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
-from app.models import Cart, CartItem, Product
+from app.models import Cart, CartItem, Order, OrderItem, Product
 from app.services import catalogue, money
 
 MAX_QTY = 1_000_000
@@ -60,8 +60,13 @@ def set_quantity(db: Session, member_id: UUID, product_id: UUID, quantity: int) 
         raise ApiError(409, "Not enough stock", "insufficient_stock")
 
     cart = get_or_create_cart(db, member_id)
+    _upsert_line(db, cart.id, product_id, quantity)
+    db.commit()
+
+
+def _upsert_line(db: Session, cart_id: UUID, product_id: UUID, quantity: int) -> None:
     insert = postgresql.insert(CartItem).values(
-        cart_id=cart.id, product_id=product_id, quantity=quantity
+        cart_id=cart_id, product_id=product_id, quantity=quantity
     )
     db.execute(
         insert.on_conflict_do_update(
@@ -69,7 +74,6 @@ def set_quantity(db: Session, member_id: UUID, product_id: UUID, quantity: int) 
             set_={"quantity": insert.excluded.quantity, "updated_at": func.now()},
         )
     )
-    db.commit()
 
 
 def remove_line(db: Session, member_id: UUID, product_id: UUID) -> None:
@@ -84,6 +88,69 @@ def clear_cart(db: Session, member_id: UUID) -> None:
     cart_ids = select(Cart.id).where(Cart.member_id == member_id)
     db.execute(delete(CartItem).where(CartItem.cart_id.in_(cart_ids)))
     db.commit()
+
+
+# ---- reorder (ORD-04) -------------------------------------------------------------------------
+
+
+@dataclass
+class ReorderResult:
+    added: int
+    skipped: list[dict[str, str]]
+
+
+def reorder_into_cart(db: Session, member_id: UUID, order_id: UUID) -> ReorderResult:
+    """Copy a past order's lines into the cart at ``max(existing, ordered)`` quantity.
+
+    The order must be the caller's own (anyone else's is a 404, D-10). Lines that can no longer
+    be ordered today are skipped and reported with a reason; nothing else is touched.
+    """
+    owned = db.scalar(select(Order.id).where(Order.id == order_id, Order.member_id == member_id))
+    if owned is None:
+        raise ApiError(404, "Not found", "not_found")
+
+    lines = db.execute(
+        select(OrderItem.product_id, OrderItem.product_name, OrderItem.quantity)
+        .where(OrderItem.order_id == order_id)
+        .order_by(OrderItem.product_name, OrderItem.id)
+    ).all()
+    product_ids = [line[0] for line in lines]
+    visible_rows = db.execute(
+        catalogue.member_visible_products().where(Product.id.in_(product_ids))
+    )
+    visible = {row[0].id: row[0] for row in visible_rows}
+    cart_row = get_or_create_cart(db, member_id)
+    existing = dict(
+        db.execute(
+            select(CartItem.product_id, CartItem.quantity).where(CartItem.cart_id == cart_row.id)
+        ).all()
+    )
+
+    added = 0
+    skipped: list[dict[str, str]] = []
+    for product_id, name, ordered in lines:
+        product = visible.get(product_id)
+        reason = None
+        target = ordered
+        if product is None:
+            reason = "unavailable"
+        elif product.stock_qty < product.moq:
+            reason = "out_of_stock"
+        elif valid_quantity(ordered, product.moq, product.qty_step) is not None:
+            reason = "quantity_rules_changed"
+        else:
+            kept = existing.get(product_id, 0)
+            if kept > ordered and valid_quantity(kept, product.moq, product.qty_step) is None:
+                target = kept
+            if target > product.stock_qty:
+                reason = "insufficient_stock"
+        if reason is not None:
+            skipped.append({"product_id": str(product_id), "name": name, "reason": reason})
+            continue
+        _upsert_line(db, cart_row.id, product_id, target)
+        added += 1
+    db.commit()
+    return ReorderResult(added=added, skipped=skipped)
 
 
 # ---- the cart as the member sees it -----------------------------------------------------------
