@@ -143,7 +143,7 @@ def test_the_stored_photo_is_served_to_a_signed_in_user_through_media(
     admin_response = client.get(f"/media/{image_id}/thumb", headers=admin_headers)
     assert admin_response.status_code == 200
     assert admin_response.headers["content-type"] == "image/webp"
-    assert admin_response.headers["cache-control"] == "private, max-age=86400"
+    assert admin_response.headers["cache-control"] == "private, no-store"
     assert admin_response.headers["x-content-type-options"] == "nosniff"
     with Image.open(io.BytesIO(admin_response.content)) as served:
         assert served.format == "WEBP"
