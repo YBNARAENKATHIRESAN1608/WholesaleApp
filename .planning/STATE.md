@@ -3,16 +3,16 @@ gsd_state_version: "1.0"
 current_phase: 3
 current_phase_name: Member App, Cart, Checkout & Orders
 status: executing
-stopped_at: Completed 03-13-PLAN.md
-last_updated: "2026-12-10T07:27:50.837Z"
+stopped_at: Completed 03-05-PLAN.md
+last_updated: "2026-12-10T07:56:10.338Z"
 last_activity: 2026-12-10
 last_activity_desc: Phase 3 execution started
-state_head: 297c7f7fd9101f31af17bedba615cc41bbf5eced
+state_head: 50f05bc21a7601d14a9e77f51fc0c866771b3d36
 progress:
   total_phases: 5
   completed_phases: 2
   total_plans: 34
-  completed_plans: 27
+  completed_plans: 28
   percent: 40
 ---
 
@@ -28,7 +28,7 @@ See: .planning/PROJECT.md (updated 2026-12-08)
 ## Current Position
 
 Phase: 3 (Member App, Cart, Checkout & Orders) — EXECUTING
-Plan: 11 of 17
+Plan: 12 of 17
 Status: Ready to execute
 Last activity: 2026-12-10 — Phase 3 execution started
 
@@ -84,6 +84,7 @@ Progress: [████░░░░░░] 40%
 | Phase 3 P04 | 75min | 3 tasks | 12 files |
 | Phase 3 P09 | 55min | 3 tasks | 15 files |
 | Phase 3 P13 | 2 sessions | 3 tasks | 14 files |
+| Phase 3 P05 | 70min | 3 tasks | 12 files |
 
 ## Accumulated Context
 
@@ -147,6 +148,8 @@ Recent decisions affecting current work:
 - [Phase 3]: 03-04: every queued notification runs through run_safely, so nothing a notification raises can surface after a finished order or status change
 - [Phase 3]: 03-09: a 409 invalid_transition locks the status buttons until Reload order succeeds; sign-out clears the query cache a second time once the shell has unmounted
 - [Phase 3]: 03-13: plural(n, one, many) returns the whole phrase ('1 item'); display name is name + size; Stepper takes a step prop and the screen handles the minimum-order message
+- [Phase 3]: 03-05: an orphaned auth user is adopted banned-first (set_banned then update_password), so it never holds a requester's password while unbanned
+- [Phase 3]: 03-05: both public account-request routes send Cache-Control no-store; the limiter is each route's first dependency; a public route without a limiter is caught by a walker and canary
 
 ### Pending Todos
 
@@ -171,6 +174,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-10T07:27:49.919Z
-Stopped at: Completed 03-13-PLAN.md
+Last session: 2026-12-10T07:55:58.907Z
+Stopped at: Completed 03-05-PLAN.md
 Resume file: None
