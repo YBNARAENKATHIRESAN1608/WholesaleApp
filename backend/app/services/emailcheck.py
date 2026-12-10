@@ -12,6 +12,10 @@ import re
 # Domain labels are letters, digits and inner hyphens; the top-level domain is 2-24 letters.
 # Empty labels are impossible, so this also refuses consecutive dots in the domain.
 _EMAIL_DOMAIN_RE = re.compile(r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,24}$")
+# The local part: RFC 5322 "atext" and dots, minus "?", "&" and "=" (IN-03). Those three would
+# turn a mailto: link into one that adds a CC, a subject or a body ("a?cc=x@evil.com"); a colon,
+# angle brackets, quotes and spaces are not atext, so "mailto:"-style values are refused too.
+_EMAIL_LOCAL_RE = re.compile(r"^[A-Za-z0-9!#$%'*+/^_`{|}~.-]+$")
 EMAIL_MESSAGE = "Enter an e-mail address like name@example.com."
 # A domain within this edit distance of a common provider (or the provider plus trailing
 # letters, like "gmail.comhhh") is treated as a typo.
@@ -53,7 +57,7 @@ def check_email(value: str) -> str:
     local, domain = value.split("@")
     if (
         not local
-        or any(char.isspace() for char in local)
+        or not _EMAIL_LOCAL_RE.fullmatch(local)
         or ".." in local
         or local.startswith(".")
         or local.endswith(".")

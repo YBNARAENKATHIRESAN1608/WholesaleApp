@@ -30,6 +30,8 @@ const PREFIX_PATTERN = /^[A-Z0-9]{1,5}$/;
 // Domain labels are letters, digits and inner hyphens; the top-level domain is 2-24 letters.
 // Empty labels are impossible, so this also refuses consecutive dots in the domain.
 const EMAIL_DOMAIN_PATTERN = /^(?:[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\.)+[A-Za-z]{2,24}$/;
+// The local part: RFC 5322 atext and dots, minus "?", "&" and "=", which could add mailto: parameters.
+const EMAIL_LOCAL_PATTERN = /^[A-Za-z0-9!#$%'*+/^_`{|}~.-]+$/;
 const COMMON_EMAIL_PROVIDERS = [
   "gmail.com",
   "googlemail.com",
@@ -95,7 +97,7 @@ function likelyProviderTypo(rawDomain: string): string | null {
 function alertEmailProblem(email: string): string | null {
   if (email.length > 254 || email.split("@").length !== 2) return COPY.email;
   const [local, domain] = email.split("@");
-  if (local === "" || /\s/.test(local) || local.includes("..") || local.startsWith(".") || local.endsWith(".")) {
+  if (local === "" || !EMAIL_LOCAL_PATTERN.test(local) || local.includes("..") || local.startsWith(".") || local.endsWith(".")) {
     return COPY.email;
   }
   const provider = likelyProviderTypo(domain);

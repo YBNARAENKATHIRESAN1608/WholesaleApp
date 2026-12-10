@@ -130,6 +130,13 @@ describe("Request detail: cards", () => {
     expect(screen.getByText("Check the details, then accept or reject this request.")).toBeInTheDocument();
   });
 
+  it("shows an e-mail carrying mailto: parameters as text, not as a link (IN-03)", async () => {
+    serveRequest(requestOut({ email: "a?cc=x@evil.example" }));
+    renderRoutes("/requests/r1");
+    expect(await screen.findByText("a?cc=x@evil.example")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "a?cc=x@evil.example" })).not.toBeInTheDocument();
+  });
+
   it("says Not provided for an empty GSTIN", async () => {
     serveRequest(requestOut({ gstin: null }));
     renderRoutes("/requests/r1");

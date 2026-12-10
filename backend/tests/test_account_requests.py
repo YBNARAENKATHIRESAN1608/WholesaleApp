@@ -253,7 +253,21 @@ def test_a_missing_email_is_422(client):
     assert client.post("/account-requests", json=body).status_code == 422
 
 
-@pytest.mark.parametrize("email", ["", "no-at-sign", "a@b", "two@@gmail.com", "sp ace@gmail.com"])
+@pytest.mark.parametrize(
+    "email",
+    [
+        "",
+        "no-at-sign",
+        "a@b",
+        "two@@gmail.com",
+        "sp ace@gmail.com",
+        "a?cc=x@evil.com",  # IN-03: would add a CC to a mailto: link
+        "a&b@example.com",
+        "a=b@example.com",
+        "mailto:a@example.com",
+        "<a>@example.com",
+    ],
+)
 def test_a_badly_shaped_email_is_422(client, email):
     assert submit(client, email=email).status_code == 422
 

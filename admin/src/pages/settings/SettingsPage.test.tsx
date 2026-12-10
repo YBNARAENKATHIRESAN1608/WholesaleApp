@@ -333,6 +333,9 @@ describe("Settings", () => {
     ".name@example.com",
     "name@@example.com",
     "name@-example.com",
+    "a?cc=x@example.com",
+    "a&b=c@example.com",
+    "mailto:owner@example.com",
   ])("refuses the badly formed e-mail %s", async (value) => {
     await typeEmail(value);
     expect(
@@ -349,6 +352,7 @@ describe("Settings", () => {
     "owner@yahoo.co.uk",
     "owner@my-shop.example.co.in",
     "owner@example.photography",
+    "o'brien@example.com",
   ])("accepts the e-mail %s", async (value) => {
     const email = await typeEmail(value);
     expect(email).not.toHaveAttribute("aria-invalid", "true");

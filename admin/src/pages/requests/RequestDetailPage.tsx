@@ -25,7 +25,8 @@ import { RequestStatusBadge } from "./RequestStatus";
 const ALREADY_HANDLED = "This request was already handled. Reload to see the result.";
 const CHECK_THEN_DECIDE = "Check the details, then accept or reject this request.";
 
-const SAFE_EMAIL = /^[^\s<>"'`]+@[^\s<>"'`]+$/;
+// No "?", "&" or "=" either (IN-03): they would add a CC, subject or body to the mailto: draft.
+const SAFE_EMAIL = /^[^\s<>"'`?&=]+@[^\s<>"'`?&=]+$/;
 
 /** A `tel:` address from the digits the retailer typed (and a leading +), so nothing else can ride in the link. */
 function telHref(phone: string): string | null {

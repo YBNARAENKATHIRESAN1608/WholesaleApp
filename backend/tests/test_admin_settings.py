@@ -274,6 +274,9 @@ def test_alert_email_typo_suggests_the_provider(db_client, admin_headers, email,
         "@example.com",
         "name@",
         "x" * 250 + "@example.com",
+        "a?cc=x@example.com",
+        "a&b@example.com",
+        "mailto:owner@example.com",
     ],
 )
 def test_alert_email_shape_is_refused(db_client, admin_headers, email):
@@ -297,6 +300,7 @@ def test_alert_email_shape_is_refused(db_client, admin_headers, email):
         "owner@shop.example.in",
         "owner@my-shop.example.co.in",
         "owner@example.photography",
+        "o'brien@example.com",
     ],
 )
 def test_alert_email_good_addresses_are_kept(db_client, admin_headers, email):
