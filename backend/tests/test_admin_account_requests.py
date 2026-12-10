@@ -497,3 +497,14 @@ def test_no_token_is_401_on_every_route(client, three_requests):
     assert client.post(
         f"/admin/account-requests/{request_id}/reject", json={"reason": None}
     ).status_code == 401
+
+
+def test_the_not_pending_answer_has_a_plain_message(client, admin_headers, db_session):
+    submit(client)
+    request_id = request_id_for(db_session)
+    approve(client, admin_headers, request_id)
+
+    again = approve(client, admin_headers, request_id)
+
+    assert again.status_code == 409
+    assert again.json() == {"detail": "This request has already been decided", "code": "not_pending"}
