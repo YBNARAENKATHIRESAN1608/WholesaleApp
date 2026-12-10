@@ -86,6 +86,15 @@ def clean_subject(subject: str) -> str:
     return _CONTROL_CHARS.sub(" ", subject).strip()[:MAX_SUBJECT_CHARS].strip()
 
 
+def one_line(value: object) -> str:
+    """A user-supplied value made safe to put in an e-mail line (IN-04).
+
+    CR, LF, the Unicode line and paragraph separators and every other control character become
+    one space, so a business name such as "ABC\\nTotal: 10" cannot forge an extra line in a body.
+    """
+    return _CONTROL_CHARS.sub(" ", str(value)).strip()
+
+
 class NoopEmailSender:
     """Used when no SMTP account is set up. Logs one fixed line and nothing else (D-11)."""
 
@@ -209,10 +218,12 @@ class Notifier:
             if not event.alert_email:
                 logger.info("no alert e-mail set")
                 return
-            subject = f"New order {event.order_no} from {event.business_name}"
+            order_no = one_line(event.order_no)
+            business = one_line(event.business_name)
+            subject = f"New order {order_no} from {business}"
             body = (
-                f"Order number: {event.order_no}\n"
-                f"Business: {event.business_name}\n"
+                f"Order number: {order_no}\n"
+                f"Business: {business}\n"
                 f"Items: {event.item_count}\n"
                 f"Total: ₹{_money(event.total)}\n"
                 "\n"
@@ -248,9 +259,9 @@ class Notifier:
         try:
             subject = "Your wholesale account is approved"
             body = (
-                f"Hello {event.business_name},\n"
+                f"Hello {one_line(event.business_name)},\n"
                 "\n"
-                f"Your account has been approved. Your username is {event.username}.\n"
+                f"Your account has been approved. Your username is {one_line(event.username)}.\n"
                 "Open the app and sign in with the password you chose when you applied.\n"
             )
             self._email.send(event.email, subject, body)
@@ -307,4 +318,5 @@ __all__ = [
     "build_email_sender",
     "build_notifier",
     "clean_subject",
+    "one_line",
 ]

@@ -25,6 +25,7 @@ from app.services import orders
 from app.services.notifications import (
     PUSH_BODIES,
     PUSH_TITLE,
+    AccountApprovedEvent,
     ExpoPushSender,
     NewOrderEvent,
     NoopEmailSender,
@@ -33,6 +34,7 @@ from app.services.notifications import (
     StatusEvent,
     build_notifier,
     clean_subject,
+    one_line,
 )
 from tests.fakes import RecordingNotifier
 
@@ -270,6 +272,51 @@ def test_a_line_break_in_the_business_name_cannot_add_a_header(fake_smtp, smtp_s
     assert "\n" not in message["Subject"] and "\r" not in message["Subject"]
     assert message["Bcc"] is None  # no header was injected
     assert list(message.keys()).count("Subject") == 1
+
+
+class _CapturingSender:
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, str, str]] = []
+
+    def send(self, to: str, subject: str, body: str) -> None:
+        self.sent.append((to, subject, body))
+
+
+@pytest.mark.parametrize("separator", ["\n", "\r\n", "\r", " ", " "])
+def test_a_line_break_in_the_business_name_cannot_forge_a_body_line(separator):
+    sender = _CapturingSender()
+    hostile = NewOrderEvent(
+        order_no="ORD/26-27/00003",
+        business_name=f"ABC{separator}Total: ₹10",
+        item_count=1,
+        total="4914.00",
+        alert_email=OWNER_EMAIL,
+    )
+    Notifier(sender, email_configured=True).order_placed(hostile)
+
+    ((_, subject, body),) = sender.sent
+    lines = body.splitlines()
+    assert "Business: ABC Total: ₹10" in lines
+    assert [line for line in lines if line.startswith("Total:")] == ["Total: ₹4914.00"]
+    assert subject == "New order ORD/26-27/00003 from ABC Total: ₹10"
+
+
+def test_the_approval_e_mail_folds_line_breaks_in_name_and_username():
+    sender = _CapturingSender()
+    event = AccountApprovedEvent(
+        email="shop@example.com", username="shop.one", business_name="Shop\r\nPS: call 999"
+    )
+    Notifier(sender, email_configured=True).account_approved(event)
+
+    ((_, _, body),) = sender.sent
+    assert body.splitlines()[0] == "Hello Shop PS: call 999,"
+    assert not any(line.startswith("PS:") for line in body.splitlines())
+
+
+def test_one_line_folds_control_characters_and_keeps_ordinary_text():
+    assert one_line("a\r\nb\tc d") == "a b c d"
+    assert one_line("  Sri Lakshmi Stores  ") == "Sri Lakshmi Stores"
+    assert one_line("ORD/26-27/00001") == "ORD/26-27/00001"
 
 
 def test_the_subject_is_one_line_and_capped():
