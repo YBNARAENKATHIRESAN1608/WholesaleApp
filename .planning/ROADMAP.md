@@ -192,6 +192,7 @@ Plans:
   3. The deployment (api, postgres and caddy) comes up with automatic HTTPS. Postgres is not reachable from the internet, and the firewall allows only ports 22, 80 and 443. On the live server, `https://api.<domain>/health` returns ok and every other route returns 401.
   4. A nightly encrypted backup of the database and media is copied off the server, and a restore into a fresh database produces matching data (documented and tested once).
   5. Services restart automatically after a failure, errors are reported to Sentry, and EAS build profiles exist for an Android APK and an iOS TestFlight build. A README explains local setup and how to run each part.
+  6. Rate limits work per real client behind Caddy (carried from Phase 4 review BE-WR-04 and Phase 3 AR-16): uvicorn runs with `--proxy-headers --forwarded-allow-ips=<caddy ip>`, `/webhooks/razorpay` is exempt from the app-wide per-address limiter, and the `/pay/{token}` limits are re-checked behind Caddy.
 **Plans**: TBD
 
 ## Progress
