@@ -55,3 +55,20 @@
 .order-layout .order-retailer {
   order: 6;
 }
+
+/* The mark paid / mark refunded form dialog is 480 wide like the category dialog. */
+.payment-dialog {
+  width: 480px;
+}
+
+.payment-dialog-body {
+  display: grid;
+  gap: var(--space-md);
+}
+
+/* The Payment card's secondary buttons sit under the rows, left aligned. */
+.payment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}

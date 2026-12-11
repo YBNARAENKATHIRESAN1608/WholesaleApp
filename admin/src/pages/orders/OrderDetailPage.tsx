@@ -19,6 +19,7 @@ import {
   type AdminOrderOut,
   type OrderStatusValue,
 } from "./api";
+import { InvoiceCard } from "./InvoiceCard";
 import { ORDER_STATUS_LABEL, OrderStatusBadge, OrderTimeline } from "./OrderStatus";
 import { PaymentCard, ReviewCallout } from "./PaymentCard";
 import "./orders-payments.css";
@@ -320,7 +321,8 @@ function OrderDetail({ order, onReload }: { order: AdminOrderOut; onReload: () =
               </div>
             )}
           </Card>
-          <PaymentCard order={order} />
+          <PaymentCard order={order} onReload={onReload} />
+          <InvoiceCard order={order} />
           <RetailerCard order={order} />
         </div>
       </div>

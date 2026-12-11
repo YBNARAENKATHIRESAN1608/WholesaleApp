@@ -386,7 +386,7 @@ describe("Order detail: review banner and card order", () => {
     expect(document.querySelector(".callout-info")).toBeNull();
   });
 
-  it("keeps the right column order Status, Payment, Retailer and one primary button", async () => {
+  it("keeps the right column order Status, Payment, Invoice, Retailer and one primary button", async () => {
     serveOrder(order());
     renderRoutes("/orders/o1");
 
@@ -395,6 +395,7 @@ describe("Order detail: review banner and card order", () => {
     expect(Array.from(side.querySelectorAll(":scope > section > h2")).map((h) => h.textContent)).toEqual([
       "Status",
       "Payment",
+      "Invoice",
       "Retailer",
     ]);
     // The page's only primary button lives in the Status card.
@@ -546,5 +547,86 @@ describe("Order detail: cancel, conflict, failure, final and missing", () => {
 
     expect(await screen.findByText("Reload the page to update this order.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Confirm order" })).not.toBeInTheDocument();
+  });
+});
+
+const INVOICE = { number: "INV/26-27/0001", date: "2026-12-12T07:00:00Z", total: "4914.00", printable: true };
+
+describe("Order detail: mark paid and invoice download (tracer)", () => {
+  it("marks a credit order paid with a note, shows the new invoice number and downloads INV-26-27-0001.pdf", async () => {
+    const credit = order({ payment_method: "credit", payment_state: "credit_unpaid", status: "confirmed", allowed_next: ["packed"] });
+    const paid = order({
+      payment_method: "credit",
+      payment_state: "paid",
+      status: "confirmed",
+      allowed_next: ["packed"],
+      paid_at: "2026-12-12T07:00:00Z",
+      invoice: INVOICE,
+      payment: {
+        id: "p1",
+        provider: "offline",
+        status: "paid",
+        amount: "4914.00",
+        currency: "INR",
+        razorpay_payment_id: null,
+        failure_reason: null,
+        attempts: 0,
+        note: "Cash received on 12 Dec",
+        paid_at: "2026-12-12T07:00:00Z",
+        refunded_at: null,
+      },
+    });
+    const invoiceReads: MockRequest[] = [];
+    let state: ReturnType<typeof serveOrder>;
+    state = serveOrder(credit, {
+      "POST /admin/orders/o1/mark-paid": (request: MockRequest) => {
+        state.posts.push(request);
+        state.set(paid);
+        return paid;
+      },
+      "GET /admin/orders/o1/invoice": (request: MockRequest) => {
+        invoiceReads.push(request);
+        return new Response(new Blob(["%PDF"], { type: "application/pdf" }), { headers: { "Content-Type": "application/pdf" } });
+      },
+    });
+    const create = vi.fn(() => "blob:invoice");
+    const revoke = vi.fn();
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: create, revokeObjectURL: revoke }));
+    const names: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      names.push(this.download);
+    });
+    renderRoutes("/orders/o1");
+    const user = userEvent.setup();
+
+    const invoiceCard = (await screen.findByRole("heading", { level: 2, name: "Invoice" })).closest("section") as HTMLElement;
+    expect(within(invoiceCard).getByText(/^No invoice yet\./)).toBeInTheDocument();
+    expect(within(invoiceCard).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(paymentSection()).getByText("Use this when the retailer has paid you outside the app.")).toBeInTheDocument();
+
+    await user.click(within(paymentSection()).getByRole("button", { name: "Mark paid (offline)" }));
+    const dialog = await screen.findByRole("dialog", { name: "Mark order ORD/26-27/00001 as paid?" });
+    expect(state.posts).toHaveLength(0); // nothing is sent until the dialog is confirmed
+    await user.type(within(dialog).getByLabelText("Payment note (optional)"), "Cash received on 12 Dec");
+    await user.click(within(dialog).getByRole("button", { name: "Mark order paid" }));
+
+    await waitFor(() => expect(state.posts).toHaveLength(1));
+    expect(state.posts[0].body).toEqual({ note: "Cash received on 12 Dec", expected_payment_state: "credit_unpaid" });
+    expect(await screen.findByText("Order ORD/26-27/00001 is marked as paid. Invoice INV/26-27/0001 created.")).toBeInTheDocument();
+    expect(await within(paymentSection()).findByText("Cash received on 12 Dec")).toBeInTheDocument();
+    expect(within(paymentSection()).queryByRole("button", { name: "Mark paid (offline)" })).not.toBeInTheDocument();
+    await waitFor(() => expect(state.counterReads()).toBeGreaterThan(1)); // the sidebar counters were read again
+
+    const card = (await screen.findByRole("heading", { level: 2, name: "Invoice" })).closest("section") as HTMLElement;
+    expect(within(card).getByText("INV/26-27/0001")).toBeInTheDocument();
+    expect(within(card).getByText("12 Dec 2026")).toBeInTheDocument();
+    expect(within(card).getByText("₹4,914.00")).toBeInTheDocument();
+
+    await user.click(within(card).getByRole("button", { name: "Download invoice" }));
+    expect(await screen.findByText("Invoice downloaded.")).toBeInTheDocument();
+    expect(invoiceReads).toHaveLength(1);
+    expect(new URL(invoiceReads[0].url).pathname).toBe("/admin/orders/o1/invoice");
+    expect(names).toEqual(["INV-26-27-0001.pdf"]);
+    await waitFor(() => expect(revoke).toHaveBeenCalledWith("blob:invoice"), { timeout: 2000 });
   });
 });

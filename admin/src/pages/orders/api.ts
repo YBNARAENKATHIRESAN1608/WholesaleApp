@@ -202,17 +202,72 @@ export async function exportOrdersCsv(params: OrderListParams): Promise<void> {
   }
 }
 
+/** The payment state the page showed when the owner acted; the server refuses the action if it moved on (T-04-93). */
+export type ExpectedPaymentState = "credit_unpaid" | "paid";
+
+function paymentAction(
+  action: "mark-paid" | "mark-refunded",
+  id: string,
+  note: string | null,
+  expected: ExpectedPaymentState,
+): Promise<AdminOrderOut> {
+  return apiJson<AdminOrderOut>(`/admin/orders/${encodeURIComponent(id)}/${action}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ note, expected_payment_state: expected }),
+  });
+}
+
+/** Record that a credit order was paid outside the app. May create the invoice (PAY-04). */
+export function markOrderPaid(id: string, note: string | null, expected: ExpectedPaymentState): Promise<AdminOrderOut> {
+  return paymentAction("mark-paid", id, note, expected);
+}
+
+/** Record that the money was refunded in the Razorpay dashboard. Sends no money (D-05). */
+export function markOrderRefunded(
+  id: string,
+  note: string | null,
+  expected: ExpectedPaymentState,
+): Promise<AdminOrderOut> {
+  return paymentAction("mark-refunded", id, note, expected);
+}
+
+/**
+ * Download the invoice PDF as `INV-26-27-0001.pdf` (the number's "/" becomes "-"). Same steps as the
+ * CSV export: the file is held in memory only, and its temporary address is released after the click.
+ */
+export async function downloadInvoice(orderId: string, invoiceNo: string): Promise<void> {
+  const res = await apiFetch(`/admin/orders/${encodeURIComponent(orderId)}/invoice`);
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${invoiceNo.replaceAll("/", "-")}.pdf`;
+    link.style.display = "none";
+    document.body.append(link);
+    link.click();
+    link.remove();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
+
 /** Query keys: the list key carries its params so each filter, sort and page is cached on its own. */
 export const orderKeys = {
   list: (params: OrderListParams) => ["orders", params] as const,
   one: (id: string) => ["order", id] as const,
 };
 
-/** After a status change: the lists, the order itself and the sidebar counters (T-03-54). */
+/** The dashboard query key. Plan 04-13 uses the same literal for its query. */
+export const DASHBOARD_KEY = ["dashboard"] as const;
+
+/** After a status or payment change: the lists, the order itself, the sidebar counters and the dashboard (T-03-54). */
 export function invalidateOrders(client: QueryClient, id?: string): Promise<unknown> {
   return Promise.all([
     client.invalidateQueries({ queryKey: ["orders"] }),
     id ? client.invalidateQueries({ queryKey: orderKeys.one(id) }) : Promise.resolve(),
     client.invalidateQueries({ queryKey: countersKey }),
+    client.invalidateQueries({ queryKey: DASHBOARD_KEY }),
   ]);
 }
