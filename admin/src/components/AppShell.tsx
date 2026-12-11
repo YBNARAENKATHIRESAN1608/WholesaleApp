@@ -16,7 +16,7 @@ import { ConfirmProvider } from "./ConfirmDialog";
 import { Icon, type IconName } from "./Icon";
 import { LogoTile } from "./LogoTile";
 
-// UI-SPEC order; Promotions and Audit log are added by their own plans.
+// UI-SPEC order; the Audit log is added by its own plan.
 type BadgeKey = "orders" | "requests";
 
 const NAV_ITEMS: ReadonlyArray<{
@@ -33,6 +33,7 @@ const NAV_ITEMS: ReadonlyArray<{
   { to: "/categories", label: "Categories", icon: "folder" },
   { to: "/members", label: "Members", icon: "users" },
   { to: "/requests", label: "Requests", icon: "inbox", badge: "requests" },
+  { to: "/promotions", label: "Promotions", icon: "tag" },
   { to: "/import-export", label: "Import / Export", icon: "swap" },
   { to: "/settings", label: "Settings", icon: "sliders" },
 ];

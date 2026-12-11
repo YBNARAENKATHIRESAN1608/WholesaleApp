@@ -77,7 +77,7 @@ const sidebar = () => screen.getByRole("navigation", { name: "Main" }).closest("
 const menuButton = () => screen.getByRole("button", { name: "Open menu" });
 
 describe("office shell (wide)", () => {
-  it("puts the skip link first, lists the eight sections in order (Dashboard first) and marks the current one", async () => {
+  it("puts the skip link first, lists the nine sections in order (Dashboard first) and marks the current one", async () => {
     await renderShell("/members");
     const user = userEvent.setup();
 
@@ -95,6 +95,7 @@ describe("office shell (wide)", () => {
       "Categories",
       "Members",
       "Requests",
+      "Promotions",
       "Import / Export",
       "Settings",
     ]);
@@ -356,11 +357,17 @@ describe("new-requests counter", () => {
 
   const navLinks = () => within(screen.getByRole("navigation", { name: "Main" })).getAllByRole("link");
 
-  it("puts Requests between Members and Import / Export with the inbox icon", async () => {
+  it("puts Requests after Members and Promotions (tag icon) after Requests, before Import / Export", async () => {
     await shellWithRequests(0);
     const names = navLinks().map((a) => a.textContent);
     expect(names.indexOf("Requests")).toBe(names.indexOf("Members") + 1);
-    expect(names.indexOf("Import / Export")).toBe(names.indexOf("Requests") + 1);
+    expect(names.indexOf("Promotions")).toBe(names.indexOf("Requests") + 1);
+    expect(names.indexOf("Import / Export")).toBe(names.indexOf("Promotions") + 1);
+    const promotions = within(screen.getByRole("navigation", { name: "Main" })).getByRole("link", {
+      name: "Promotions",
+    });
+    expect(promotions).toHaveAttribute("href", "/promotions");
+    expect(promotions.querySelector("svg")).not.toBeNull();
     const link = within(screen.getByRole("navigation", { name: "Main" })).getByRole("link", { name: "Requests" });
     expect(link).toHaveAttribute("href", "/requests");
     expect(link.querySelector("svg")).not.toBeNull();

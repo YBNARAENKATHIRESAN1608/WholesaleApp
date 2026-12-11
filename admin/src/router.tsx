@@ -15,6 +15,8 @@ import { RequestDetailPage } from "./pages/requests/RequestDetailPage";
 import { RequestsListPage } from "./pages/requests/RequestsListPage";
 import { ProductFormPage } from "./pages/products/ProductFormPage";
 import { ProductsListPage } from "./pages/products/ProductsListPage";
+import { BannerFormPage } from "./pages/promotions/BannerFormPage";
+import { PromotionsPage } from "./pages/promotions/PromotionsPage";
 import { SettingsPage } from "./pages/settings/SettingsPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 
@@ -57,6 +59,9 @@ export const routes: RouteObject[] = [
       { path: "members/:memberId", element: <MemberFormPage /> },
       { path: "requests", element: <RequestsListPage /> },
       { path: "requests/:requestId", element: <RequestDetailPage /> },
+      { path: "promotions", element: <PromotionsPage /> },
+      { path: "promotions/banners/new", element: <BannerFormPage /> },
+      { path: "promotions/banners/:bannerId", element: <BannerFormPage /> },
       { path: "import-export", element: <ImportExportPage /> },
       { path: "settings", element: <SettingsPage /> },
       { path: "*", element: <NotFoundPage /> },
