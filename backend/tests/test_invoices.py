@@ -19,9 +19,9 @@ from pypdf import PdfReader
 from sqlalchemy import func, select
 
 from app.models import AuditLog, BusinessSettings, Invoice, Payment
-from app.services import numbering
+from app.services import invoice_pdf, numbering
 from app.services.catalogue import now_utc
-from app.services.invoices import format_invoice_no
+from app.services.invoices import format_invoice_no, invoice_file_name
 from tests.conftest import TEST_WEBHOOK_SECRET
 
 pytestmark = pytest.mark.db
@@ -188,3 +188,245 @@ def test_the_member_downloads_the_reference_orders_gst_invoice(
     assert response.headers["content-disposition"] == (
         f'attachment; filename="{invoice.invoice_no.replace("/", "-")}.pdf"'
     )
+
+
+# ---- access -------------------------------------------------------------------------------------
+
+
+def test_another_member_gets_404_and_the_admin_gets_the_same_pdf(
+    db_client, db_session, make_member, member_headers, admin, settings_row, reference_order
+):
+    member, order = reference_order
+    pay(db_client, db_session, member_headers, member, order)
+    stranger = make_member(username="stranger")
+
+    own = db_client.get(f"/orders/{order.id}/invoice", headers=member_headers(member))
+    other = db_client.get(f"/orders/{order.id}/invoice", headers=member_headers(stranger))
+    owner = db_client.get(f"/admin/orders/{order.id}/invoice", headers=member_headers(admin))
+
+    assert own.status_code == 200
+    assert other.status_code == 404
+    assert other.json()["code"] == "not_found"
+    assert owner.status_code == 200
+    assert owner.content == own.content
+    assert owner.headers["content-type"] == "application/pdf"
+    assert owner.headers["cache-control"] == "no-store"
+
+
+def test_a_member_token_is_refused_on_the_admin_route(
+    db_client, db_session, member_headers, settings_row, reference_order
+):
+    member, order = reference_order
+    pay(db_client, db_session, member_headers, member, order)
+
+    response = db_client.get(f"/admin/orders/{order.id}/invoice", headers=member_headers(member))
+
+    assert response.status_code == 403
+    assert response.json()["code"] == "admin_required"
+
+
+def test_an_order_without_an_invoice_is_404_for_the_member_and_the_admin(
+    db_client, member_headers, admin, settings_row, reference_order
+):
+    member, order = reference_order
+
+    own = db_client.get(f"/orders/{order.id}/invoice", headers=member_headers(member))
+    owner = db_client.get(f"/admin/orders/{order.id}/invoice", headers=member_headers(admin))
+
+    assert (own.status_code, own.json()["code"]) == (404, "not_found")
+    assert (owner.status_code, owner.json()["code"]) == (404, "not_found")
+
+
+def test_an_unknown_order_is_404_and_no_login_is_401(
+    db_client, member_headers, admin, settings_row, reference_order
+):
+    member, order = reference_order
+    unknown = "00000000-0000-4000-8000-000000000000"
+
+    assert (
+        db_client.get(f"/orders/{unknown}/invoice", headers=member_headers(member)).status_code
+        == 404
+    )
+    assert (
+        db_client.get(f"/admin/orders/{unknown}/invoice", headers=member_headers(admin)).status_code
+        == 404
+    )
+    assert db_client.get(f"/orders/{order.id}/invoice").status_code == 401
+    assert db_client.get(f"/admin/orders/{order.id}/invoice").status_code == 401
+
+
+# ---- the missing-details path (D-13, D-10) -------------------------------------------------------
+
+
+def test_missing_business_details_reserve_the_number_but_refuse_the_pdf_until_completed(
+    db_client, db_session, member_headers, admin, settings_row, reference_order
+):
+    member, order = reference_order
+    settings_row.gstin = None
+    db_session.flush()
+    pay(db_client, db_session, member_headers, member, order)
+
+    invoice = db_session.scalars(select(Invoice)).one()
+    assert invoice.invoice_no == invoice_no_of()  # the number is reserved at payment
+    assert invoice.snapshot["seller_complete"] is False
+
+    member_response = db_client.get(f"/orders/{order.id}/invoice", headers=member_headers(member))
+    admin_response = db_client.get(
+        f"/admin/orders/{order.id}/invoice", headers=member_headers(admin)
+    )
+    assert member_response.status_code == 409
+    assert member_response.json() == {"detail": MEMBER_MESSAGE, "code": "business_details_missing"}
+    assert admin_response.status_code == 409
+    assert admin_response.json() == {"detail": ADMIN_MESSAGE, "code": "business_details_missing"}
+    assert audit_count(db_session, "invoice.seller_filled") == 0
+
+    settings_row.gstin = "33AAAAA0000A1Z5"
+    db_session.flush()
+    first = db_client.get(f"/orders/{order.id}/invoice", headers=member_headers(member))
+    second = db_client.get(f"/admin/orders/{order.id}/invoice", headers=member_headers(admin))
+
+    assert first.status_code == 200
+    assert second.content == first.content
+    assert squashed("GSTIN: 33AAAAA0000A1Z5") in squashed(pdf_text(first.content))
+    db_session.refresh(invoice)
+    assert invoice.snapshot["seller_complete"] is True
+    assert invoice.snapshot["seller"]["gstin"] == "33AAAAA0000A1Z5"
+    assert audit_count(db_session, "invoice.seller_filled") == 1  # once, after two downloads
+
+    # From then on the snapshot never changes, whatever Settings say.
+    settings_row.legal_name = "Renamed Traders"
+    settings_row.gstin = "29BBBBB1111B1Z5"
+    db_session.flush()
+    again = db_client.get(f"/orders/{order.id}/invoice", headers=member_headers(member))
+    assert again.content == first.content
+    db_session.refresh(invoice)
+    assert invoice.snapshot["seller"]["legal_name"] == "Test Wholesale Pvt Ltd"
+    assert audit_count(db_session, "invoice.seller_filled") == 1
+
+
+def test_a_seller_state_set_later_turns_an_inter_state_sale_into_igst(
+    db_client, db_session, make_member, make_order, tea, member_headers, settings_row
+):
+    member = make_member()
+    order = make_order(member, [(tea, 24)], buyer_state_code="33")
+    settings_row.state_code = None
+    settings_row.state = None
+    db_session.flush()
+    pay(db_client, db_session, member_headers, member, order)
+
+    invoice = db_session.scalars(select(Invoice)).one()
+    assert invoice.tax_type == "cgst_sgst"  # no seller state yet: the usual in-state sale assumed
+    assert invoice.cgst == Decimal("60.00")
+
+    settings_row.state_code = "29"
+    settings_row.state = "Karnataka"
+    db_session.flush()
+    response = db_client.get(f"/orders/{order.id}/invoice", headers=member_headers(member))
+
+    assert response.status_code == 200
+    text = pdf_text(response.content)
+    assert "IGST" in text
+    assert "CGST" not in text
+    assert "₹120.00" in text
+    db_session.refresh(invoice)
+    assert invoice.tax_type == "igst"
+    assert (invoice.cgst, invoice.sgst, invoice.igst) == (
+        Decimal("0.00"),
+        Decimal("0.00"),
+        Decimal("120.00"),
+    )
+    assert invoice.snapshot["place_of_supply"]["state_code"] == "33"
+    assert invoice.total == Decimal("2520.00")
+
+
+def test_an_inter_state_buyer_paying_with_complete_settings_gets_igst(
+    db_client, db_session, make_member, make_order, tea, rice, member_headers, settings_row
+):
+    member = make_member(state="Karnataka", state_code="29")
+    order = make_order(member, [(tea, 24), (rice, 24)])
+    pay(db_client, db_session, member_headers, member, order)
+
+    response = db_client.get(f"/orders/{order.id}/invoice", headers=member_headers(member))
+
+    text = pdf_text(response.content)
+    assert "IGST" in text
+    assert "₹234.00" in text
+    assert "CGST" not in text
+    assert "SGST" not in text
+    assert "Place of supply: Karnataka (29)" in text
+
+
+# ---- the cache (D-11, T-04-41, T-04-42) ---------------------------------------------------------
+
+
+def test_the_first_download_is_cached_outside_the_media_folder_and_read_back(
+    db_client,
+    db_app,
+    db_session,
+    member_headers,
+    settings_row,
+    reference_order,
+    invoice_root,
+    monkeypatch,
+):
+    member, order = reference_order
+    pay(db_client, db_session, member_headers, member, order)
+    calls = []
+    real = invoice_pdf.render_invoice_pdf
+    monkeypatch.setattr(
+        invoice_pdf, "render_invoice_pdf", lambda snap: calls.append(1) or real(snap)
+    )
+
+    first = db_client.get(f"/orders/{order.id}/invoice", headers=member_headers(member))
+    second = db_client.get(f"/orders/{order.id}/invoice", headers=member_headers(member))
+
+    assert first.status_code == second.status_code == 200
+    assert second.content == first.content
+    assert len(calls) == 1  # the second download read the file
+    invoice = db_session.scalars(select(Invoice)).one()
+    _, year = numbering.financial_year(now_utc())
+    assert invoice.pdf_path == f"{year}/{invoice.id}.pdf"
+    assert (invoice_root / year / f"{invoice.id}.pdf").read_bytes() == first.content
+    media_root = db_app.state.settings.MEDIA_ROOT.resolve()
+    assert media_root not in invoice_root.parents
+    assert list(invoice_root.rglob("*.tmp")) == []
+
+
+def test_a_stored_path_that_escapes_the_invoice_folder_is_never_read(
+    db_client, db_session, member_headers, settings_row, reference_order, invoice_root, tmp_path
+):
+    member, order = reference_order
+    pay(db_client, db_session, member_headers, member, order)
+    secret = tmp_path / "escape.pdf"
+    secret.write_bytes(b"%PDF-not-an-invoice")
+    invoice = db_session.scalars(select(Invoice)).one()
+    invoice.pdf_path = "../escape.pdf"
+    db_session.flush()
+
+    response = db_client.get(f"/orders/{order.id}/invoice", headers=member_headers(member))
+
+    assert response.status_code == 200
+    assert response.content != b"%PDF-not-an-invoice"
+    assert "TAX INVOICE" in pdf_text(response.content)
+    db_session.refresh(invoice)
+    assert invoice.pdf_path == f"{invoice.financial_year}/{invoice.id}.pdf"
+    assert secret.read_bytes() == b"%PDF-not-an-invoice"
+
+
+def test_a_deleted_cache_file_is_rendered_again(
+    db_client, db_session, member_headers, settings_row, reference_order, invoice_root
+):
+    member, order = reference_order
+    pay(db_client, db_session, member_headers, member, order)
+    first = db_client.get(f"/orders/{order.id}/invoice", headers=member_headers(member))
+    invoice = db_session.scalars(select(Invoice)).one()
+    (invoice_root / invoice.pdf_path).unlink()
+    second = db_client.get(f"/orders/{order.id}/invoice", headers=member_headers(member))
+
+    assert second.status_code == 200
+    assert second.content == first.content
+
+
+def test_the_invoice_file_name_is_safe():
+    assert invoice_file_name("INV/26-27/0001") == "INV-26-27-0001.pdf"
+    assert invoice_file_name("A B/../x") == "A-B-..-x.pdf"
