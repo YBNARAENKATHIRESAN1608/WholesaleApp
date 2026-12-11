@@ -13,7 +13,7 @@ from PIL import Image
 from sqlalchemy import select
 
 from app.core.db import get_db
-from app.models import FeaturedProduct
+from app.models import Category, FeaturedProduct
 from app.models.engagement import AuditLog
 from app.services import promotions
 from app.services.orders import IST
@@ -345,3 +345,295 @@ def test_featured_changes_are_audited(client, admin_h, make_product, db_session)
     assert entry.details["changed"]["discount_label"] == ["5% OFF", "7% OFF"]
     gone = select(FeaturedProduct).where(FeaturedProduct.id == created["id"])
     assert db_session.scalar(gone) is None
+
+
+# ---- banner rules -----------------------------------------------------------------------------
+
+
+def post_banner(client, headers, **body):
+    body = {"title": "Offer", **body}
+    return client.post("/admin/promotions/banners", headers=headers, json=body)
+
+
+def banner_files(media_root: Path, banner_id: str) -> list[str]:
+    folder = media_root / "promotions" / banner_id
+    return sorted(path.name for path in folder.iterdir()) if folder.is_dir() else []
+
+
+def test_banner_input_is_validated(client, admin_h, make_product):
+    for title in ("", "   ", "x" * 61):
+        assert post_banner(client, admin_h, title=title).status_code == 422
+    assert post_banner(client, admin_h, title="x" * 60).status_code == 201
+    assert post_banner(client, admin_h, subtitle="y" * 101).status_code == 422
+    assert post_banner(client, admin_h, sort_order=1000).status_code == 422
+    assert post_banner(client, admin_h, surprise=1).status_code == 422  # unknown field
+
+
+def test_banner_links_must_point_at_something_active(
+    client, admin_h, make_product, db_session
+):
+    active = make_product()
+    inactive = make_product(is_active=False)
+    category = db_session.get(Category, active.category_id)
+    hidden_category = Category(slug="hidden-cat", name="Hidden", is_active=False)
+    db_session.add(hidden_category)
+    db_session.flush()
+
+    def code(**body):
+        response = post_banner(client, admin_h, **body)
+        return response.status_code, response.json().get("code")
+
+    assert code(link_type="product") == (422, "link_invalid")  # no target
+    assert code(link_type="product", link_id=str(active.category_id)) == (422, "link_invalid")
+    assert code(link_type="product", link_id=str(inactive.id)) == (422, "link_invalid")
+    assert code(link_type="none", link_id=str(active.id)) == (422, "link_invalid")
+    assert code(link_type="category", link_id=str(hidden_category.id)) == (422, "link_invalid")
+    assert code(link_type="category") == (422, "link_invalid")
+    assert code(link_type="shop", link_id=str(active.id))[0] == 422
+
+    ok = post_banner(client, admin_h, link_type="category", link_id=str(category.id))
+    assert ok.status_code == 201, ok.text
+    parent = db_session.get(Category, category.parent_id)
+    assert ok.json()["link_label"] == f"Category: {parent.name} / {category.name}"
+    top = post_banner(client, admin_h, link_type="category", link_id=str(parent.id))
+    assert top.json()["link_label"] == f"Category: {parent.name}"
+
+
+def test_the_end_date_cannot_be_before_the_start_date(client, admin_h):
+    response = post_banner(client, admin_h, starts_on="2026-12-10", ends_on="2026-12-09")
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_date_range"
+    same_day = post_banner(client, admin_h, starts_on="2026-12-10", ends_on="2026-12-10")
+    assert same_day.status_code == 201
+
+
+def test_a_banner_without_a_picture_never_appears_on_home(client, admin_h, member_h):
+    created = post_banner(client, admin_h).json()
+    assert created["status"] == "live"
+    assert client.get("/home", headers=member_h).json()["banners"] == []
+    assert put_image(client, admin_h, created["id"], png_bytes()).status_code == 200
+    assert len(client.get("/home", headers=member_h).json()["banners"]) == 1
+
+
+def test_banner_statuses_and_sorting_in_the_admin_list(client, admin_h):
+    today = today_ist()
+    live = post_banner(client, admin_h, title="Live", sort_order=3).json()
+    scheduled = post_banner(
+        client, admin_h, title="Soon", sort_order=1, starts_on=str(today + timedelta(days=2))
+    ).json()
+    ended = post_banner(
+        client, admin_h, title="Done", sort_order=2, ends_on=str(today - timedelta(days=1))
+    ).json()
+    off = post_banner(client, admin_h, title="Off", sort_order=0, is_active=False).json()
+    assert [b["status"] for b in (live, scheduled, ended, off)] == [
+        "live", "scheduled", "ended", "off"
+    ]
+
+    by_order = client.get("/admin/promotions/banners", headers=admin_h).json()
+    assert [b["title"] for b in by_order["items"]] == ["Off", "Soon", "Done", "Live"]
+    assert by_order["total"] == 4
+    assert {b["title"]: b["status"] for b in by_order["items"]} == {
+        "Off": "off", "Soon": "scheduled", "Done": "ended", "Live": "live",
+    }
+    # Postgres puts empty dates last when ascending and first when descending.
+    by_start = client.get("/admin/promotions/banners?sort=starts_at", headers=admin_h).json()
+    assert by_start["items"][0]["title"] == "Soon"
+    newest = client.get("/admin/promotions/banners?sort=-starts_at", headers=admin_h).json()
+    assert newest["items"][-1]["title"] == "Soon"
+    assert client.get("/admin/promotions/banners?sort=title", headers=admin_h).status_code == 422
+    paged = client.get("/admin/promotions/banners?page=2&page_size=3", headers=admin_h).json()
+    assert [b["title"] for b in paged["items"]] == ["Live"]
+
+
+def test_a_banner_starts_at_midnight_ist_and_ends_after_its_last_day(
+    client, admin_h, member_h, monkeypatch
+):
+    today = today_ist()
+    created = post_banner(
+        client, admin_h, starts_on=str(today), ends_on=str(today)
+    ).json()
+    assert put_image(client, admin_h, created["id"], png_bytes()).status_code == 200
+    assert created["starts_on"] == str(today)
+    assert created["ends_on"] == str(today)
+
+    def shown(moment: datetime) -> bool:
+        pin_clock(monkeypatch, moment)
+        return bool(client.get("/home", headers=member_h).json()["banners"])
+
+    day_start = datetime.combine(today, time(0, 0), tzinfo=IST)
+    assert not shown(day_start - timedelta(minutes=1))
+    assert shown(day_start)
+    assert shown(day_start + timedelta(hours=23, minutes=59))
+    assert not shown(day_start + timedelta(days=1))
+
+
+def test_patch_selects_the_right_audit_code_and_refuses_stale_edits(
+    client, admin_h, db_session
+):
+    created = post_banner(client, admin_h, title="Old").json()
+    url = f"/admin/promotions/banners/{created['id']}"
+
+    assert client.patch(url, headers=admin_h, json={"is_active": False}).json()["status"] == "off"
+    assert client.patch(url, headers=admin_h, json={"is_active": True}).json()["status"] == "live"
+    renamed = client.patch(url, headers=admin_h, json={"title": "New"})
+    assert renamed.status_code == 200
+    assert renamed.json()["title"] == "New"
+    # Nothing changed, so nothing is audited.
+    assert client.patch(url, headers=admin_h, json={"title": "New"}).status_code == 200
+
+    stale = client.patch(
+        url, headers=admin_h,
+        json={"title": "Lost", "expected_updated_at": "2000-01-01T00:00:00Z"},
+    )
+    assert stale.status_code == 409
+    assert stale.json()["code"] == "changed_elsewhere"
+    assert client.get(url, headers=admin_h).json()["title"] == "New"
+
+    current = client.patch(
+        url, headers=admin_h,
+        json={"sort_order": 4, "expected_updated_at": renamed.json()["updated_at"]},
+    )
+    assert current.status_code == 200
+    assert client.patch(url, headers=admin_h, json={"title": None}).status_code == 422
+
+    assert audit_actions(db_session, created["id"]) == [
+        "banner.create", "banner.hide", "banner.show", "banner.update", "banner.update",
+    ]
+    update = db_session.scalars(
+        select(AuditLog).where(
+            AuditLog.entity_id == created["id"], AuditLog.action == "banner.update"
+        )
+    ).all()
+    assert any(row.details["changed"].get("title") == ["Old", "New"] for row in update)
+
+
+def test_a_banner_link_can_be_changed_and_cleared(client, admin_h, make_product):
+    tea, rice = make_product(name="Tea"), make_product(name="Rice")
+    created = post_banner(client, admin_h, link_type="product", link_id=str(tea.id)).json()
+    url = f"/admin/promotions/banners/{created['id']}"
+
+    moved = client.patch(url, headers=admin_h, json={"link_id": str(rice.id)}).json()
+    assert (moved["link_type"], moved["link_id"]) == ("product", str(rice.id))
+    cleared = client.patch(url, headers=admin_h, json={"link_type": "none"}).json()
+    assert (cleared["link_type"], cleared["link_id"], cleared["link_label"]) == (
+        "none", None, None
+    )
+    bad = client.patch(url, headers=admin_h, json={"link_type": "product"})
+    assert (bad.status_code, bad.json()["code"]) == (422, "link_invalid")
+    inverted = client.patch(
+        url, headers=admin_h, json={"starts_on": "2026-12-10", "ends_on": "2026-12-01"}
+    )
+    assert inverted.json()["code"] == "invalid_date_range"
+
+
+def test_replacing_a_picture_keeps_the_banner_and_removes_the_old_files(
+    client, admin_h, media_root
+):
+    created = post_banner(client, admin_h).json()
+    first = put_image(client, admin_h, created["id"], png_bytes(colour="red"))
+    assert first.status_code == 200
+    old_files = banner_files(media_root, created["id"])
+    assert len(old_files) == 2
+
+    second = put_image(client, admin_h, created["id"], png_bytes(colour="blue"), "image/png")
+    assert second.status_code == 200
+    assert second.json()["id"] == created["id"]
+    new_files = banner_files(media_root, created["id"])
+    assert len(new_files) == 2
+    assert not set(old_files) & set(new_files)
+
+
+def test_a_bad_picture_is_refused_and_the_old_one_stays(client, admin_h, media_root):
+    created = post_banner(client, admin_h).json()
+    assert put_image(client, admin_h, created["id"], png_bytes()).status_code == 200
+    kept = banner_files(media_root, created["id"])
+
+    garbage = put_image(client, admin_h, created["id"], b"this is not a picture")
+    assert (garbage.status_code, garbage.json()["code"]) == (422, "image_unreadable")
+    empty = put_image(client, admin_h, created["id"], b"")
+    assert (empty.status_code, empty.json()["code"]) == (422, "image_unreadable")
+    wrong_type = put_image(client, admin_h, created["id"], png_bytes(), "text/plain")
+    assert (wrong_type.status_code, wrong_type.json()["code"]) == (415, "unsupported_media_type")
+    gif = io.BytesIO()
+    Image.new("P", (8, 8)).save(gif, "GIF")
+    refused_gif = put_image(client, admin_h, created["id"], gif.getvalue(), "image/png")
+    assert refused_gif.status_code == 422
+    assert banner_files(media_root, created["id"]) == kept
+    missing = put_image(client, admin_h, "00000000-0000-4000-8000-000000000000", png_bytes())
+    assert missing.status_code == 404
+    assert not (media_root / "promotions" / "00000000-0000-4000-8000-000000000000").exists()
+
+
+def test_an_oversized_picture_is_413(make_app, db_session, admin_h, media_root):
+    application = make_app(DATABASE_URL=None, MEDIA_ROOT=media_root, MEDIA_MAX_IMAGE_BYTES=1000)
+    application.dependency_overrides[get_db] = lambda: db_session
+    small = TestClient(application)
+    created = post_banner(small, admin_h).json()
+    response = put_image(small, admin_h, created["id"], b"x" * 2000)
+    assert (response.status_code, response.json()["code"]) == (413, "image_too_large")
+
+
+def test_deleting_a_banner_removes_it_its_files_and_is_audited(
+    client, admin_h, media_root, db_session
+):
+    created = post_banner(client, admin_h).json()
+    put_image(client, admin_h, created["id"], png_bytes())
+    assert banner_files(media_root, created["id"])
+    url = f"/admin/promotions/banners/{created['id']}"
+
+    assert client.delete(url, headers=admin_h).status_code == 204
+    assert client.get(url, headers=admin_h).status_code == 404
+    assert client.delete(url, headers=admin_h).status_code == 404
+    assert banner_files(media_root, created["id"]) == []
+    assert "banner.delete" in audit_actions(db_session, created["id"])
+
+
+def test_members_see_only_live_banner_pictures_and_admins_see_all(
+    client, admin_h, member_h, monkeypatch
+):
+    today = today_ist()
+    live = post_banner(client, admin_h, title="Live").json()
+    off = post_banner(client, admin_h, title="Off", is_active=False).json()
+    yesterday, tomorrow = str(today - timedelta(days=1)), str(today + timedelta(days=1))
+    ended = post_banner(client, admin_h, title="Ended", ends_on=yesterday).json()
+    soon = post_banner(client, admin_h, title="Soon", starts_on=tomorrow).json()
+    plain = post_banner(client, admin_h, title="Plain").json()  # live but without a picture
+    for banner in (live, off, ended, soon):
+        assert put_image(client, admin_h, banner["id"], png_bytes()).status_code == 200
+
+    for size in ("thumb", "full"):
+        shown = client.get(f"/media/banners/{live['id']}/{size}", headers=member_h)
+        assert shown.status_code == 200
+        for hidden in (off, ended, soon):
+            url = f"/media/banners/{hidden['id']}/{size}"
+            assert client.get(url, headers=member_h).status_code == 404
+            assert client.get(url, headers=admin_h).status_code == 200
+    assert client.get(f"/media/banners/{plain['id']}/full", headers=admin_h).status_code == 404
+    unknown = "/media/banners/00000000-0000-4000-8000-000000000000/full"
+    assert client.get(unknown, headers=member_h).status_code == 404
+    assert client.get(f"/media/banners/{live['id']}/huge", headers=member_h).status_code == 422
+    assert client.get(f"/media/banners/{live['id']}/full").status_code == 401
+
+
+def test_members_cannot_use_the_promotion_admin_routes(client, member_h, make_product):
+    product = make_product()
+    calls = [
+        client.get("/admin/promotions/banners", headers=member_h),
+        client.post("/admin/promotions/banners", headers=member_h, json={"title": "x"}),
+        client.get("/admin/promotions/featured", headers=member_h),
+        client.post(
+            "/admin/promotions/featured", headers=member_h,
+            json={"product_id": str(product.id), "kind": "featured"},
+        ),
+        client.put(
+            "/admin/promotions/banners/00000000-0000-4000-8000-000000000000/image",
+            headers={**member_h, "Content-Type": "image/png"}, content=png_bytes(),
+        ),
+        client.delete(
+            "/admin/promotions/banners/00000000-0000-4000-8000-000000000000", headers=member_h
+        ),
+    ]
+    for response in calls:
+        assert response.status_code == 403
+        assert response.json()["code"] == "admin_required"
+    assert client.get("/admin/promotions/banners").status_code == 401
