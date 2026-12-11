@@ -3,6 +3,7 @@
 // read from the server can say "paid": the deep link's `result` just picks the first message (T-04-114).
 // No back button: Android back goes to the Orders tab, never into Checkout, and is ignored while the
 // payment is being opened or checked.
+import { useQueryClient } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState, BackHandler, ScrollView, View } from "react-native";
@@ -11,6 +12,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   PAYMENT_POLL_MAX,
   PAYMENT_POLL_MS,
+  ordersListKey,
   useOrder,
   usePaymentSession,
   useReorder,
@@ -68,6 +70,7 @@ export default function PaymentScreen() {
   const toast = useToast();
   const online = useOnline();
   const { orderId, result: resultParam } = useLocalSearchParams<{ orderId: string; result?: string }>();
+  const queryClient = useQueryClient();
   const orderQuery = useOrder(orderId);
   const order = orderQuery.data;
   const { refetch } = orderQuery;
@@ -89,6 +92,7 @@ export default function PaymentScreen() {
   const inFlightRef = useRef(false);
   const endedAtRef = useRef(0);
   const redirectedRef = useRef(false);
+  const invalidatedRef = useRef("");
 
   const moveTo = useCallback((next: Phase) => {
     phaseRef.current = next;
@@ -178,6 +182,18 @@ export default function PaymentScreen() {
     });
     return () => subscription.remove();
   }, [phase, readOrder]);
+
+  // The server says Paid or Cancelled: My orders was last read when the order was placed ("Payment
+  // pending"), so it is marked stale now. This screen's own order is already fresh (same cache entry
+  // as Order detail). Once per outcome, so the read it causes cannot loop.
+  useEffect(() => {
+    if (!order) return;
+    if (order.payment_state !== "paid" && order.status !== "cancelled") return;
+    const outcome = `${order.status}|${order.payment_state}`;
+    if (invalidatedRef.current === outcome) return;
+    invalidatedRef.current = outcome;
+    void queryClient.invalidateQueries({ queryKey: ordersListKey });
+  }, [order, queryClient]);
 
   // Paid: the screen replaces itself with Confirmation. A payment on a cancelled order is not "paid" here.
   useEffect(() => {

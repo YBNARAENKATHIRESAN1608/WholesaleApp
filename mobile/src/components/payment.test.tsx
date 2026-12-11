@@ -7,7 +7,7 @@ import { AppState, BackHandler } from "react-native";
 
 import PaymentResultRoute from "../../app/(app)/payment-result";
 import PaymentScreen from "../../app/(app)/payment/[orderId]";
-import { PAYMENT_POLL_MAX, PAYMENT_POLL_MS, type OrderOut } from "../api/orders";
+import { ordersListKey, PAYMENT_POLL_MAX, PAYMENT_POLL_MS, type OrderOut } from "../api/orders";
 import { ApiError } from "../lib/api";
 import { formatDeadline } from "../lib/format";
 import { markOffline, markOnline, resetOnlineForTests } from "../lib/online";
@@ -162,10 +162,13 @@ mockApiJson.mockImplementation(async (path: string, init?: RequestInit) => {
   throw new Error(`unexpected request ${method} ${path}`);
 });
 
+let testClient: QueryClient;
+
 function renderWithApp(node: ReactNode) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false, gcTime: Infinity } },
   });
+  testClient = queryClient;
   return render(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>{node}</ToastProvider>
@@ -577,6 +580,41 @@ describe("Android back and the foreground", () => {
     } finally {
       add.mockImplementation(original ?? (() => ({ remove: () => undefined })));
     }
+  });
+});
+
+describe("My orders list after a terminal answer (FE-WR-02)", () => {
+  const seedList = () => testClient.setQueryData(ordersListKey, { pages: [], pageParams: [] });
+  const listIsStale = () => testClient.getQueryState(ordersListKey)?.isInvalidated === true;
+
+  it("is marked stale when the server answers Paid after the browser closed", async () => {
+    world.script = (n) => (n === 1 ? PENDING : PAID);
+    mockOpenAuth.mockResolvedValue(returnedWith("success"));
+    await openReady();
+    seedList();
+    expect(listIsStale()).toBe(false);
+    await tapPay();
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith(`/confirmation/${ID}`));
+    expect(listIsStale()).toBe(true);
+  });
+
+  it("is marked stale when the order turns out to be cancelled", async () => {
+    world.script = (n) => (n === 1 ? PENDING : EXPIRED);
+    mockOpenAuth.mockResolvedValue({ type: "cancel" });
+    await openReady();
+    seedList();
+    await tapPay();
+    await screen.findByText("This order was cancelled");
+    expect(listIsStale()).toBe(true);
+  });
+
+  it("is left alone while the order is still pending", async () => {
+    mockOpenAuth.mockResolvedValue({ type: "cancel" });
+    await openReady();
+    seedList();
+    await tapPay();
+    await screen.findByText("Payment was not completed. Your order is still waiting.");
+    expect(listIsStale()).toBe(false);
   });
 });
 
