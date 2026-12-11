@@ -223,7 +223,7 @@ class StockMovement(TimestampMixin, Base):
         CheckConstraint(
             "reason IN ('seed', 'admin_set', 'order_placed', 'order_cancelled', "
             "'csv_import', 'adjustment', 'new_delivery', 'damaged', 'returned', "
-            "'count_correction', 'other')",
+            "'count_correction', 'other', 'order_expired')",
             name="ck_stock_movements_reason",
         ),
         Index("ix_stock_movements_product_created", "product_id", "created_at"),
