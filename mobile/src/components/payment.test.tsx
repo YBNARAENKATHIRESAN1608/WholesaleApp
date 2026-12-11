@@ -437,6 +437,31 @@ describe("Order ended", () => {
     await openOn("This order was cancelled");
     expect(mockRouter.replace).not.toHaveBeenCalledWith(`/confirmation/${ID}`);
   });
+
+  const CANCELLED_AFTER_PAID =
+    "This order was cancelled after you paid. The shop will return your money. If you do not hear from the shop, please call.";
+
+  it.each([
+    ["a late payment on an expired order", { ...EXPIRED, payment_state: "paid" as const, needs_review: true }],
+    ["an order cancelled after it was paid", { ...EXPIRED, cancel_reason: "member", payment_state: "paid" as const }],
+    ["a flagged order whose payment state is not yet paid", { ...EXPIRED, needs_review: true }],
+  ])("%s: says it was cancelled after the member paid, never that the time ran out (FE-WR-01)", async (_name, order) => {
+    world.script = () => order as OrderOut;
+    await openOn("This order was cancelled");
+    expect(screen.getByText(CANCELLED_AFTER_PAID)).toBeTruthy();
+    expect(screen.queryByText(/payment time ran out/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Pay / })).toBeNull();
+    expect(screen.getByRole("button", { name: "Reorder items" })).toBeTruthy();
+    fireEvent.press(screen.getByRole("button", { name: "Go to my orders" }));
+    expect(mockRouter.replace).toHaveBeenCalledWith("/orders");
+  });
+
+  it("a refunded cancelled order says the money was refunded, not that the time ran out", async () => {
+    world.script = () => ({ ...EXPIRED, cancel_reason: "member", payment_state: "refunded" }) as OrderOut;
+    await openOn("This order was cancelled");
+    expect(screen.getByText("Your payment was refunded. Banks usually show it in 5 to 7 working days.")).toBeTruthy();
+    expect(screen.queryByText(/payment time ran out/)).toBeNull();
+  });
 });
 
 describe("Could not open", () => {

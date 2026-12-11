@@ -38,12 +38,22 @@ const NOT_SET_UP = "Online payment is not set up yet. Your order is saved. Pleas
 const COULD_NOT_OPEN = "We could not open the payment page. Nothing was charged. Try again in a moment.";
 const NOT_COMPLETED = "Payment was not completed. Your order is still waiting.";
 
-type PaymentView = "paid" | "ended" | "failed" | "ready" | "notfound";
+/** UI-SPEC A5: a cancelled order the member has paid for. The refund wording is only for a recorded refund. */
+const CANCELLED_AFTER_PAID =
+  "This order was cancelled after you paid. The shop will return your money. If you do not hear from the shop, please call.";
+const REFUNDED_NOTE = "Your payment was refunded. Banks usually show it in 5 to 7 working days.";
+
+type PaymentView = "paid" | "ended" | "cancelledPaid" | "failed" | "ready" | "notfound";
 
 /** What the order itself says the member can do now. The server's answer is the only truth. */
 function viewFor(order: OrderOut): PaymentView {
   if (order.payment_method !== "online") return "notfound";
-  if (order.status === "cancelled") return "ended"; // also a payment that arrived after the order expired
+  if (order.status === "cancelled") {
+    // Money was taken (a late payment, a cancel after paying, or a refund): never say "the time ran out".
+    return order.needs_review || order.payment_state === "paid" || order.payment_state === "refunded"
+      ? "cancelledPaid"
+      : "ended";
+  }
   if (order.payment_state === "paid") return "paid";
   if (order.status !== "placed") return "notfound";
   if (!order.can_pay) return "ended"; // deadline passed, the sweep has not cancelled it yet
@@ -284,6 +294,23 @@ export default function PaymentScreen() {
           icon="time-outline"
           heading="This order was cancelled"
           body="The payment time ran out, so the items went back on the shelf. You can order them again."
+          primary={{
+            label: "Reorder items",
+            pendingLabel: "Adding items",
+            pending: reorder.isPending,
+            onPress: () => reorderItems(order.id),
+          }}
+          secondary={goToOrders}
+        />
+      );
+    } else if (view === "cancelledPaid") {
+      const refunded = order.payment_state === "refunded" && !order.needs_review;
+      body = (
+        <PaymentResultView
+          icon="information-circle-outline"
+          tone="warning"
+          heading="This order was cancelled"
+          callout={{ tone: refunded ? "info" : "warning", text: refunded ? REFUNDED_NOTE : CANCELLED_AFTER_PAID }}
           primary={{
             label: "Reorder items",
             pendingLabel: "Adding items",
