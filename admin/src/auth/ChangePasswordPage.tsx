@@ -120,7 +120,7 @@ export function ChangePasswordPage() {
     }
     await recheck();
     toast.success(COPY.success);
-    navigate("/products", { replace: true });
+    navigate("/", { replace: true });
   }
 
   async function onSignOut() {

@@ -1,0 +1,111 @@
+/* Dashboard (Phase 4, B1). Uses only the existing theme variables. */
+
+.dashboard-title {
+  display: grid;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.dashboard-title h1 {
+  margin: 0;
+}
+
+.dashboard-title p {
+  margin: 0;
+}
+
+/* Notices stack above the cards and never cover them. */
+.dashboard-notices {
+  display: grid;
+  gap: var(--space-sm);
+}
+
+.dashboard-notices p {
+  margin: 0;
+}
+
+/* Four cards from 1024px, two from 640px, one below. */
+.stat-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--space-md);
+}
+
+@media (min-width: 640px) {
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1024px) {
+  .stat-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.stat-card {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: var(--space-xs);
+  min-width: 0;
+  padding: var(--space-lg);
+  background: var(--card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+a.stat-card:hover {
+  background: #fffaf5;
+}
+
+.stat-title {
+  font-weight: var(--weight-strong);
+}
+
+.stat-value {
+  font-size: var(--size-display);
+  font-weight: var(--weight-strong);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-card .badge {
+  margin-top: var(--space-xs);
+}
+
+.stat-card-skeleton {
+  gap: var(--space-sm);
+  min-height: 132px;
+  align-content: center;
+  justify-items: stretch;
+}
+
+.dashboard-recent {
+  display: grid;
+  gap: var(--space-md);
+  min-width: 0;
+}
+
+.dashboard-recent-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-sm);
+}
+
+.dashboard-recent-head h2 {
+  margin: 0;
+}
+
+.dashboard-recent .state-box {
+  border: 0;
+  padding: var(--space-lg) var(--space-md);
+}
+
+.dashboard-recent .table-region {
+  border: 0;
+}

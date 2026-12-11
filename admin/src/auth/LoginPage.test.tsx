@@ -105,6 +105,7 @@ describe("admin sign-in", () => {
 
     const nav = screen.getByRole("navigation", { name: "Main" });
     expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual([
+      "Dashboard",
       "Orders",
       "Products",
       "Categories",
@@ -222,13 +223,13 @@ describe("admin sign-in", () => {
   });
 
   it.each(["//evil.example", "/\\evil.example", "https://evil.example"])(
-    "ignores an unsafe return path (%s) and goes to /products",
+    "ignores an unsafe return path (%s) and goes to the Dashboard",
     async (from) => {
       const router = renderApp([{ pathname: "/login", state: { from } }]);
       await signInAs();
 
       expect(await screen.findByText("Signed in as owner")).toBeInTheDocument();
-      expect(router.state.location.pathname).toBe("/products");
+      expect(router.state.location.pathname).toBe("/");
     },
   );
 

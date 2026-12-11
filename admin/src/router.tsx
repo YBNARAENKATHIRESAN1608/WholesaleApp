@@ -5,6 +5,7 @@ import { CheckingSignIn, RequireAdmin, useAuth } from "./auth/AuthProvider";
 import { LoginPage } from "./auth/LoginPage";
 import { AppShell } from "./components/AppShell";
 import { CategoriesPage } from "./pages/categories/CategoriesPage";
+import { DashboardPage } from "./pages/dashboard/DashboardPage";
 import { ImportExportPage } from "./pages/import-export/ImportExportPage";
 import { MemberFormPage } from "./pages/members/MemberFormPage";
 import { MembersListPage } from "./pages/members/MembersListPage";
@@ -22,7 +23,7 @@ function RequirePasswordChange({ children }: { children: ReactNode }) {
   const { status } = useAuth();
   if (status === "checking") return <CheckingSignIn />;
   if (status === "signed-out") return <Navigate to="/login" replace />;
-  if (status === "admin") return <Navigate to="/products" replace />;
+  if (status === "admin") return <Navigate to="/" replace />;
   return <>{children}</>;
 }
 
@@ -44,7 +45,7 @@ export const routes: RouteObject[] = [
       </RequireAdmin>
     ),
     children: [
-      { index: true, element: <Navigate to="/products" replace /> },
+      { index: true, element: <DashboardPage /> },
       { path: "orders", element: <OrdersListPage /> },
       { path: "orders/:orderId", element: <OrderDetailPage /> },
       { path: "products", element: <ProductsListPage /> },

@@ -16,10 +16,18 @@ import { ConfirmProvider } from "./ConfirmDialog";
 import { Icon, type IconName } from "./Icon";
 import { LogoTile } from "./LogoTile";
 
-// UI-SPEC order; no Dashboard, Promotions or Audit log until those phases exist.
+// UI-SPEC order; Promotions and Audit log are added by their own plans.
 type BadgeKey = "orders" | "requests";
 
-const NAV_ITEMS: ReadonlyArray<{ to: string; label: string; icon: IconName; badge?: BadgeKey }> = [
+const NAV_ITEMS: ReadonlyArray<{
+  to: string;
+  label: string;
+  icon: IconName;
+  badge?: BadgeKey;
+  /** Active only on this exact path ("/" would otherwise match every page). */
+  end?: boolean;
+}> = [
+  { to: "/", label: "Dashboard", icon: "home", end: true },
   { to: "/orders", label: "Orders", icon: "receipt", badge: "orders" },
   { to: "/products", label: "Products", icon: "box" },
   { to: "/categories", label: "Categories", icon: "folder" },
@@ -162,7 +170,7 @@ export function AppShell() {
             <ul className="sidebar-list">
               {NAV_ITEMS.map((item) => (
                 <li key={item.to}>
-                  <NavLink to={item.to} className="nav-item" onClick={closeDrawer}>
+                  <NavLink to={item.to} end={item.end} className="nav-item" onClick={closeDrawer}>
                     <Icon name={item.icon} />
                     <span>{item.label}</span>
                     {item.badge && formatCount(badgeCounts[item.badge]) ? (

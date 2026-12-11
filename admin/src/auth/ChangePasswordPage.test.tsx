@@ -184,7 +184,7 @@ describe("forced password change", () => {
     await submit(user);
 
     expect(await screen.findByText("Signed in as owner")).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe("/products");
+    expect(router.state.location.pathname).toBe("/");
 
     const post = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/me/password"));
     expect(post![0]).toBe("http://api.test/me/password");
@@ -269,12 +269,12 @@ describe("forced password change", () => {
     expect(router.state.location.pathname).toBe("/login");
   });
 
-  it("sends an admin who has no temporary password to /products", async () => {
+  it("sends an admin who has no temporary password to the Dashboard", async () => {
     api.needsChange = false;
     const router = renderApp();
 
     expect(await screen.findByText("Signed in as owner")).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe("/products");
+    expect(router.state.location.pathname).toBe("/");
   });
 
   it("sends a signed-out visitor to /login", async () => {
