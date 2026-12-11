@@ -72,3 +72,12 @@ Target folder: `backend/app/assets/fonts/`.
 - No Razorpay Python SDK (D-02): three HTTPS calls through the existing httpx.
 - No `react-native-webview` (D-01): `expo-web-browser` works in Expo Go.
 - No paid service.
+
+## (d) Owner-requested test tool (2026-12-11)
+
+| Package | Version | Published | Where | Check |
+|---|---|---|---|---|
+| @playwright/cli | 0.1.25 (exact) | 2026-11-18 (23 days) | global npm, dev machine only — not in any project manifest | OSV: no known issues; installed with --ignore-scripts |
+| playwright / playwright-core (its dependencies) | 1.66.0-alpha-2026-11-18 | 2026-11-18 | same | OSV: no known issues |
+
+Reason: the owner asked (2026-12-11) to install https://github.com/microsoft/playwright-cli (Microsoft, Apache-2.0) and use it to test the admin website. 0.1.26 (published 2026-12-10) was skipped by the 14-day rule.
