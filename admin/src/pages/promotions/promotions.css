@@ -269,6 +269,22 @@
   margin: 0;
 }
 
+/* The product name opens the edit dialog: a button that looks like the link it stands in for. */
+.featured-name {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: var(--weight-strong);
+  text-align: left;
+  cursor: pointer;
+}
+
+.featured-name:hover {
+  text-decoration: underline;
+}
+
 .featured-dialog {
   width: 480px;
 }

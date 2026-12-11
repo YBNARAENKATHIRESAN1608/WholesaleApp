@@ -41,7 +41,7 @@ function readParams(search: URLSearchParams): PromotionListParams {
 }
 
 /** The Featured products tab of the Promotions page (PRM-02, D-15, D-16, UI-SPEC B2). */
-export function FeaturedTab() {
+export function FeaturedTab({ onEdit }: { onEdit: (entry: FeaturedAdminOut) => void }) {
   const toast = useToast();
   const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -113,9 +113,9 @@ export function FeaturedTab() {
         <span className="banner-cell">
           <AuthImage imageId={imageIdFromUrl(row.thumb_url)} size="thumb" alt="" px={48} />
           <span className="banner-cell-text">
-            <span className="cell-link" title={row.product_name}>
+            <button type="button" className="cell-link featured-name" title={row.product_name} onClick={() => onEdit(row)}>
               {row.product_name}
-            </span>
+            </button>
             <span className="cell-text text-small text-muted" title={row.product_sku}>
               {row.product_sku}
             </span>

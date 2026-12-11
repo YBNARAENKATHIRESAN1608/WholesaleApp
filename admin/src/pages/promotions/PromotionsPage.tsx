@@ -42,8 +42,14 @@ export function PromotionsPage() {
         Banners and featured products shown on the home screen of the app.
       </p>
       <SegmentedTabs tabs={TABS} current={current} />
-      {current === "banners" ? <BannersTab /> : <FeaturedTab />}
-      {featuredTarget ? <FeaturedDialog target={featuredTarget} onClose={() => setFeaturedTarget(null)} /> : null}
+      {current === "banners" ? <BannersTab /> : <FeaturedTab onEdit={(entry) => setFeaturedTarget({ mode: "edit", entry })} />}
+      {featuredTarget ? (
+        <FeaturedDialog
+          key={featuredTarget.mode === "edit" ? featuredTarget.entry.id : "new"}
+          target={featuredTarget}
+          onClose={() => setFeaturedTarget(null)}
+        />
+      ) : null}
     </div>
   );
 }
