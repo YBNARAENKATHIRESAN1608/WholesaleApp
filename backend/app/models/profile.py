@@ -60,6 +60,10 @@ class AccountRequest(TimestampMixin, Base):
             "status IN ('pending', 'approved', 'rejected')", name="ck_account_requests_status"
         ),
         UniqueConstraint("token_hash", name="uq_account_requests_token_hash"),
+        CheckConstraint(
+            "privacy_notice_version IS NULL OR length(privacy_notice_version) <= 20",
+            name="ck_account_requests_privacy_notice_version_length",
+        ),
         # Only one open request per username; decided ones do not block a new request.
         Index(
             "uq_account_requests_pending_username",
@@ -88,3 +92,7 @@ class AccountRequest(TimestampMixin, Base):
         Uuid, ForeignKey("profiles.id", ondelete="SET NULL")
     )
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # DPDP consent (D-20): server time of the tick and the notice version it was for. Both are
+    # null on requests made before Phase 4.
+    privacy_accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    privacy_notice_version: Mapped[str | None] = mapped_column(Text)
