@@ -180,12 +180,13 @@ describe("Products list", () => {
     expect(container.querySelector("table img.auth-image")).toHaveStyle({ width: "48px", height: "48px" });
   });
 
-  it("is the page the owner lands on", async () => {
+  it("is no longer the landing page: '/' is the Dashboard and stays there (Plan 04-13)", async () => {
     serve(() => page([atta]));
     const { router } = renderRoutes("/");
 
-    await screen.findByRole("link", { name: "Whole wheat atta 5 kg" });
-    expect(router.state.location.pathname).toBe("/products");
+    expect(await screen.findByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/");
+    expect(screen.queryByRole("link", { name: "Whole wheat atta 5 kg" })).not.toBeInTheDocument();
   });
 
   it("asks for 25 per page, name A to Z first", async () => {

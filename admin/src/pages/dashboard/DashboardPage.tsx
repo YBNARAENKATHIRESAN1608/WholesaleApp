@@ -1,10 +1,13 @@
+import { useState } from "react";
 import { Link } from "react-router";
+import { Button } from "../../components/Button";
+import { Callout } from "../../components/Callout";
 import { CellText, DataTable, type Column } from "../../components/DataTable";
 import { EmptyState } from "../../components/EmptyState";
 import { ErrorState } from "../../components/ErrorState";
 import { Skeleton } from "../../components/Skeleton";
 import { usePageTitle } from "../../hooks/usePageTitle";
-import { formatDateTime, formatMoney } from "../../lib/format";
+import { formatDateTime, formatMoney, formatQty } from "../../lib/format";
 import type { AdminOrderRow } from "../orders/api";
 import { OrderStatusBadge } from "../orders/OrderStatus";
 import { PaymentBadge, ReviewBadge } from "../orders/PaymentBadge";
@@ -112,10 +115,71 @@ function formatTime(epochMs: number): string {
 
 const noSort = () => {};
 
+/** The notices that apply, in their fixed order: payments to review, business details, payments not set up. */
+function Notices({ data }: { data: Dashboard }) {
+  const review = data.payments_to_review;
+  const showReview = review > 0;
+  const showDetails = data.business_details_complete === false;
+  const showPayments = data.payments_configured === false;
+  if (!showReview && !showDetails && !showPayments) return null;
+
+  return (
+    <div className="dashboard-notices">
+      {showReview ? (
+        <Callout tone="warning" role="note">
+          <p>
+            {review === 1 ? "1 payment needs" : `${formatQty(review)} payments need`} your attention. Money was
+            received for orders that had already ended. Refund it in the Razorpay dashboard, then mark the order as
+            refunded here.
+          </p>
+          <div className="callout-actions">
+            <Link to="/orders?payment=needs_review" className="button button-secondary">
+              Review payments
+            </Link>
+          </div>
+        </Callout>
+      ) : null}
+      {showDetails ? (
+        <Callout tone="warning" role="note">
+          <p>
+            Your business details are incomplete. Add your legal name, GSTIN, address and state in Settings so
+            invoices can be printed. Orders can still be paid.
+          </p>
+          <div className="callout-actions">
+            <Link to="/settings" className="button button-secondary">
+              Open Settings
+            </Link>
+          </div>
+        </Callout>
+      ) : null}
+      {showPayments ? (
+        <Callout tone="info" role="note">
+          <p>
+            Online payment is not set up yet. Retailers cannot pay online until the Razorpay keys are added on the
+            server.
+          </p>
+        </Callout>
+      ) : null}
+    </div>
+  );
+}
+
 export function DashboardPage() {
   usePageTitle("Dashboard");
   const query = useDashboard();
   const data = query.data;
+  const [refreshing, setRefreshing] = useState(false);
+
+  // Only the owner's own press shows "Refreshing…"; the 30 second reads happen quietly.
+  async function onRefresh() {
+    if (refreshing) return;
+    setRefreshing(true);
+    try {
+      await query.refetch();
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
   return (
     <div className="page-content dashboard">
@@ -127,12 +191,23 @@ export function DashboardPage() {
             <p className="text-small text-muted">Updated {formatTime(query.dataUpdatedAt)}</p>
           ) : null}
         </div>
+        <div className="page-header-action">
+          <Button
+            variant="secondary"
+            pending={refreshing}
+            pendingLabel="Refreshing…"
+            onClick={() => void onRefresh()}
+          >
+            Refresh dashboard
+          </Button>
+        </div>
       </div>
 
       {query.isError && !data ? (
         <ErrorState things="the dashboard" onRetry={() => void query.refetch()} />
       ) : (
         <>
+          {data ? <Notices data={data} /> : null}
           <section className="stat-grid" aria-label="Today at a glance">
             {data
               ? statCards(data).map(({ key, ...card }) => <StatCard key={key} {...card} />)
