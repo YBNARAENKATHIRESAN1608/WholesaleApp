@@ -133,6 +133,27 @@ def store_images(
     return written[0], written[1]
 
 
+def store_banner_image(
+    media_root: Path, banner_id: UUID, image_id: UUID, full: bytes, thumb: bytes
+) -> tuple[str, str]:
+    """Write a banner's two files under ``promotions/<banner id>/``; return their relative paths."""
+    folder = Path("promotions") / str(banner_id)
+    (media_root / folder).mkdir(parents=True, exist_ok=True)
+    written: list[str] = []
+    try:
+        for suffix, payload in (("full", full), ("thumb", thumb)):
+            relative = (folder / f"{image_id}-{suffix}.webp").as_posix()
+            target = media_root / relative
+            temporary = target.with_name(f".{secrets.token_hex(8)}.tmp")
+            temporary.write_bytes(payload)
+            os.replace(temporary, target)  # same directory, so the swap is atomic
+            written.append(relative)
+    except BaseException:
+        delete_files(media_root, written)
+        raise
+    return written[0], written[1]
+
+
 def delete_files(media_root: Path, relative_paths: list[str]) -> None:
     """Best-effort removal; a missing or locked file never fails the request."""
     root = media_root.resolve()
