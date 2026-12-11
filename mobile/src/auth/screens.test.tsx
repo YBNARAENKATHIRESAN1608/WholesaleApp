@@ -57,7 +57,7 @@ function renderWithToasts(node: React.ReactNode) {
 
 beforeEach(() => {
   jest.clearAllMocks();
-  recheck.mockResolvedValue(undefined);
+  recheck.mockResolvedValue(true);
   signOut.mockResolvedValue(undefined);
 });
 
@@ -185,7 +185,7 @@ describe("Change password (A2)", () => {
     expect(recheck).not.toHaveBeenCalled();
   });
 
-  it("forced success: POSTs, rechecks, toasts and opens the app", async () => {
+  it("forced success: POSTs, rechecks, toasts and opens Home", async () => {
     auth("needs-password-change");
     mockApiFetch.mockResolvedValue({ status: 204 });
     renderWithToasts(<ChangePasswordScreen />);
@@ -199,7 +199,18 @@ describe("Change password (A2)", () => {
     });
     expect(recheck).toHaveBeenCalledTimes(1);
     expect(screen.getByText("Password changed. You are all set.")).toBeTruthy();
-    expect(mockRouter.replace).toHaveBeenCalledWith("/account");
+    expect(mockRouter.replace).toHaveBeenCalledWith("/");
+  });
+
+  it("forced success but the recheck does not confirm a member: stays put (recheck already moved the app)", async () => {
+    auth("needs-password-change");
+    mockApiFetch.mockResolvedValue({ status: 204 });
+    recheck.mockResolvedValue(false);
+    renderWithToasts(<ChangePasswordScreen />);
+    fill("temp-password-1", "brand-new-pass-1", "brand-new-pass-1");
+    await save();
+    expect(recheck).toHaveBeenCalledTimes(1);
+    expect(mockRouter.replace).not.toHaveBeenCalled();
   });
 
   it("voluntary: header, back to Account, its own wrong-password wording, returns to Account", async () => {

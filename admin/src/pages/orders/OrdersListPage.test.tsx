@@ -281,7 +281,8 @@ describe("Orders CSV export", () => {
     release?.();
     expect(await screen.findByText("Orders CSV downloaded.")).toBeInTheDocument();
     expect(names[0]).toMatch(/^orders-\d{8}-\d{4}\.csv$/);
-    expect(revoke).toHaveBeenCalledWith("blob:orders");
+    expect(revoke).not.toHaveBeenCalled(); // released a moment later (Safari/Firefox downloads)
+    await waitFor(() => expect(revoke).toHaveBeenCalledWith("blob:orders"), { timeout: 2000 });
     expect(screen.getByRole("button", { name: "Export orders CSV" })).toBeEnabled();
   });
 

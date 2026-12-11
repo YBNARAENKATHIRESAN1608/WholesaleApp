@@ -116,3 +116,57 @@ describe("AuthProvider clears the query cache when the session ends", () => {
     await screen.findByRole("heading", { name: /sign in/i });
   });
 });
+
+describe("AuthProvider reacts to a 403 about the account mid-session (audit fix)", () => {
+  /** /admin/session answers as an admin the first time, then `later` from the next call on. */
+  function sessionThen(later: () => Response) {
+    let calls = 0;
+    return () => {
+      calls += 1;
+      return calls === 1 ? jsonResponse(200, { username: "admin" }) : later();
+    };
+  }
+
+  it("sends the admin to the sign-in screen when admin rights were removed", async () => {
+    const refused = () => jsonResponse(403, { detail: "Admin access required", code: "admin_required" });
+    mockApi({ "GET /admin/session": sessionThen(refused), "GET /admin/members": refused });
+    renderRoutes("/");
+    await screen.findByRole("button", { name: "Log out of admin" });
+
+    await act(async () => {
+      await apiFetch("/admin/members").catch(() => undefined);
+    });
+
+    await screen.findByRole("heading", { name: /sign in/i });
+    expect(await screen.findByText(/cannot use the admin panel/i)).toBeTruthy();
+  });
+
+  it("opens Change password when another admin reset this password", async () => {
+    const mustChange = () =>
+      jsonResponse(403, { detail: "Password change required", code: "password_change_required" });
+    mockApi({ "GET /admin/session": sessionThen(mustChange), "GET /admin/members": mustChange });
+    renderRoutes("/");
+    await screen.findByRole("button", { name: "Log out of admin" });
+
+    await act(async () => {
+      await apiFetch("/admin/members").catch(() => undefined);
+    });
+
+    await screen.findByRole("heading", { name: "Choose a new password" });
+  });
+
+  it("ignores an ordinary 403 that is about the action, not the account", async () => {
+    mockApi({
+      "GET /admin/session": adminSession,
+      "GET /admin/members": () => jsonResponse(403, { detail: "Not allowed", code: "cannot_modify_self" }),
+    });
+    renderRoutes("/");
+    await screen.findByRole("button", { name: "Log out of admin" });
+
+    await act(async () => {
+      await apiFetch("/admin/members").catch(() => undefined);
+    });
+
+    expect(screen.getByRole("button", { name: "Log out of admin" })).toBeTruthy();
+  });
+});

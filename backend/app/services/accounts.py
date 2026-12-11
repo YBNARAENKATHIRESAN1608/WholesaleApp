@@ -468,10 +468,20 @@ def update_account(db: Session, actor: Principal, member_id: UUID, data: Any) ->
                     )
                 except ValueError as exc:
                     raise _invalid_gstin(exc) from None
-        required =REQUIRED_FOR_MEMBER if role == "member" else ("contact_name",)
+        required = REQUIRED_FOR_MEMBER if role == "member" else ("contact_name",)
         cleared = [name for name in required if name in values and values[name] is None]
         if cleared:
             raise ValueError("Required for this role: " + ", ".join(cleared))
+        if new_role == "member" and target.role != "member":
+            # Becoming a member: check the profile as it will be after this change (sent values over
+            # stored ones), so an admin with empty business details cannot become a member.
+            missing = [
+                name
+                for name in REQUIRED_FOR_MEMBER
+                if not str(values.get(name, getattr(target, name)) or "").strip()
+            ]
+            if missing:
+                raise ValueError("Required for this role: " + ", ".join(missing))
     except ValueError as exc:
         raise _invalid(exc) from None
 

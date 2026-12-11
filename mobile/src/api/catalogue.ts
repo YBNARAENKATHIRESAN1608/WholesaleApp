@@ -142,7 +142,7 @@ export function useProducts(filter: ProductFilter) {
 export function useProduct(id: string | undefined) {
   return useQuery({
     queryKey: ["product", id],
-    queryFn: () => apiJson<ProductDetailData>(`/products/${id}`),
+    queryFn: () => apiJson<ProductDetailData>(`/products/${encodeURIComponent(id ?? "")}`),
     enabled: Boolean(id),
   });
 }

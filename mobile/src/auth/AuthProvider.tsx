@@ -68,7 +68,8 @@ export interface AuthContextValue extends AuthState {
   signIn: (username: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
   endSession: (notice?: string) => Promise<void>;
-  recheck: () => Promise<void>;
+  /** Ask the server again who this is. Resolves true when the session is now a working member. */
+  recheck: () => Promise<boolean>;
 }
 
 type SessionEndHook = () => void | Promise<void>;
@@ -126,9 +127,10 @@ function signInMessage(error: { status?: number; name?: string; code?: string })
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-const REASON_NOTICE: Record<SessionEndReason, string> = {
+const REASON_NOTICE: Record<Exclude<SessionEndReason, "password_change_required">, string> = {
   session_ended: MESSAGES.sessionEnded,
   account_inactive: MESSAGES.deactivated,
+  member_required: MESSAGES.notMember,
 };
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -244,14 +246,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => data.subscription.unsubscribe();
   }, [endSession]);
 
-  // The API client saw a 401 that survived one refresh, or 403 account_inactive.
+  const passwordRecheck = useRef(false);
+  // The API client saw a 401 that survived one refresh, or a 403 about the account.
   useEffect(
     () =>
       onSessionEnded((reason) => {
         if (statusRef.current === "signed-out") return; // already on Login; nothing to end
+        if (reason === "password_change_required") {
+          // An admin reset the password mid-session: ask the server again, which opens Change
+          // password. Skipped when that screen is already the state (its own /me check says so).
+          // Also skipped while a session check is running (start-up, sign-in or this one), so the
+          // check's own 403 cannot start another.
+          if (statusRef.current !== "member" || passwordRecheck.current) return;
+          passwordRecheck.current = true;
+          void checkSession()
+            .then(applyOutcome)
+            .finally(() => {
+              passwordRecheck.current = false;
+            });
+          return;
+        }
         void endSession(REASON_NOTICE[reason]);
       }),
-    [endSession],
+    [endSession, applyOutcome],
   );
 
   const signIn = useCallback(
@@ -276,7 +293,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOut = useCallback(() => endSession(), [endSession]);
 
   const recheck = useCallback(async () => {
-    await applyOutcome(await checkSession());
+    const outcome = await checkSession();
+    await applyOutcome(outcome);
+    return outcome.kind === "member";
   }, [applyOutcome]);
 
   const value = useMemo<AuthContextValue>(

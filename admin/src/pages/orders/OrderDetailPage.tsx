@@ -131,7 +131,7 @@ function ItemsCard({ order }: { order: AdminOrderOut }) {
                   <span className="cell-name">
                     <span className="order-wrap">{item.product_name}</span>
                     <span className="text-small text-muted">
-                      {item.sku} · {item.unit}
+                      {item.unit ? `${item.sku} · ${item.unit}` : item.sku}
                     </span>
                   </span>
                 </td>

@@ -31,7 +31,7 @@ export interface AdminOrderRow {
 export interface AdminOrderItem {
   sku: string;
   product_name: string;
-  unit: string;
+  unit: string | null;
   unit_price: string;
   quantity: number;
   gst_rate: string;
@@ -143,7 +143,8 @@ export async function exportOrdersCsv(params: OrderListParams): Promise<void> {
     link.click();
     link.remove();
   } finally {
-    URL.revokeObjectURL(url);
+    // Safari and Firefox start the download after click() returns; revoking at once can cancel it.
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 }
 

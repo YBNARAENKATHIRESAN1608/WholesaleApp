@@ -46,18 +46,29 @@ configureOnline({
   offlineError: () => new ApiError(0, OFFLINE_CODE, OFFLINE_MESSAGE),
 });
 
-export type SessionEndReason = "session_ended" | "account_inactive";
+/**
+ * Why the API refused this session mid-use. `password_change_required` does not end the session: the
+ * app asks the server again and opens Change password.
+ */
+export type SessionEndReason =
+  | "session_ended"
+  | "account_inactive"
+  | "password_change_required"
+  | "member_required";
 export type SessionEndedListener = (reason: SessionEndReason) => void;
 
 const endedListeners = new Set<SessionEndedListener>();
 
-/** The API says this session is over (401 after one refresh, or 403 account_inactive). Returns an unsubscribe. */
+/** The API refused this session (401 after one refresh, or a 403 about the account). Returns an unsubscribe. */
 export function onSessionEnded(listener: SessionEndedListener): () => void {
   endedListeners.add(listener);
   return () => {
     endedListeners.delete(listener);
   };
 }
+
+// A 403 with one of these codes is about the account, not the action: the app must react to it.
+const ACCOUNT_REFUSALS = new Set<string>(["account_inactive", "password_change_required", "member_required"]);
 
 function notifySessionEnded(reason: SessionEndReason): void {
   for (const listener of endedListeners) {
@@ -130,7 +141,7 @@ async function request(
     const code = typeof body.code === "string" ? body.code : `http_${res.status}`;
     const detail = typeof body.detail === "string" ? body.detail : "Request failed";
     if (res.status === 401) notifySessionEnded("session_ended");
-    else if (res.status === 403 && code === "account_inactive") notifySessionEnded("account_inactive");
+    else if (res.status === 403 && ACCOUNT_REFUSALS.has(code)) notifySessionEnded(code as SessionEndReason);
     throw new ApiError(res.status, code, detail, body);
   }
   return res;

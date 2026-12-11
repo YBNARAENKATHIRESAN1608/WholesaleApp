@@ -111,7 +111,8 @@ export async function downloadProductsCsv(): Promise<void> {
     link.click();
     link.remove();
   } finally {
-    URL.revokeObjectURL(url);
+    // Safari and Firefox start the download after click() returns; revoking at once can cancel it.
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 }
 
