@@ -131,26 +131,34 @@ def paid_payment_count() -> ColumnElement[int]:
     )
 
 
+def partial_refund_exists() -> ColumnElement[bool]:
+    """SQL ``EXISTS``: a still-paid payment of the order has a partial refund recorded (WR-03)."""
+    return (
+        exists()
+        .where(
+            Payment.order_id == Order.id,
+            Payment.status == "paid",
+            Payment.raw_event.has_key("refunds"),
+        )
+        .correlate(Order)
+    )
+
+
 def needs_review_clause() -> ColumnElement[bool]:
-    """Money the owner must look at (UI-36, D-09, BE-WR-02). Any of:
+    """Money the owner must look at (UI-36, D-09, BE-WR-02, BE-WR-03). Any of:
 
     * a cancelled order that holds a paid payment (money to refund or to explain);
     * a refunded order that still holds a paid payment (money arrived after the refund);
-    * an order with two or more paid payments (collected twice).
+    * an order with two or more paid payments (collected twice);
+    * a paid payment that was only partly refunded (the rest of the money is still held).
     """
     paid = paid_payment_exists()
     return or_(
         and_(Order.status == "cancelled", paid),
         and_(Order.payment_status == "refunded", paid),
         paid_payment_count() > 1,
+        partial_refund_exists(),
     )
-
-
-def needs_review(order: Order, paid_count: int) -> bool:
-    """The Python twin of ``needs_review_clause`` for an order and its paid payment count."""
-    if paid_count < 1:
-        return False
-    return paid_count > 1 or order.status == "cancelled" or order.payment_status == "refunded"
 
 
 def current_payment(db: Session, order_id: UUID) -> Payment | None:
@@ -197,7 +205,11 @@ def payment_fields(db: Session, order: Order, *, admin: bool) -> dict[str, Any]:
     has_paid = paid_count > 0
     current = current_payment(db, order.id)
     minutes = timeout_minutes(db)
-    needs_review_now = needs_review(order, paid_count)
+    needs_review_now, has_partial = db.execute(
+        select(needs_review_clause(), partial_refund_exists()).select_from(Order).where(
+            Order.id == order.id
+        )
+    ).one()
     fields: dict[str, Any] = {
         "payment_state": payment_state(order, has_paid),
         "payment_due_at": payment_due_at(order, minutes),
@@ -218,6 +230,8 @@ def payment_fields(db: Session, order: Order, *, admin: bool) -> dict[str, Any]:
             )
             if paid_count > 1 or order.payment_status == "refunded":
                 reason = "duplicate_payment"  # BE-WR-02: money collected on a settled order
+            elif has_partial and order.status != "cancelled":
+                reason = "partial_refund"  # BE-WR-03: only part of the money was refunded
             else:
                 reason = "late_payment" if late else "cancelled_after_payment"
         fields["needs_review_reason"] = reason
@@ -493,7 +507,7 @@ def _mark_paid(
 
 # ---- the owner's records: paid at the shop, refunded (PAY-03, PAY-04, D-05, D-07) ----------------
 
-RefundResult = Literal["refunded", "already_refunded", "ignored"]
+RefundResult = Literal["refunded", "already_refunded", "partial", "ignored"]
 
 
 def _payment_changed() -> ApiError:
@@ -672,7 +686,11 @@ def refund_from_webhook(
 ) -> RefundResult:
     """Record a verified ``refund.processed`` event (D-05).
 
-    * ``refunded``: the paid payment with this Razorpay payment id and its order are now refunded;
+    * ``refunded``: the refunds of the paid payment with this Razorpay payment id now cover its
+      whole amount, so the payment and (unless another payment still holds money) its order are
+      refunded;
+    * ``partial``: only part of the amount is refunded so far; the refund is recorded on the
+      payment and audited, the payment and order stay paid and the order is flagged for review;
     * ``already_refunded``: it was refunded before (a repeat delivery); nothing changes;
     * ``ignored``: unknown payment id, or a payment that was never paid.
     """
@@ -715,7 +733,14 @@ def _refund_from_webhook(
 
     payment.status = "refunded"
     payment.refunded_at = now_utc()
-    order.payment_status = "refunded"
+    # An order settled by another payment too stays paid: only this payment's money went back.
+    still_paid = db.scalar(
+        select(func.count())
+        .select_from(Payment)
+        .where(Payment.order_id == order.id, Payment.status == "paid", Payment.id != payment.id)
+    )
+    if not still_paid:
+        order.payment_status = "refunded"
     audit.record(
         db,
         None,
@@ -735,6 +760,36 @@ def _failure_text(reason: str | None) -> str:
     """Razorpay's failure text as plain, one-line text of at most 300 characters (T-04-32)."""
     cleaned = _SPACES_RE.sub(" ", _CONTROL_RE.sub(" ", reason or "")).strip()
     return cleaned[:MAX_FAILURE_REASON].rstrip() or FAILURE_FALLBACK
+    # Each distinct refund id is counted once, so a repeat delivery never double counts. The
+    # payment is "refunded" only when the refunds add up to the whole amount (BE-WR-03); a refund
+    # without a readable amount can never prove that.
+    refunds = dict((payment.raw_event or {}).get("refunds") or {})
+    if refund_id in refunds:
+        return "partial"  # the same partial refund again: already recorded and flagged
+    refunds[refund_id] = amount_paise
+    amounts = [value for value in refunds.values() if isinstance(value, int)]
+    payment_paise = to_paise(payment.amount)
+    total = sum(amounts)
+    payment.raw_event = {**(payment.raw_event or {}), "refunds": refunds}
+
+    if len(amounts) != len(refunds) or total < payment_paise:
+        audit.record(
+            db,
+            None,
+            "payment.refund_partial",
+            "payment",
+            str(order.id),
+            {
+                "order_no": order.order_no,
+                "refund_id": refund_id,
+                "amount": amount_paise,
+                "refunded_total": total,
+                "payment_amount": payment_paise,
+            },
+        )
+        db.commit()
+        return "partial"
+
 
 
 def mark_failed(

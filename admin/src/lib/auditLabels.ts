@@ -39,6 +39,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   "payment.mark_paid": "Marked order paid",
   "payment.mark_refunded": "Marked order refunded",
   "payment.refunded": "Refund confirmed by Razorpay",
+  "payment.refund_partial": "Part of the payment was refunded in Razorpay",
   "invoice.issue": "Created invoice",
   "invoice.seller_filled": "Completed invoice seller details",
   "order.expire": "Cancelled unpaid order (time ran out)",

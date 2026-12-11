@@ -15,6 +15,7 @@ from sqlalchemy import func, select
 
 from app.models import AuditLog, Invoice, Payment
 from app.services.catalogue import now_utc
+from app.services.razorpay import to_paise
 from tests.test_payments import post_event
 
 pytestmark = pytest.mark.db
@@ -303,8 +304,9 @@ def test_a_signed_refund_processed_event_refunds_the_paid_payment_once(
 ):
     order = paid_online_order
 
-    first = post_event(db_client, refund_event("pay_REFUND0001"))
-    second = post_event(db_client, refund_event("pay_REFUND0001"))
+    whole = to_paise(order.total)
+    first = post_event(db_client, refund_event("pay_REFUND0001", amount=whole))
+    second = post_event(db_client, refund_event("pay_REFUND0001", amount=whole))
 
     assert first.status_code == 200 and second.status_code == 200
     db_session.refresh(order)
@@ -363,10 +365,108 @@ def test_an_admin_record_after_a_webhook_refund_is_a_stale_screen(
     db_client, db_session, admin_headers, paid_online_order
 ):
     order = paid_online_order
-    assert post_event(db_client, refund_event("pay_REFUND0001")).status_code == 200
+    whole = to_paise(order.total)
+    assert post_event(db_client, refund_event("pay_REFUND0001", amount=whole)).status_code == 200
 
     response = mark_refunded(db_client, admin_headers, order, "paid")
 
     assert response.status_code == 409
     assert response.json()["code"] == STALE
     assert audit_rows(db_session, "payment.mark_refunded") == []
+
+
+def test_a_partial_refund_is_recorded_and_flagged_but_the_order_stays_paid(
+    db_client, db_session, admin_headers, paid_online_order
+):
+    """BE-WR-03: a goodwill refund of part of the money is not a full refund."""
+    order = paid_online_order
+    whole = to_paise(order.total)
+
+    first = post_event(db_client, refund_event("pay_REFUND0001", "rfnd_PART1", amount=10000))
+    repeat = post_event(db_client, refund_event("pay_REFUND0001", "rfnd_PART1", amount=10000))
+
+    assert first.status_code == 200 and repeat.status_code == 200
+    db_session.refresh(order)
+    assert order.payment_status == "paid"
+    payment = db_session.scalars(select(Payment)).one()
+    assert payment.status == "paid"
+    assert payment.refunded_at is None
+    assert audit_rows(db_session, "payment.refunded") == []
+    rows = audit_rows(db_session, "payment.refund_partial")
+    assert len(rows) == 1  # the repeat delivery is not audited again
+    assert rows[0].details["amount"] == 10000
+    assert rows[0].details["refund_id"] == "rfnd_PART1"
+    assert rows[0].details["payment_amount"] == whole
+
+    detail = db_client.get(f"/admin/orders/{order.id}", headers=admin_headers).json()
+    assert detail["payment_state"] == "paid"
+    assert detail["needs_review"] is True
+    assert detail["needs_review_reason"] == "partial_refund"
+    listed = db_client.get("/admin/orders?payment=needs_review", headers=admin_headers).json()
+    assert [row["id"] for row in listed["items"]] == [str(order.id)]
+    dashboard = db_client.get("/admin/dashboard", headers=admin_headers).json()
+    assert dashboard["payments_to_review"] == 1
+
+
+def test_partial_refunds_that_add_up_to_the_whole_payment_refund_it(
+    db_client, db_session, admin_headers, paid_online_order
+):
+    order = paid_online_order
+    whole = to_paise(order.total)
+
+    assert (
+        post_event(db_client, refund_event("pay_REFUND0001", "rfnd_A", amount=10000)).status_code
+        == 200
+    )
+    db_session.refresh(order)
+    assert order.payment_status == "paid"
+
+    rest = post_event(db_client, refund_event("pay_REFUND0001", "rfnd_B", amount=whole - 10000))
+
+    assert rest.status_code == 200
+    db_session.refresh(order)
+    assert order.payment_status == "refunded"
+    assert db_session.scalars(select(Payment)).one().status == "refunded"
+    assert len(audit_rows(db_session, "payment.refund_partial")) == 1
+    assert len(audit_rows(db_session, "payment.refunded")) == 1
+    detail = db_client.get(f"/admin/orders/{order.id}", headers=admin_headers).json()
+    assert detail["needs_review"] is False
+
+
+def test_a_refund_without_a_readable_amount_is_flagged_not_trusted(
+    db_client, db_session, paid_online_order
+):
+    order = paid_online_order
+    event = refund_event("pay_REFUND0001")
+    event["payload"]["refund"]["entity"]["amount"] = "all of it"
+
+    assert post_event(db_client, event).status_code == 200
+
+    db_session.refresh(order)
+    assert order.payment_status == "paid"
+    assert db_session.scalars(select(Payment)).one().status == "paid"
+    assert audit_rows(db_session, "payment.refund_partial")[0].details["amount"] is None
+
+
+def test_refunding_one_of_two_payments_keeps_the_settled_order_paid(
+    db_client, db_session, admin_headers, paid_online_order
+):
+    """BE-WR-02 with BE-WR-03: refunding the extra Razorpay payment leaves the offline one."""
+    order = paid_online_order
+    db_session.add(paid_row(order, provider="offline"))
+    db_session.flush()
+    assert db_client.get(f"/admin/orders/{order.id}", headers=admin_headers).json()[
+        "needs_review"
+    ] is True  # two paid rows
+
+    response = post_event(
+        db_client, refund_event("pay_REFUND0001", amount=to_paise(order.total))
+    )
+
+    assert response.status_code == 200
+    db_session.refresh(order)
+    assert order.payment_status == "paid"
+    statuses = sorted(p.status for p in db_session.scalars(select(Payment)))
+    assert statuses == ["paid", "refunded"]
+    detail = db_client.get(f"/admin/orders/{order.id}", headers=admin_headers).json()
+    assert detail["needs_review"] is False

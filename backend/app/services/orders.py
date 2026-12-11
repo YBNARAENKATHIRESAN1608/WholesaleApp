@@ -306,15 +306,15 @@ def list_member_orders(db: Session, member_id: UUID, params: PageParams) -> Page
         select(
             Order,
             item_count.label("item_count"),
-            payments.paid_payment_count().label("paid_count"),
+            payments.paid_payment_exists().label("paid_exists"),
+            payments.needs_review_clause().label("needs_review"),
         )
         .where(Order.member_id == member_id)
         .order_by(Order.placed_at.desc(), Order.id.desc())
     )
 
     def summary(row: Any) -> dict[str, Any]:
-        order, count, paid_count = row[0], row[1], int(row[2] or 0)
-        paid_exists = paid_count > 0
+        order, count, paid_exists, review = row[0], row[1], bool(row[2]), bool(row[3])
         return {
             "id": order.id,
             "order_no": order.order_no,
@@ -322,7 +322,7 @@ def list_member_orders(db: Session, member_id: UUID, params: PageParams) -> Page
             "payment_method": order.payment_method,
             "payment_status": order.payment_status,
             "payment_state": payments.payment_state(order, paid_exists),
-            "needs_review": payments.needs_review(order, paid_count),
+            "needs_review": review,
             "cancel_reason": order.cancel_reason,
             "total": order.total,
             "item_count": count,
@@ -596,7 +596,8 @@ def admin_orders_statement(filters: OrderFilters) -> Select:
         Profile.business_name,
         item_count.label("item_count"),
         invoice_no.label("invoice_no"),
-        payments.paid_payment_count().label("paid_count"),
+        payments.paid_payment_exists().label("paid_exists"),
+        payments.needs_review_clause().label("needs_review"),
     ).join(Profile, Profile.id == Order.member_id)
 
     if filters.status == "pending":  # waiting for the owner: placed or confirmed
@@ -631,8 +632,7 @@ def _admin_row(row: Any) -> dict[str, Any]:
     from app.services import payments
 
     order, username, business_name, count = row[0], row[1], row[2], row[3]
-    invoice_no, paid_count = row[4], int(row[5] or 0)
-    paid_exists = paid_count > 0
+    invoice_no, paid_exists, review = row[4], bool(row[5]), bool(row[6])
     return {
         "id": order.id,
         "order_no": order.order_no,
@@ -640,7 +640,7 @@ def _admin_row(row: Any) -> dict[str, Any]:
         "payment_method": order.payment_method,
         "payment_status": order.payment_status,
         "payment_state": payments.payment_state(order, paid_exists),
-        "needs_review": payments.needs_review(order, paid_count),
+        "needs_review": review,
         "invoice_number": invoice_no,
         "total": order.total,
         "item_count": count,

@@ -31,6 +31,7 @@ PHASE_4_CODES = {
     "payment.mark_paid",
     "payment.mark_refunded",
     "payment.refunded",
+    "payment.refund_partial",
     "invoice.issue",
     "invoice.seller_filled",
     "order.expire",
@@ -179,7 +180,7 @@ def test_the_walk_catches_an_unlisted_code_and_a_hidden_action():
 
 
 def test_the_list_holds_the_25_old_codes_and_the_phase_4_codes():
-    assert len(AUDIT_ACTIONS) == 49
+    assert len(AUDIT_ACTIONS) == 50
     assert PHASE_4_CODES <= AUDIT_ACTIONS
     assert len(AUDIT_ACTIONS - PHASE_4_CODES) == 25
     assert AUDIT_ENTITY_TYPES == (

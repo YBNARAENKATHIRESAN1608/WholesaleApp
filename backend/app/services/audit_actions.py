@@ -44,6 +44,7 @@ AUDIT_ACTIONS: frozenset[str] = frozenset(
         "payment.mark_paid",
         "payment.mark_refunded",
         "payment.refunded",
+        "payment.refund_partial",
         "invoice.issue",
         "invoice.seller_filled",
         "order.expire",
