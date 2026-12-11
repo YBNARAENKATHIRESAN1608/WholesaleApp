@@ -10,18 +10,26 @@ later edit of Settings, a member or a product never changes an invoice that was 
 
 from __future__ import annotations
 
+import logging
+import os
+import re
+import secrets
 from datetime import UTC, datetime
 from decimal import ROUND_HALF_UP, Decimal
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import Settings
 from app.models import BusinessSettings, Invoice, Order, OrderItem, Profile
-from app.services import audit, gst_states, numbering
+from app.services import audit, gst_states, invoice_pdf, numbering
 from app.services.catalogue import now_utc
 from app.services.money import CENT
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_PREFIX = "INV"
 SNAPSHOT_VERSION = 1
@@ -186,3 +194,161 @@ def issue_for_order(
         {"invoice_no": invoice_no, "order_no": order.order_no},
     )
     return invoice
+
+
+# ---- the PDF: seller completion, file name, cache (INV-02, INV-04, D-10, D-11, D-13) -------------
+
+
+class InvoiceNotPrintable(Exception):  # noqa: N818 - the name is part of the contract
+    """The invoice number is reserved but Settings still lack the seller details (D-13)."""
+
+
+def invoice_file_name(invoice_no: str) -> str:
+    """``INV/26-27/0001`` -> ``INV-26-27-0001.pdf`` (letters, digits, dot, dash, underscore)."""
+    return re.sub(r"[^A-Za-z0-9._-]+", "-", invoice_no).strip("-") + ".pdf"
+
+
+def _decimal(value: Any) -> Decimal:
+    return Decimal(str(value or "0"))
+
+
+def complete_seller_if_ready(db: Session, invoice: Invoice, actor_id: UUID | None) -> bool:
+    """Fill the seller block from today's Settings, ONCE, while the snapshot is incomplete.
+
+    The invoice row is locked first, so two downloads at the same moment fill it once. The tax
+    split is worked out again from the now-known seller state (an inter-state buyer turns the
+    CGST + SGST that was assumed into IGST) and the invoice's own columns follow. Once complete the
+    snapshot never changes again (D-10). Never commits: returns True when it changed the invoice.
+    """
+    if (invoice.snapshot or {}).get("seller_complete"):
+        return False
+    row = db.scalars(select(BusinessSettings).limit(1)).first()
+    if row is None or seller_details_missing(row):
+        return False
+    locked = db.execute(
+        select(Invoice)
+        .where(Invoice.id == invoice.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one()
+    snapshot = locked.snapshot or {}
+    if snapshot.get("seller_complete"):
+        return False
+
+    seller_code = (row.state_code or "").strip()
+    buyer_code = ((snapshot.get("buyer") or {}).get("state_code")) or None
+    supply_code = buyer_code or seller_code
+    intra_state = not buyer_code or buyer_code == seller_code
+
+    zero = Decimal("0.00")
+    totals = {"cgst": zero, "sgst": zero, "igst": zero}
+    lines = []
+    for line in snapshot.get("lines", []):
+        line_gst = (
+            _decimal(line.get("cgst")) + _decimal(line.get("sgst")) + _decimal(line.get("igst"))
+        )
+        cgst, sgst, igst = split_tax(line_gst, intra_state)
+        lines.append({**line, "cgst": _money(cgst), "sgst": _money(sgst), "igst": _money(igst)})
+        totals["cgst"] += cgst
+        totals["sgst"] += sgst
+        totals["igst"] += igst
+
+    tax_type = "cgst_sgst" if intra_state else "igst"
+    updated = {
+        **snapshot,
+        "seller": {
+            "legal_name": (row.legal_name or "").strip(),
+            "gstin": (row.gstin or "").strip(),
+            "address": (row.address or "").strip(),
+            "state_code": seller_code,
+            "state_name": _state_name(seller_code),
+        },
+        "seller_complete": True,
+        "place_of_supply": {"state_code": supply_code, "state_name": _state_name(supply_code)},
+        "tax_type": tax_type,
+        "lines": lines,
+        "totals": {
+            **(snapshot.get("totals") or {}),
+            "cgst": _money(totals["cgst"]),
+            "sgst": _money(totals["sgst"]),
+            "igst": _money(totals["igst"]),
+        },
+    }
+    locked.snapshot = updated  # a new object, so the JSONB change is noticed
+    locked.tax_type = tax_type
+    locked.cgst = totals["cgst"]
+    locked.sgst = totals["sgst"]
+    locked.igst = totals["igst"]
+    audit.record(
+        db,
+        actor_id,
+        "invoice.seller_filled",
+        "invoice",
+        str(locked.id),
+        {"invoice_no": locked.invoice_no, "tax_type": tax_type},
+    )
+    return True
+
+
+def _resolve_cached(root: Path, relative: str | None) -> Path | None:
+    """The cached PDF for a stored relative path, or None when it escapes the root or is absent."""
+    if not relative:
+        return None
+    base = root.resolve()
+    try:
+        target = (base / relative).resolve()
+    except (OSError, ValueError):
+        return None
+    if not target.is_relative_to(base) or not target.is_file():
+        return None
+    return target
+
+
+def _store_pdf(root: Path, financial_year: str, invoice_id: UUID, pdf: bytes) -> str:
+    """Write the PDF atomically under the root and return its RELATIVE POSIX path."""
+    relative = f"{financial_year}/{invoice_id}.pdf"
+    base = root.resolve()
+    target = (base / relative).resolve()
+    if not target.is_relative_to(base):  # the folder name is ours, but never trust a join
+        raise OSError("invoice path escapes the invoice folder")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f".{secrets.token_hex(8)}.tmp")
+    try:
+        temporary.write_bytes(pdf)
+        os.replace(temporary, target)  # same folder, so the swap is atomic
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+    return relative
+
+
+def invoice_pdf_bytes(
+    db: Session, settings: Settings, invoice: Invoice, actor_id: UUID | None
+) -> bytes:
+    """The invoice PDF: the cached file when there is one, else rendered once and cached.
+
+    Raises ``InvoiceNotPrintable`` while the seller details are missing in the snapshot and in
+    Settings. The render reads the frozen snapshot only (D-11).
+    """
+    if complete_seller_if_ready(db, invoice, actor_id):
+        db.commit()
+    if not (invoice.snapshot or {}).get("seller_complete"):
+        raise InvoiceNotPrintable("seller details missing")
+
+    cached = _resolve_cached(settings.INVOICE_ROOT, invoice.pdf_path)
+    if cached is not None:
+        try:
+            return cached.read_bytes()
+        except OSError:
+            logger.warning("Could not read a cached invoice PDF; rendering it again")
+
+    pdf = invoice_pdf.render_invoice_pdf(invoice.snapshot)
+    try:
+        invoice.pdf_path = _store_pdf(
+            settings.INVOICE_ROOT, invoice.financial_year, invoice.id, pdf
+        )
+        db.commit()
+    except OSError:
+        db.rollback()
+        logger.warning("Could not cache an invoice PDF; it is rendered again on the next download")
+    return pdf
