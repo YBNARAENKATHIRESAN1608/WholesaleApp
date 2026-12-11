@@ -19,7 +19,7 @@ import pytest
 from sqlalchemy import func, select
 
 from app.models import AuditLog, BusinessSettings, Invoice, Payment
-from app.services import payments
+from app.services import order_expiry, payments
 from app.services.catalogue import now_utc
 from tests.conftest import TEST_WEBHOOK_SECRET
 
@@ -307,7 +307,7 @@ def test_the_member_list_carries_the_state(
 
 
 def test_payment_due_at_only_while_an_online_order_is_waiting(
-    db_client, member, member_headers, make_order, make_payment, tea
+    db_client, member, member_headers, make_order, make_payment, tea, monkeypatch
 ):
     headers = member_headers(member)
     minutes = payments.DEFAULT_TIMEOUT_MINUTES
@@ -320,9 +320,18 @@ def test_payment_due_at_only_while_an_online_order_is_waiting(
     assert body["can_pay"] is True
 
     expired = make_order(member, [(tea, 12)], placed_at=now_utc() - timedelta(minutes=minutes + 5))
-    body = member_detail(db_client, headers, expired)
+    # The order read cancels a due order first (plan 04-09). With that sweep switched off the
+    # deadline rule itself shows: still waiting on paper, but no longer payable.
+    with monkeypatch.context() as patch:
+        patch.setattr(order_expiry, "expire_due_orders", lambda *args, **kwargs: 0)
+        body = member_detail(db_client, headers, expired)
     assert body["payment_due_at"] is not None
     assert body["can_pay"] is False  # the deadline passed
+    # With the sweep on, the same read cancels it and nothing is waiting any more.
+    body = member_detail(db_client, headers, expired)
+    assert body["status"] == "cancelled"
+    assert body["payment_due_at"] is None
+    assert body["can_pay"] is False
 
     for fields in (
         {"payment_method": "credit"},
