@@ -34,7 +34,8 @@ interface AuthState {
 interface AuthContextValue extends AuthState {
   signIn: (username: string, password: string) => Promise<SignInResult>;
   signOut: () => Promise<void>;
-  recheck: () => Promise<void>;
+  /** Ask the server again who this session is. True only when the answer is "an admin"; otherwise the session has already moved (sign-in screen or Change password). */
+  recheck: () => Promise<boolean>;
   /** A form with unsaved edits is open. Returns the function that says it is closed or saved. */
   registerDirty: () => () => void;
   /**
@@ -304,6 +305,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const recheck = useCallback(async () => {
     const outcome = await checkAdminSession();
     applyOutcome(outcome);
+    return outcome.result === "admin";
   }, [applyOutcome]);
 
   const value = useMemo<AuthContextValue>(
