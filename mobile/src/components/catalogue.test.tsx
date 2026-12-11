@@ -332,6 +332,51 @@ describe("Home states (A5)", () => {
   });
 });
 
+// ---- Phase 4: the owner's banners, product of the day and featured products (A6) -----------------------
+
+function banner(n: number, extra: Record<string, unknown> = {}) {
+  return {
+    id: `b${n}`,
+    title: `Offer ${n}`,
+    subtitle: null,
+    image_url: `/media/banners/b${n}/full`,
+    link_type: "none",
+    link_id: null,
+    link_name: null,
+    ...extra,
+  };
+}
+
+const DIWALI = banner(1, {
+  title: "Diwali offer",
+  link_type: "product",
+  link_id: "tea-id",
+  link_name: "Premium Tea 250 g",
+});
+
+describe("tracer: a live banner opens its product", () => {
+  it("shows the banner as a labelled button with the authenticated photo and opens the product", async () => {
+    world.home = { banners: [DIWALI], product_of_the_day: null, featured: [], categories: [] };
+    renderWithApp(<HomeScreen />);
+
+    const button = await screen.findByRole("button", { name: "Diwali offer. Opens Premium Tea 250 g" });
+    const photo = await screen.findByTestId("banner-photo");
+    expect(photo.props.source.uri).toBe("http://api.test/media/banners/b1/full");
+    expect(photo.props.source.headers).toEqual({ Authorization: "Bearer test-token" });
+    expect(photo.props.source.cacheKey).toBe("/media/banners/b1/full");
+
+    fireEvent.press(button);
+    expect(mockRouter.push).toHaveBeenLastCalledWith("/product/tea-id");
+  });
+
+  it("renders nothing, and no gap element, when there are no banners", async () => {
+    renderWithApp(<HomeScreen />);
+    await screen.findByText("Products");
+    expect(screen.queryByTestId("banner-slot")).toBeNull();
+    expect(screen.queryByTestId("banner-card")).toBeNull();
+    expect(screen.queryByTestId("banner-dot")).toBeNull();
+  });
+});
 
 // ---- Task 2: Browse, Category and Products -------------------------------------------------------
 

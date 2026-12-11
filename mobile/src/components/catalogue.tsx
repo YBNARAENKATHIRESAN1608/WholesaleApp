@@ -6,7 +6,15 @@ import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { StatusBar } from "expo-status-bar";
 import { memo, useCallback, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
-import { Pressable, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
+import {
+  FlatList,
+  Pressable,
+  TextInput,
+  useWindowDimensions,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { cartErrorMessage, useSetQuantity } from "../api/cart";
@@ -669,9 +677,184 @@ export const ProductCard = memo(function ProductCard({ product, inCart, pending,
 // ---------------------------------------------------------------------------------------------
 // Banner slot
 
-/** Phase 4 fills this. With no banners it renders nothing: no height and no gap. */
-export function BannerSlot({ banners }: { banners: BannerData[] }) {
-  // Phase 4 draws the banner cards; until then an empty list and a non-empty one both draw nothing,
-  // so there is never a blank gap on Home.
-  return banners.length === 0 ? null : null;
+const BANNER_WIDTH_RATIO = 0.88;
+const BANNER_HEIGHT = 144;
+const BANNER_GAP = 12;
+/** The UI-SPEC dark strip behind banner text: 72% of #142033. */
+const BANNER_STRIP = "rgba(20,32,51,0.72)";
+/** Idle pager dot (UI-SPEC A Color list). */
+const DOT_IDLE = "#dfe6f1";
+const OFFER_LABEL = "Offer from the shop";
+
+export interface BannerCardProps {
+  banner: BannerData;
+  width: number;
+  onOpen?: (banner: BannerData) => void;
+}
+
+/** True when the banner opens a product or a category. */
+export function bannerHasLink(banner: BannerData): boolean {
+  return (banner.link_type === "product" || banner.link_type === "category") && Boolean(banner.link_id);
+}
+
+/** The banner's spoken label: "{title}. Opens {name}" for a link, the title alone otherwise. */
+export function bannerLabel(banner: BannerData): string {
+  const title = banner.title?.trim() || OFFER_LABEL;
+  if (!bannerHasLink(banner)) return title;
+  const target = banner.link_name?.trim() || (banner.link_type === "product" ? "the product" : "the category");
+  return `${title}. Opens ${target}`;
+}
+
+/** One banner: the photo on the member's session, a dark text strip only when there is text. */
+function BannerCard({ banner, width, onOpen }: BannerCardProps) {
+  const token = usePhotoToken();
+  const [failedPath, setFailedPath] = useState<string | null>(null);
+  const path = banner.image_url;
+  const photoFailed = !path || failedPath === path;
+  const showPhoto = Boolean(path) && Boolean(token) && !photoFailed;
+  const title = banner.title?.trim() ?? "";
+  const subtitle = banner.subtitle?.trim() ?? "";
+  const hasText = title !== "" || subtitle !== "";
+  const label = bannerLabel(banner);
+  const linked = bannerHasLink(banner);
+
+  const frame: ViewStyle = { width, height: BANNER_HEIGHT, borderRadius: radius.lg, overflow: "hidden" };
+
+  const body = (
+    <>
+      <LinearGradient colors={colors.peachGradient} style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }} />
+      {showPhoto && path && token ? (
+        <Image
+          source={{
+            uri: `${apiBaseUrl()}${path}`,
+            headers: { Authorization: `Bearer ${token}` },
+            // The cache key is the token-free path, so a refreshed token does not refetch.
+            cacheKey: path,
+          }}
+          cachePolicy="disk"
+          contentFit="cover"
+          accessibilityLabel={label}
+          alt={label}
+          onError={() => setFailedPath(path)}
+          style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
+          testID="banner-photo"
+        />
+      ) : null}
+      {photoFailed ? (
+        // No photo or it failed: ink text on the peach card instead of the strip.
+        hasText ? (
+          <View style={{ flex: 1, justifyContent: "flex-end", padding: space.md }} testID="banner-fallback-text">
+            {title ? (
+              <Text role="heading" color={colors.ink} numberOfLines={2} ellipsizeMode="tail">
+                {title}
+              </Text>
+            ) : null}
+            {subtitle ? (
+              <Text role="small" color={colors.ink} numberOfLines={2} ellipsizeMode="tail">
+                {subtitle}
+              </Text>
+            ) : null}
+          </View>
+        ) : null
+      ) : hasText ? (
+        <View
+          testID="banner-strip"
+          style={{ position: "absolute", left: 0, right: 0, bottom: 0, padding: space.md, backgroundColor: BANNER_STRIP }}
+        >
+          {title ? (
+            <Text role="heading" color={colors.white} numberOfLines={2} ellipsizeMode="tail">
+              {title}
+            </Text>
+          ) : null}
+          {subtitle ? (
+            <Text role="small" color={colors.white} numberOfLines={2} ellipsizeMode="tail">
+              {subtitle}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+    </>
+  );
+
+  if (linked && onOpen) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        onPress={() => onOpen(banner)}
+        style={({ pressed }) => [frame, { opacity: pressed ? 0.9 : 1 }]}
+        testID="banner-card"
+      >
+        {body}
+      </Pressable>
+    );
+  }
+  return (
+    <View accessible accessibilityRole="image" accessibilityLabel={label} style={frame} testID="banner-card">
+      {body}
+    </View>
+  );
+}
+
+export interface BannerSlotProps {
+  banners: BannerData[];
+  /** Called with the banner when a banner that links to a product or category is pressed. */
+  onOpen?: (banner: BannerData) => void;
+}
+
+/**
+ * The owner's banners (UI-SPEC A6): a pager of cards that snap one by one, no auto-advance. The server
+ * sends only banners that are on and in date, so the app does no date logic (D-17). With no banners it
+ * renders nothing: no height and no gap. Meant to sit inside a screen padded by `space.md`; it reaches
+ * the screen edges itself.
+ */
+export function BannerSlot({ banners, onOpen }: BannerSlotProps) {
+  const { width: screenWidth } = useWindowDimensions();
+  const [index, setIndex] = useState(0);
+  if (banners.length === 0) return null;
+
+  const cardWidth = Math.round(screenWidth * BANNER_WIDTH_RATIO);
+  const interval = cardWidth + BANNER_GAP;
+  const many = banners.length > 1;
+
+  return (
+    <View testID="banner-slot" style={{ marginHorizontal: -space.md }}>
+      <FlatList
+        horizontal
+        data={banners}
+        keyExtractor={(banner) => banner.id}
+        showsHorizontalScrollIndicator={false}
+        snapToInterval={interval}
+        snapToAlignment="start"
+        decelerationRate="fast"
+        contentContainerStyle={{ paddingHorizontal: space.md, gap: BANNER_GAP }}
+        getItemLayout={(_data, i) => ({ length: interval, offset: interval * i, index: i })}
+        onMomentumScrollEnd={(event) =>
+          setIndex(Math.min(banners.length - 1, Math.max(0, Math.round(event.nativeEvent.contentOffset.x / interval))))
+        }
+        accessibilityValue={many ? { text: `Banner ${index + 1} of ${banners.length}` } : undefined}
+        renderItem={({ item }) => <BannerCard banner={item} width={cardWidth} onOpen={onOpen} />}
+      />
+      {many ? (
+        <View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={{ height: 24, marginTop: space.sm, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm }}
+        >
+          {banners.map((banner, i) => (
+            <View
+              key={banner.id}
+              testID="banner-dot"
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: radius.pill,
+                backgroundColor: i === index ? colors.accent : DOT_IDLE,
+              }}
+            />
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
 }

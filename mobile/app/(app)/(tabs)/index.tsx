@@ -4,7 +4,7 @@ import { useCallback, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, useWindowDimensions, View } from "react-native";
 
 import { quantityInCart, useCart } from "../../../src/api/cart";
-import { useHome, useHomeProducts, type ProductCardData } from "../../../src/api/catalogue";
+import { useHome, useHomeProducts, type BannerData, type ProductCardData } from "../../../src/api/catalogue";
 import { useAuth } from "../../../src/auth/AuthProvider";
 import {
   BannerSlot,
@@ -75,6 +75,18 @@ export default function HomeScreen() {
     else router.push({ pathname: "/products", params: { categoryId: id, title: name } });
   };
 
+  // A banner opens its product, or its category the way the category tiles do. A product hidden
+  // since then shows the Product detail not-found state (the app never filters or checks itself).
+  const openBanner = (banner: BannerData) => {
+    if (!banner.link_id) return;
+    if (banner.link_type === "product") {
+      router.push(`/product/${banner.link_id}`);
+    } else if (banner.link_type === "category") {
+      const parent = home.data?.categories.find((node) => node.id === banner.link_id);
+      openCategory(banner.link_id, parent?.name ?? banner.link_name ?? "Products", (parent?.children.length ?? 0) > 0);
+    }
+  };
+
   const failed = home.isError || products.isError;
   const loading = !failed && (!home.data || !products.data);
   const categories = home.data?.categories ?? [];
@@ -107,7 +119,7 @@ export default function HomeScreen() {
             <HomeSkeleton cardWidth={cardWidth} />
           ) : (
             <>
-              <BannerSlot banners={home.data?.banners ?? []} />
+              <BannerSlot banners={home.data?.banners ?? []} onOpen={openBanner} />
 
               {categories.length > 0 ? (
                 <View style={{ gap: space.md }}>
