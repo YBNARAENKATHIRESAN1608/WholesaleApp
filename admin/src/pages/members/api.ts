@@ -172,6 +172,14 @@ export function putMemberChange(client: QueryClient, result: MemberChangedOut): 
   });
 }
 
+/** Switch "pay later on credit" on or off for a member. The server answers with the account (PAY-04, D-07). */
+export function setMemberCredit(id: string, value: boolean): Promise<MemberOut> {
+  return apiJson<MemberOut>(
+    `/admin/members/${encodeURIComponent(id)}/credit`,
+    send("PATCH", { credit_allowed: value }),
+  );
+}
+
 /** After any account change, refresh every cached list and the changed account itself. */
 export function invalidateMembers(client: QueryClient, id?: string): Promise<unknown> {
   return Promise.all([

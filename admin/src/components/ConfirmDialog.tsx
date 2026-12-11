@@ -20,6 +20,8 @@ export interface ConfirmOptions {
   cancelLabel: string;
   /** Destructive variant for the confirm button; the safe button is focused first. */
   destructive?: boolean;
+  /** Focus the safe (cancel) button first even when the confirm button is not destructive. */
+  safeFirst?: boolean;
 }
 
 interface ConfirmDialogProps extends ConfirmOptions {
@@ -42,6 +44,7 @@ export function ConfirmDialog({
   cancelLabel,
   pendingLabel,
   destructive = false,
+  safeFirst = false,
   onConfirm,
   onDismiss,
 }: ConfirmDialogProps) {
@@ -56,11 +59,11 @@ export function ConfirmDialog({
     if (!dialog) return;
     if (open && !dialog.open) {
       dialog.showModal();
-      (destructive ? safeRef : confirmRef).current?.focus();
+      (destructive || safeFirst ? safeRef : confirmRef).current?.focus();
     } else if (!open && dialog.open) {
       dialog.close(); // the browser returns focus to the element that had it
     }
-  }, [open, destructive]);
+  }, [open, destructive, safeFirst]);
 
   return (
     <dialog

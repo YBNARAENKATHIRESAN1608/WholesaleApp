@@ -102,6 +102,19 @@ describe("Members list", () => {
     expect(screen.getByRole("link", { name: "Add member" })).toHaveAttribute("href", "/members/new");
   });
 
+  it("has a Credit column: Credit on badge, muted Off, and Not used for admins", async () => {
+    const withCredit = member({ id: "m4", username: "kavi", business_name: "Kavi Mart", credit_allowed: true });
+    serve(() => page([owner, newcomer, withCredit]));
+    renderRoutes("/members");
+
+    await screen.findByRole("link", { name: "kavi" });
+    const table = screen.getByRole("table", { name: "Members" });
+    expect(within(table).getByRole("columnheader", { name: "Credit" })).toBeInTheDocument();
+    expect(within(within(table).getByRole("row", { name: /kavi/ })).getByText("Credit on")).toBeInTheDocument();
+    expect(within(within(table).getByRole("row", { name: /sita/ })).getByText("Off")).toBeInTheDocument();
+    expect(within(within(table).getByRole("row", { name: /owner/ })).getByText("Not used")).toBeInTheDocument();
+  });
+
   it("asks for 25 per page, newest first, and truncates a long business name with a title", async () => {
     const longName = "B".repeat(120);
     serve(() => page([member({ business_name: longName })]));

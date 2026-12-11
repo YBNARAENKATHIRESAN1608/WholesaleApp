@@ -39,6 +39,7 @@ import {
   type MemberOut,
   type MemberRole,
 } from "./api";
+import { PaymentOptionsCard } from "./PaymentOptionsCard";
 
 const USERNAME_PATTERN = /^[a-z0-9_.-]{3,32}$/;
 const ADDRESS_MAX = 500;
@@ -548,6 +549,10 @@ function MemberForm({ member: existing, onReload }: MemberFormProps) {
           </Link>
         </div>
       </form>
+
+      {existing && existing.role === "member" ? (
+        <PaymentOptionsCard member={existing} onVersionChange={accessChanged} />
+      ) : null}
 
       {existing ? <AccountAccessCard member={existing} isSelf={isSelf} onVersionChange={accessChanged} /> : null}
 

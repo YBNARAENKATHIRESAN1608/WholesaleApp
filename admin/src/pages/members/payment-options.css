@@ -1,0 +1,10 @@
+/* ---------- Members: Payment options card (credit switch) ---------- */
+
+.payment-options .switch-input:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.payment-options-note {
+  margin: 0;
+}

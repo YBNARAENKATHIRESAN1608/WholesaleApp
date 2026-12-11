@@ -163,6 +163,21 @@ export function MembersListPage() {
       ),
     },
     {
+      key: "credit_allowed",
+      header: "Credit",
+      hideBelow: 1024,
+      render: (row) =>
+        row.role === "admin" ? (
+          <span className="text-muted">Not used</span>
+        ) : row.credit_allowed ? (
+          <Badge tone="accent" icon="card">
+            Credit on
+          </Badge>
+        ) : (
+          <span className="text-muted">Off</span>
+        ),
+    },
+    {
       key: "created_at",
       header: "Created",
       sortable: true,
