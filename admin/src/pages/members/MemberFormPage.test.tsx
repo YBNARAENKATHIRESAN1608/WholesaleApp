@@ -9,6 +9,7 @@ import {
   resetSupabase,
   type MockRequest,
 } from "../../test/utils";
+import { GSTIN_CHECK_MESSAGE } from "../../lib/gstStates";
 import type { MemberOut } from "./api";
 
 vi.mock("../../lib/supabase", async () => (await import("../../test/supabaseFake")).mockSupabase());
@@ -165,7 +166,14 @@ describe("Add member", () => {
     expect(screen.getByText("Enter a 10-digit mobile number.")).toBeInTheDocument();
     expect(posted).toHaveLength(0);
 
+    // Right shape, wrong check letter: refused with the check-digit message, nothing is sent.
     await user.type(gstin, "5");
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+    expect(await screen.findByText(GSTIN_CHECK_MESSAGE)).toBeInTheDocument();
+    expect(posted).toHaveLength(0);
+
+    await user.clear(gstin);
+    await user.type(gstin, "33abcde1234f1z7");
     await user.clear(screen.getByLabelText(/^Phone/));
     await user.type(screen.getByLabelText(/^Phone/), "+91 98400 00001");
     await user.click(screen.getByRole("button", { name: "Create account" }));
@@ -174,10 +182,24 @@ describe("Add member", () => {
       username: "sita",
       role: "member",
       phone: "9840000001",
-      gstin: "33ABCDE1234F1Z5",
+      gstin: "33ABCDE1234F1Z7",
       state_code: "33",
       business_name: "Sita Stores",
     });
+  });
+
+  it("shows the GSTIN hint with a valid example and allows a blank GSTIN", async () => {
+    serve(created);
+    const user = setup();
+    renderRoutes("/members/new");
+    await screen.findByRole("button", { name: "Create account" });
+    expect(
+      screen.getByText("Leave blank if the shop is not GST registered. Example: 33ABCDE1234F1Z7."),
+    ).toBeInTheDocument();
+    await fillMember(user);
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+    await screen.findByRole("alertdialog", { name: "Account created" });
+    expect(posted[0].body).toMatchObject({ gstin: null });
   });
 
   it("shows the temporary password once, copies it, and only closes from the footer button", async () => {
@@ -351,6 +373,35 @@ describe("Edit member", () => {
     });
     expect(patch?.body).not.toHaveProperty("role");
     expect(patch?.body).not.toHaveProperty("username");
+  });
+
+  it("saves an account whose stored GSTIN has an old wrong check letter when the GSTIN is unchanged (IN-10)", async () => {
+    const oldBad = "33ABCDE1234F1Z5";
+    const saved = member({ gstin: oldBad, phone: "9840000002", updated_at: "2026-12-09T12:00:00Z" });
+    serve(member({ gstin: oldBad }), { "PATCH /admin/members/m9": () => saved });
+    const user = userEvent.setup();
+    renderRoutes("/members/m9");
+    const phone = await screen.findByLabelText(/^Phone/);
+    await user.clear(phone);
+    await user.type(phone, "9840000002");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(await screen.findByText("Changes saved.")).toBeInTheDocument();
+    expect(screen.queryByText(GSTIN_CHECK_MESSAGE)).not.toBeInTheDocument();
+    expect(calls.find((call) => call.method === "PATCH")?.body).toMatchObject({ gstin: oldBad });
+  });
+
+  it("still checks the check letter when the stored GSTIN is changed", async () => {
+    serve(member({ gstin: "33ABCDE1234F1Z5" }), { "PATCH /admin/members/m9": () => current });
+    const user = userEvent.setup();
+    renderRoutes("/members/m9");
+    const gstin = await screen.findByLabelText(/^GSTIN/);
+    await user.clear(gstin);
+    await user.type(gstin, "33ABCDE1234F1Z6");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+    expect(await screen.findByText(GSTIN_CHECK_MESSAGE)).toBeInTheDocument();
+    expect(calls.some((call) => call.method === "PATCH")).toBe(false);
   });
 
   it("asks before making a member an admin, and does nothing when declined", async () => {

@@ -14,12 +14,14 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import or_, select, text
+from fastapi.exceptions import RequestValidationError
+from sqlalchemy import delete, exists, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
 from app.core.pagination import Page, PageParams, like_escape, paginate, parse_sort
-from app.models import Profile
+from app.models import DeviceToken, Profile
+from app.models.profile import AccountRequest
 from app.services import audit
 from app.services.auth_admin import (
     AuthAdmin,
@@ -28,7 +30,7 @@ from app.services.auth_admin import (
     AuthAdminWeakPassword,
     member_email,
 )
-from app.services.gst_states import GSTIN_RE, state_name
+from app.services.gst_states import GSTIN_RE, gstin_checksum_ok, state_name
 from app.services.passwords import generate_temporary_password
 from app.services.profiles import Principal
 
@@ -36,6 +38,10 @@ logger = logging.getLogger(__name__)
 
 USERNAME_RE = re.compile(r"^[a-z0-9_.-]{3,32}$")
 MAX_SEARCH_LENGTH = 64
+GSTIN_CHECK_MESSAGE = (
+    "That GSTIN does not look right. It has 15 letters and numbers, and the last character "
+    "is a check letter. Check each character."
+)
 
 SORTS = {
     "username": Profile.username,
@@ -67,12 +73,17 @@ def normalise_phone(value: str) -> str:
     return digits
 
 
-def normalise_gstin(value: str, state_code: str | None = None) -> str:
+def normalise_gstin(value: str, state_code: str | None = None, *, check_digit: bool = True) -> str:
+    """Upper-case and check a GSTIN. ``check_digit=False`` skips only the last-character check,
+    for a stored value nobody changed (IN-10); the format and the state prefix are always checked.
+    """
     gstin = value.strip().upper()
     if not GSTIN_RE.match(gstin):
         raise ValueError("GSTIN must be 15 characters in the standard format")
     if state_code is not None and gstin[:2] != state_code:
         raise ValueError("The first two digits of the GSTIN must match the state code")
+    if check_digit and not gstin_checksum_ok(gstin):
+        raise ValueError(GSTIN_CHECK_MESSAGE)
     return gstin
 
 
@@ -80,11 +91,36 @@ def _invalid(exc: ValueError) -> ApiError:
     return ApiError(422, str(exc), "validation_error")
 
 
+def _invalid_gstin(exc: ValueError) -> RequestValidationError:
+    """The same field-shaped 422 the request models give, so the edit form marks the GSTIN field."""
+    return RequestValidationError(
+        [{"loc": ("body", "gstin"), "msg": f"Value error, {exc}", "type": "value_error"}]
+    )
+
+
+# ---- pending account requests (Pitfall 8) -----------------------------------------------------
+
+
+def _waiting_on_request():
+    """SQL test: this profile belongs to an account request that is still pending.
+
+    Such a profile is decided only on the Requests screen, so the Members screen neither lists
+    nor changes it (an activate here would skip the request, its audit row and the e-mail).
+    """
+    return exists().where(AccountRequest.user_id == Profile.id, AccountRequest.status == "pending")
+
+
+def _pending_request_error() -> ApiError:
+    return ApiError(409, "This account is waiting on the Requests screen", "pending_request")
+
+
 # ---- reads ----------------------------------------------------------------------------------
 
 
 def get_account(db: Session, member_id: UUID) -> Profile:
-    profile = db.get(Profile, member_id)
+    profile = db.scalars(
+        select(Profile).where(Profile.id == member_id, ~_waiting_on_request())
+    ).one_or_none()
     if profile is None:
         raise ApiError(404, "Account not found", "not_found")
     return profile
@@ -99,7 +135,7 @@ def list_accounts(
     params: PageParams,
     to_item: Any,
 ) -> Page:
-    stmt = select(Profile)
+    stmt = select(Profile).where(~_waiting_on_request())
     term = (q or "").strip()[:MAX_SEARCH_LENGTH]
     if term:
         pattern = f"%{like_escape(term)}%"
@@ -212,6 +248,10 @@ def reset_password(
     token the member already holds is stuck behind the change-password gate even if a later step
     fails. A failed password update leaves the flag set (fail closed) and the old password intact.
 
+    The same commit deletes the account's push tokens (WR-02, D-12): a reset is the owner's tool
+    for a lost or shared phone, and that phone cannot remove its own token once its session is
+    revoked. The member's phone registers again after the next sign-in.
+
     Returns the temporary password and the account's ``updated_at`` before and after the flag
     change, so an open edit page can move its version on without a false "changed by someone
     else" (T-02-43).
@@ -219,6 +259,7 @@ def reset_password(
     profile = _lock_target(db, member_id)
     previous_updated_at = profile.updated_at
     profile.must_change_password = True
+    db.execute(delete(DeviceToken).where(DeviceToken.member_id == profile.id))
     audit.record(
         db, actor.user_id, "member.reset_password", "profile", str(profile.id),
         {"username": profile.username},
@@ -284,6 +325,14 @@ def _lock_target(db: Session, member_id: UUID) -> Profile:
     profile = db.scalars(stmt).one_or_none()
     if profile is None:
         raise ApiError(404, "Account not found", "not_found")
+    # Before any Supabase call: a pending profile is decided on the Requests screen only.
+    waiting = db.scalar(
+        select(AccountRequest.id)
+        .where(AccountRequest.user_id == member_id, AccountRequest.status == "pending")
+        .limit(1)
+    )
+    if waiting is not None:
+        raise _pending_request_error()
     return profile
 
 
@@ -332,6 +381,8 @@ def deactivate_account(
         db, actor, target, deactivating=True, new_role=None, active_admins=active_admins
     )
     target.is_active = False
+    # The phones of a deactivated member must not keep receiving that member's pushes (D-12).
+    db.execute(delete(DeviceToken).where(DeviceToken.member_id == target.id))
     audit.record(
         db, actor.user_id, "member.deactivate", "profile", str(target.id),
         {"username": target.username},
@@ -405,10 +456,19 @@ def update_account(db: Session, actor: Principal, member_id: UUID, data: Any) ->
         state_code = values.get("state_code", target.state_code)
         if "state_code" in values:
             values["state"] = state_name(state_code) if state_code else None
-        gstin = values.get("gstin", target.gstin)
-        if gstin:
-            values["gstin"] = normalise_gstin(gstin, state_code)
-        required = REQUIRED_FOR_MEMBER if role == "member" else ("contact_name",)
+        if "gstin" in values or "state_code" in values:
+            gstin = values.get("gstin", target.gstin)
+            if gstin:
+                # IN-10: the check digit is checked only for a GSTIN that is new or changed, so a
+                # member saved before that rule can still be edited (the phone, say) unchanged.
+                unchanged = gstin.strip().upper() == (target.gstin or "")
+                try:
+                    values["gstin"] = normalise_gstin(
+                        gstin, state_code, check_digit=not unchanged
+                    )
+                except ValueError as exc:
+                    raise _invalid_gstin(exc) from None
+        required =REQUIRED_FOR_MEMBER if role == "member" else ("contact_name",)
         cleared = [name for name in required if name in values and values[name] is None]
         if cleared:
             raise ValueError("Required for this role: " + ", ".join(cleared))

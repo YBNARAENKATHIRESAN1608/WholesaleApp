@@ -1,0 +1,214 @@
+// Orders for the member app (ORD-01, D-08). Placing an order sends ONLY the delivery address and the
+// notes, plus one Idempotency-Key per checkout visit: the server prices everything itself and, when
+// the same key arrives again, answers with the order it already made (SEC-04, T-03-72, T-03-73).
+// Money arrives as strings and is shown as it is.
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
+import { ApiError, apiJson } from "../lib/api";
+import { cartKey, type CartOut } from "./cart";
+
+export interface OrderItem {
+  product_id: string;
+  sku: string;
+  product_name: string;
+  unit: string | null;
+  hsn_code: string | null;
+  unit_price: string;
+  quantity: number;
+  gst_rate: string;
+  line_subtotal: string;
+  line_gst: string;
+  line_total: string;
+}
+
+export interface OrderOut {
+  id: string;
+  order_no: string;
+  status: string;
+  payment_method: string;
+  payment_status: string;
+  subtotal: string;
+  gst_total: string;
+  total: string;
+  delivery_address: string;
+  notes: string | null;
+  buyer_state_code: string | null;
+  item_count: number;
+  placed_at: string;
+  confirmed_at: string | null;
+  packed_at: string | null;
+  dispatched_at: string | null;
+  delivered_at: string | null;
+  cancelled_at: string | null;
+  can_cancel: boolean;
+  items: OrderItem[];
+}
+
+/** One row of "My orders" (GET /orders). */
+export interface OrderSummary {
+  id: string;
+  order_no: string;
+  status: string;
+  payment_status: string;
+  total: string;
+  item_count: number;
+  placed_at: string;
+}
+
+export interface OrderPage {
+  items: OrderSummary[];
+  page: number;
+  page_size: number;
+  total: number;
+}
+
+export const ORDERS_PAGE_SIZE = 20;
+
+export const ordersKey = ["orders"] as const;
+export const ordersListKey = ["orders", "list"] as const;
+export const orderKey = (id: string) => ["orders", id] as const;
+
+export const EMPTY_CART: CartOut = {
+  lines: [],
+  item_count: 0,
+  subtotal: "0.00",
+  gst_total: "0.00",
+  total: "0.00",
+  has_issues: false,
+};
+
+export interface PlaceOrderInput {
+  deliveryAddress: string;
+  notes: string;
+  /** Created once when Checkout opens and reused for every retry of the same order. */
+  idempotencyKey: string;
+}
+
+/** POST /orders. On success the cart cache is emptied (the server emptied the cart) and the order is cached. */
+export function usePlaceOrder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ deliveryAddress, notes, idempotencyKey }: PlaceOrderInput) =>
+      apiJson<OrderOut>("/orders", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
+        body: JSON.stringify({
+          delivery_address: deliveryAddress.trim(),
+          notes: notes.trim() === "" ? null : notes.trim(),
+        }),
+      }),
+    onSuccess: (order) => {
+      queryClient.setQueryData(cartKey, EMPTY_CART);
+      void queryClient.invalidateQueries({ queryKey: ordersKey });
+      // After the invalidation, so the cached order is fresh and the next screen does not refetch it.
+      queryClient.setQueryData(orderKey(order.id), order);
+    },
+  });
+}
+
+/** Order ids are UUIDs. */
+const ORDER_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * True when `id` can be an order id. Anything else (an odd deep link or notification) is "not found"
+ * without asking the server, which would answer 422 rather than 404 for it (IN-07).
+ */
+export function isOrderId(id: string | undefined): id is string {
+  return typeof id === "string" && ORDER_ID_RE.test(id);
+}
+
+export function useOrder(id: string | undefined) {
+  return useQuery({
+    queryKey: orderKey(id ?? ""),
+    queryFn: () => apiJson<OrderOut>(`/orders/${encodeURIComponent(id ?? "")}`),
+    enabled: Boolean(id),
+    // A 404 (unknown id, or another member's order) is the answer; asking again changes nothing.
+    retry: (failures, error) => !(error instanceof ApiError && error.status === 404) && failures < 1,
+  });
+}
+
+/** GET /orders, newest first, 20 per page (ORD-02). */
+export function useOrders() {
+  return useInfiniteQuery({
+    queryKey: ordersListKey,
+    initialPageParam: 1,
+    queryFn: ({ pageParam }) => apiJson<OrderPage>(`/orders?page=${pageParam}&page_size=${ORDERS_PAGE_SIZE}`),
+    getNextPageParam: (last) => (last.page * last.page_size < last.total ? last.page + 1 : undefined),
+  });
+}
+
+/** POST /orders/{id}/cancel (ORD-03). The server allows it only while the order is placed (409 after that). */
+export function useCancelOrder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => apiJson<OrderOut>(`/orders/${encodeURIComponent(id)}/cancel`, { method: "POST" }),
+    onSuccess: (order) => {
+      void queryClient.invalidateQueries({ queryKey: ordersKey });
+      // After the invalidation, so the screen shows the cancelled order without a second request.
+      queryClient.setQueryData(orderKey(order.id), order);
+    },
+  });
+}
+
+export type ReorderSkipReason = "unavailable" | "out_of_stock" | "quantity_rules_changed" | "insufficient_stock";
+
+export interface ReorderSkipped {
+  product_id: string;
+  name: string;
+  reason: ReorderSkipReason;
+}
+
+export interface ReorderOut {
+  added: number;
+  skipped: ReorderSkipped[];
+  cart: CartOut;
+}
+
+/** Items a reorder could not copy, kept until the member hides the notice on the Cart. */
+export const reorderNoticeKey = ["reorder-notice"] as const;
+
+const SKIP_COPY: Record<ReorderSkipReason, string> = {
+  unavailable: "no longer sold",
+  out_of_stock: "out of stock",
+  quantity_rules_changed: "quantity rules changed",
+  insufficient_stock: "not enough stock",
+};
+
+/** "Not added: Mango Juice (no longer sold), Basmati Rice (out of stock)." */
+export function reorderNoticeText(skipped: ReorderSkipped[]): string {
+  const parts = skipped.map((item) => `${item.name} (${SKIP_COPY[item.reason] ?? "not available"})`);
+  return `Not added: ${parts.join(", ")}.`;
+}
+
+/**
+ * POST /cart/reorder/{id} (ORD-04). Only the order id is sent: the server copies product ids and
+ * quantities and prices everything itself (T-03-79). The answer's cart replaces the cart cache and the
+ * skipped list is kept for the Cart's notice.
+ */
+export function useReorder() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (orderId: string) =>
+      apiJson<ReorderOut>(`/cart/reorder/${encodeURIComponent(orderId)}`, { method: "POST" }),
+    onSuccess: (result) => {
+      queryClient.setQueryData(cartKey, result.cart);
+      queryClient.setQueryData(reorderNoticeKey, result.skipped);
+    },
+  });
+}
+
+/** The skipped items of the last reorder, and a way to hide them. Held in memory only. */
+export function useReorderNotice() {
+  const queryClient = useQueryClient();
+  const { data } = useQuery<ReorderSkipped[]>({
+    queryKey: reorderNoticeKey,
+    queryFn: () => Promise.resolve([]),
+    enabled: false,
+    staleTime: Infinity,
+    gcTime: Infinity,
+  });
+  return {
+    skipped: data ?? [],
+    hide: () => queryClient.setQueryData(reorderNoticeKey, [] as ReorderSkipped[]),
+  };
+}

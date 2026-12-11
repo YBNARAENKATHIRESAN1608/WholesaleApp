@@ -1,0 +1,143 @@
+// My orders (UI-SPEC A13): the member's own orders, newest first, 20 per page with pull to refresh
+// and infinite scroll. Every row is the saved order; tapping it opens the detail (ORD-02).
+import { useRouter } from "expo-router";
+import { useCallback, useMemo } from "react";
+import { ActivityIndicator, FlatList, Pressable, useWindowDimensions, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { useOrders, type OrderSummary } from "../../../src/api/orders";
+import { StatusChip } from "../../../src/components/status";
+import { Button, EmptyState, ErrorState, ScreenHeader, Skeleton, Text } from "../../../src/components/ui";
+import { formatDate, formatMoney, plural } from "../../../src/lib/format";
+import { colors, radius, shadow, space } from "../../../src/theme/tokens";
+
+/** From this font scale the card stacks its parts so "ORD/26-27/00001" is never squeezed or clipped. */
+const STACK_FROM_FONT_SCALE = 1.15;
+
+function OrderCard({ order, stacked, onOpen }: { order: OrderSummary; stacked: boolean; onOpen: (order: OrderSummary) => void }) {
+  const itemsAndDate = `${formatDate(order.placed_at)} · ${plural(order.item_count, "item")}`;
+  const who = (
+    <View style={{ flexShrink: 1, gap: space.xs }}>
+      <Text role="bodyStrong">{order.order_no}</Text>
+      <Text role="small" muted>
+        {itemsAndDate}
+      </Text>
+    </View>
+  );
+  const money = (
+    <View style={{ alignItems: stacked ? "flex-start" : "flex-end", gap: space.xs, flexShrink: 0 }}>
+      <Text role="bodyStrong" style={{ fontVariant: ["tabular-nums"] }}>
+        {formatMoney(order.total)}
+      </Text>
+      <StatusChip status={order.status} />
+    </View>
+  );
+  return (
+    <Pressable
+      testID="order-card"
+      accessibilityRole="button"
+      accessibilityLabel={`Order ${order.order_no}, ${itemsAndDate}, total ${formatMoney(order.total)}`}
+      onPress={() => onOpen(order)}
+      android_ripple={{ color: colors.hairline }}
+      style={({ pressed }) => [
+        {
+          minHeight: 72,
+          borderRadius: radius.lg,
+          backgroundColor: colors.card,
+          padding: space.md,
+          opacity: pressed ? 0.85 : 1,
+        },
+        shadow.card,
+      ]}
+    >
+      {stacked ? (
+        <View style={{ gap: space.sm }}>
+          {who}
+          {money}
+        </View>
+      ) : (
+        <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: space.md }}>
+          {who}
+          {money}
+        </View>
+      )}
+    </Pressable>
+  );
+}
+
+export default function OrdersScreen() {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { fontScale } = useWindowDimensions();
+  const stacked = fontScale >= STACK_FROM_FONT_SCALE;
+  const query = useOrders();
+
+  const items = useMemo(() => query.data?.pages.flatMap((page) => page.items) ?? [], [query.data]);
+  const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
+
+  const open = useCallback((order: OrderSummary) => router.push(`/order/${order.id}`), [router]);
+
+  const loadMore = useCallback(() => {
+    if (hasNextPage && !isFetchingNextPage && !isFetchNextPageError) void fetchNextPage();
+  }, [hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage]);
+
+  // A pull to refresh or a background refetch keeps the rows on screen, dimmed to 60%.
+  const refreshing = query.isRefetching && !isFetchingNextPage;
+
+  let body;
+  if (query.isPending) {
+    body = (
+      <View style={{ padding: space.md }}>
+        <Skeleton rows={5} />
+      </View>
+    );
+  } else if (!query.data) {
+    body = <ErrorState things="your orders" onRetry={() => void query.refetch()} />;
+  } else if (items.length === 0) {
+    body = (
+      <EmptyState
+        icon="receipt-outline"
+        title="No orders yet"
+        body="Your orders will appear here after you place one."
+        action={<Button label="Browse products" onPress={() => router.push("/products")} />}
+      />
+    );
+  } else {
+    body = (
+      <View style={{ flex: 1, opacity: refreshing ? 0.6 : 1 }} testID="order-list">
+        <FlatList
+          data={items}
+          keyExtractor={(order) => order.id}
+          refreshing={query.isRefetching && !isFetchingNextPage}
+          onRefresh={() => void query.refetch()}
+          onEndReached={loadMore}
+          onEndReachedThreshold={0.5}
+          contentContainerStyle={{ paddingHorizontal: space.md, paddingTop: space.xs, paddingBottom: space.lg }}
+          ItemSeparatorComponent={() => <View style={{ height: space.md }} />}
+          renderItem={({ item }) => <OrderCard order={item} stacked={stacked} onOpen={open} />}
+          ListFooterComponent={
+            isFetchingNextPage ? (
+              <View style={{ paddingVertical: space.md, alignItems: "center" }}>
+                <ActivityIndicator color={colors.accent} accessibilityLabel="Loading more orders" />
+              </View>
+            ) : isFetchNextPageError ? (
+              <View style={{ paddingVertical: space.md, alignItems: "center", gap: space.sm }}>
+                <Text role="body" muted style={{ textAlign: "center" }}>
+                  We could not load more orders.
+                </Text>
+                <Button label="Load more orders" variant="secondary" onPress={() => void fetchNextPage()} />
+              </View>
+            ) : null
+          }
+        />
+      </View>
+    );
+  }
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.cream, paddingTop: insets.top }}>
+      <ScreenHeader title="My orders" />
+      {body}
+    </View>
+  );
+}

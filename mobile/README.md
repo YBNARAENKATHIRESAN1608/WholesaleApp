@@ -1,0 +1,145 @@
+# Member app
+
+The phone app the shops use to browse the catalogue, build a cart, place orders and follow them.
+It talks to the API (FastAPI) and signs in through Supabase. Run every command below from the
+project folder (`D:\WholesaleApp`), in PowerShell.
+
+The app holds no secrets. It only knows three public values: the Supabase address, the Supabase
+public key and the API address. They live in `mobile/.env.local`, which stays on your computer and is
+never committed.
+
+## Run it on your phone with Expo Go
+
+Your phone and your computer must be on the same Wi-Fi network. A guest network that keeps devices
+apart from each other will not work.
+
+1. Start the API so that the phone can reach it (leave this window open):
+
+   ```powershell
+   backend\.venv\Scripts\python -m uvicorn app.main:create_app --factory --app-dir backend --host 0.0.0.0 --port 8000
+   ```
+
+2. One time only (and again whenever the computer gets a new Wi-Fi address): write the app's settings
+   file. It copies only the three public values and never shows them.
+
+   ```powershell
+   backend\.venv\Scripts\python backend\scripts\write_mobile_env.py
+   ```
+
+   It should print `Wrote mobile/.env.local (3 values, not shown)`. If it prints `REFUSED`, nothing
+   was written; read the reason and ask for help. If the computer has a VPN or several network
+   adapters and the address it picked is wrong, give the address yourself, for example
+   `--api-url http://192.168.1.20:8000`.
+
+3. Let Windows allow the connections. The first time the API and the app start, Windows Firewall asks
+   whether to allow them. Choose "Allow access" and tick **Private networks**. If the question never
+   appeared or you closed it, open PowerShell as administrator and run these two lines once:
+
+   ```powershell
+   netsh advfirewall firewall add rule name="Wholesale API 8000" dir=in action=allow protocol=TCP localport=8000 profile=private
+   netsh advfirewall firewall add rule name="Wholesale Expo 8081" dir=in action=allow protocol=TCP localport=8081 profile=private
+   ```
+
+   Your Wi-Fi network must be set to "Private" in Windows (Settings, Network and internet, Wi-Fi,
+   your network, Network profile type).
+
+4. Check that the phone can see the API. In the phone's browser open
+   `http://<your-computer-ip>:8000/health`. It must show a short "ok" answer. Find the computer's
+   address with `ipconfig` (the "IPv4 Address" of the Wi-Fi adapter). If this page does not open, the
+   app will not work either; fix the firewall or the network first.
+
+5. In a second PowerShell window, start the app server:
+
+   ```powershell
+   npm --prefix mobile start
+   ```
+
+6. On the phone, open Expo Go and scan the QR code. Expo Go must show **SDK 57**; the project uses
+   SDK 57, and a different Expo Go version says "incompatible". If Expo Go asks you to sign in, make a
+   free Expo account and sign in with it on the phone and on the computer.
+
+7. Sign in with a member username and password. The first time, the app asks for a new password.
+
+## What does not work in Expo Go
+
+- **Push notifications.** Android Expo Go cannot receive them, so the app does not even ask. Nothing
+  looks broken; there is simply no push. Push needs the development build (see "Owner actions").
+- **E-mail** is sent by the API, not by the phone. It works once the e-mail settings are filled in
+  (see "Owner actions").
+- **Online payment** is a placeholder in this version. It arrives in the next phase.
+
+## Owner actions
+
+These are things only you can do (accounts and keys). Nothing here is needed to try the app.
+
+1. **E-mail for new-order alerts and account acceptances.** Pick a sender (a Gmail app password or a
+   free Brevo SMTP key). Put the `SMTP_*` values into `backend/.env` yourself (never paste them into
+   a chat or a file that is committed). Set the alert e-mail in Admin, Settings. Then check it:
+
+   ```powershell
+   backend\.venv\Scripts\python backend\scripts\send_test_email.py --to <your address>
+   ```
+
+   Until then e-mail is silently skipped and the Requests screen says "E-mail is not set up yet".
+
+2. **Push notifications (development build).** You need a free Expo account, a Firebase project key
+   for Android push (uploaded to Expo), and then:
+
+   ```powershell
+   npx eas-cli@27.11.0 login
+   cd mobile
+   npx eas-cli@27.11.0 init
+   npx eas-cli@27.11.0 build --profile development --platform android
+   ```
+
+   `init` adds the project id to the app. Install the APK the build produces on your phone. This
+   development build is also needed for online payment later. The version 27.11.0 is the approved
+   one; it is run only through `npx` and is never added to the project.
+
+3. **Confirm the placeholders.** The app name is "Wholesale" and the Android package id is
+   `com.wholesaleapp.member`. Both can still change until the first store upload. Please also confirm
+   the real name and logo when you have them.
+
+## How the app differs from prototype v5
+
+Small changes, on purpose:
+
+1. Buttons, the cart bar and the grey text use slightly darker colours, and the Delivered and
+   Cancelled chips are a little darker, because the v5 colours are too faint to read in sunlight. The
+   orange gradient, the logo and the cream background are unchanged.
+2. The tab "Categories" is called "Browse" so that five tab names fit on a small phone.
+3. All text is at least 14px (v5 used 10.5 to 12.5px).
+4. There is no favourites heart, no bell, no demo-login box and no "Pay later on credit" yet. Credit
+   arrives in the next phase.
+5. The "Delivering to" caption is not drawn on the header, because small white text on the orange
+   gradient cannot be made readable.
+6. The payment screen says "Online payment will be enabled soon" (a placeholder until Razorpay).
+
+## Checks
+
+Run these before saying a change is done. Each one must finish without an error.
+
+```powershell
+npm --prefix mobile run typecheck
+npm --prefix mobile run lint
+npm --prefix mobile run test
+npm --prefix mobile run bundle
+npm --prefix mobile run check:secrets
+npm --prefix mobile run check:approved
+npm --prefix mobile run doctor:deps
+```
+
+- `check:secrets` looks inside the exported app (`mobile/dist`, so run `bundle` first) for anything
+  that belongs to a server secret. It must print `no secrets found`.
+- `check:approved` confirms that only the approved packages are installed. It must print
+  `approved: ok`.
+
+## Adding a package
+
+Do not add any npm package without the owner's approval first. Approved packages are listed in
+`.planning/phases/03-member-app-cart-checkout-orders/03-APPROVALS.md`. Installs use exact versions and
+skip install scripts (`mobile/.npmrc`).
+
+---
+
+Last checked: 2026-12-10, all checks passed. Still to do by the owner: run `write_mobile_env.py` once (step 2 above).

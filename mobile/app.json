@@ -1,0 +1,28 @@
+{
+  "expo": {
+    "name": "Wholesale",
+    "slug": "wholesale",
+    "scheme": "wholesale",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "splash": {
+      "backgroundColor": "#fbf5ef"
+    },
+    "android": {
+      "package": "com.wholesaleapp.member"
+    },
+    "ios": {
+      "bundleIdentifier": "com.wholesaleapp.member"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-notifications",
+        {
+          "color": "#f26a1b"
+        }
+      ]
+    ]
+  }
+}

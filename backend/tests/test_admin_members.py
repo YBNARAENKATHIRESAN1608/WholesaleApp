@@ -15,7 +15,8 @@ from sqlalchemy import select
 from app.core.db import get_db
 from app.core.errors import ApiError
 from app.models import Profile
-from app.models.engagement import AuditLog
+from app.models.engagement import AuditLog, DeviceToken
+from app.models.profile import AccountRequest
 from app.routers.admin_members import MemberUpdateIn
 from app.services import accounts, audit
 from app.services.auth_admin import AuthAdminError, member_email
@@ -35,7 +36,7 @@ MEMBER = {
     "phone": "98765 43210",
     "address": "5 Main Street, Madurai",
     "state_code": "33",
-    "gstin": "33ABCDE1234F1Z5",
+    "gstin": "33ABCDE1234F1Z7",
 }
 
 
@@ -105,6 +106,107 @@ def test_repeated_username_is_409_and_creates_no_second_auth_user(
     users = json.loads(local_auth_admin._path.read_text(encoding="utf-8"))["users"]
     emails = [u["email"] for u in users.values() if u["email"] == "lakshmi.stores@members.invalid"]
     assert len(emails) == 1
+
+
+def _gstin_messages(response) -> list[str]:
+    return [
+        error["msg"].removeprefix("Value error, ")
+        for error in response.json()["detail"]
+        if error["loc"][-1] == "gstin"
+    ]
+
+
+def test_create_with_a_wrong_gstin_check_letter_is_refused_with_the_message(
+    db_client, admin_headers
+):
+    response = _create(db_client, admin_headers, gstin="33ABCDE1234F1Z5")
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"
+    assert _gstin_messages(response) == [accounts.GSTIN_CHECK_MESSAGE]
+
+
+def test_update_with_a_wrong_gstin_check_letter_is_refused_with_the_message(
+    db_client, admin_headers, member_login
+):
+    member, _ = member_login
+    response = db_client.patch(
+        f"/admin/members/{member.id}",
+        headers=admin_headers,
+        json={"state_code": "33", "gstin": "33ABCDE1234F1Z5"},
+    )
+    assert response.status_code == 422
+    assert _gstin_messages(response) == [accounts.GSTIN_CHECK_MESSAGE]
+
+
+OLD_BAD_GSTIN = "33ABCDE1234F1Z5"  # saved before the check-digit rule (the right letter is 7)
+
+
+def _member_with_an_old_bad_gstin(make_member, db_session) -> Profile:
+    member = make_member(username="older.member")
+    member.gstin = OLD_BAD_GSTIN
+    member.state_code = "33"
+    db_session.flush()
+    return member
+
+
+def test_a_member_with_an_old_bad_gstin_can_still_be_edited(
+    db_client, admin_headers, make_member, db_session
+):
+    member = _member_with_an_old_bad_gstin(make_member, db_session)
+    # The edit form sends every field, the unchanged GSTIN included (IN-10).
+    response = db_client.patch(
+        f"/admin/members/{member.id}",
+        headers=admin_headers,
+        json={"phone": "9876500000", "state_code": "33", "gstin": OLD_BAD_GSTIN.lower()},
+    )
+    assert response.status_code == 200, response.json()
+    assert response.json()["phone"] == "9876500000"
+    assert response.json()["gstin"] == OLD_BAD_GSTIN
+
+
+def test_an_edit_that_leaves_out_the_gstin_does_not_check_the_stored_one(
+    db_client, admin_headers, make_member, db_session
+):
+    member = _member_with_an_old_bad_gstin(make_member, db_session)
+    response = db_client.patch(
+        f"/admin/members/{member.id}", headers=admin_headers, json={"phone": "9876500001"}
+    )
+    assert response.status_code == 200, response.json()
+
+
+def test_changing_an_old_bad_gstin_to_another_bad_one_is_refused_on_the_field(
+    db_client, admin_headers, make_member, db_session
+):
+    member = _member_with_an_old_bad_gstin(make_member, db_session)
+    response = db_client.patch(
+        f"/admin/members/{member.id}", headers=admin_headers, json={"gstin": "33ABCDE1234F1Z6"}
+    )
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"
+    assert _gstin_messages(response) == [accounts.GSTIN_CHECK_MESSAGE]
+
+
+def test_a_state_change_still_checks_the_stored_gstins_state_digits(
+    db_client, admin_headers, make_member, db_session
+):
+    member = _member_with_an_old_bad_gstin(make_member, db_session)
+    response = db_client.patch(
+        f"/admin/members/{member.id}", headers=admin_headers, json={"state_code": "29"}
+    )
+    assert response.status_code == 422
+    assert _gstin_messages(response) == [
+        "The first two digits of the GSTIN must match the state code"
+    ]
+
+
+def test_only_the_right_last_character_of_a_gstin_is_accepted():
+    valid = "33ABCDE1234F1Z7"
+    assert accounts.normalise_gstin(valid, "33") == valid
+    for char in "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+        if char == valid[-1]:
+            continue
+        with pytest.raises(ValueError, match="does not look right"):
+            accounts.normalise_gstin(valid[:-1] + char, "33")
 
 
 @pytest.mark.parametrize(
@@ -599,7 +701,7 @@ def test_patch_edits_details_and_audits_the_changed_fields(
             "business_name": "  New Traders ",
             "phone": "+91 99887-76655",
             "state_code": "29",
-            "gstin": "29ABCDE1234F1Z5",
+            "gstin": "29ABCDE1234F1ZW",
             "expected_updated_at": current["updated_at"],
         },
     )
@@ -664,3 +766,179 @@ def test_promoting_a_member_to_admin(db_client, admin_headers, member_login, mak
     assert response.json()["role"] == "admin"
     promoted = {"Authorization": f"Bearer {token}"}
     assert db_client.get("/admin/members", headers=promoted).status_code == 200
+
+
+# ---- pending account requests stay on the Requests screen (Pitfall 8, D-13) ------------------
+
+REQUEST_PASSWORD = "Chosen-Passw0rd!"  # noqa: S105
+
+
+def _submit_request(client, username: str = "waiting.shop") -> str:
+    body = {
+        "business_name": "Waiting Shop",
+        "contact_name": "Wati",
+        "phone": "9876543210",
+        "email": "wati@gmail.com",
+        "gstin": "33ABCDE1234F1Z7",
+        "gst_registered": True,
+        "address_line1": "9 Lane Road",
+        "area": "Mylapore",
+        "city": "Chennai",
+        "district": "Chennai",
+        "pincode": "600004",
+        "privacy_accepted": True,
+        "state_code": "33",
+        "username": username,
+        "password": REQUEST_PASSWORD,
+        "website": "",
+    }
+    assert client.post("/account-requests", json=body).status_code == 201
+    return username
+
+
+def _pending_profile(db_session, username: str = "waiting.shop") -> Profile:
+    return db_session.scalars(select(Profile).where(Profile.username == username)).one()
+
+
+def test_a_pending_profile_is_not_on_the_members_list_or_readable(
+    spy_client, admin_headers, make_member, db_session
+):
+    visible = make_member(username="real.member")
+    _submit_request(spy_client)
+    waiting = _pending_profile(db_session)
+
+    listed = spy_client.get("/admin/members?is_active=false", headers=admin_headers)
+    assert listed.status_code == 200
+    assert listed.json()["total"] == 0
+    everyone = spy_client.get("/admin/members", headers=admin_headers).json()
+    assert str(waiting.id) not in [item["id"] for item in everyone["items"]]
+    assert str(visible.id) in [item["id"] for item in everyone["items"]]
+    searched = spy_client.get("/admin/members?q=waiting", headers=admin_headers).json()
+    assert searched["total"] == 0
+
+    assert spy_client.get(f"/admin/members/{waiting.id}", headers=admin_headers).status_code == 404
+
+
+def test_every_member_mutation_on_a_pending_profile_is_409_and_calls_nothing(
+    spy_client, spy, admin_headers, db_session
+):
+    _submit_request(spy_client)
+    waiting = _pending_profile(db_session)
+    calls_before = list(spy.calls)
+
+    responses = [
+        spy_client.post(f"/admin/members/{waiting.id}/activate", headers=admin_headers),
+        spy_client.patch(
+            f"/admin/members/{waiting.id}", headers=admin_headers, json={"business_name": "X"}
+        ),
+        spy_client.post(f"/admin/members/{waiting.id}/reset-password", headers=admin_headers),
+        spy_client.post(f"/admin/members/{waiting.id}/deactivate", headers=admin_headers),
+    ]
+
+    for response in responses:
+        assert response.status_code == 409, response.text
+        assert response.json()["code"] == "pending_request"
+    assert spy.calls == calls_before  # no Supabase call was made
+    db_session.refresh(waiting)
+    assert waiting.is_active is False
+    assert waiting.business_name == "Waiting Shop"
+    assert waiting.must_change_password is False
+    assert _audit(db_session, "member.activate") == []
+
+
+def test_after_acceptance_the_member_appears_and_can_be_deactivated(
+    spy_client, admin_headers, db_session
+):
+    _submit_request(spy_client)
+    waiting = _pending_profile(db_session)
+    request_id = db_session.scalars(select(AccountRequest.id)).one()
+    assert spy_client.post(
+        f"/admin/account-requests/{request_id}/approve", headers=admin_headers
+    ).status_code == 200
+
+    detail = spy_client.get(f"/admin/members/{waiting.id}", headers=admin_headers)
+    assert detail.status_code == 200
+    assert detail.json()["is_active"] is True
+    listed = spy_client.get("/admin/members?q=waiting", headers=admin_headers).json()
+    assert listed["total"] == 1
+    off = spy_client.post(f"/admin/members/{waiting.id}/deactivate", headers=admin_headers)
+    assert off.status_code == 200
+    assert off.json()["member"]["is_active"] is False
+
+
+def test_a_rejected_request_leaves_no_profile_to_show(spy_client, admin_headers, db_session):
+    _submit_request(spy_client)
+    waiting = _pending_profile(db_session)
+    request_id = db_session.scalars(select(AccountRequest.id)).one()
+    assert spy_client.post(
+        f"/admin/account-requests/{request_id}/reject",
+        headers=admin_headers,
+        json={"reason": None},
+    ).status_code == 200
+
+    assert spy_client.get(f"/admin/members/{waiting.id}", headers=admin_headers).status_code == 404
+
+
+def _token(db_session, member: Profile, token: str, platform: str = "android") -> None:
+    db_session.add(DeviceToken(member_id=member.id, expo_push_token=token, platform=platform))
+    db_session.flush()
+
+
+def test_deactivating_a_member_deletes_their_device_tokens_only(
+    db_client, admin_headers, make_member, db_session
+):
+    leaving = make_member(username="leaving.member")
+    staying = make_member(username="staying.member")
+    _token(db_session, leaving, "ExponentPushToken[leaving-one]")
+    _token(db_session, leaving, "ExponentPushToken[leaving-two]", "ios")
+    _token(db_session, staying, "ExponentPushToken[staying-one]")
+
+    response = db_client.post(f"/admin/members/{leaving.id}/deactivate", headers=admin_headers)
+
+    assert response.status_code == 200
+    remaining = db_session.scalars(select(DeviceToken.expo_push_token)).all()
+    assert sorted(remaining) == ["ExponentPushToken[staying-one]"]
+
+
+def test_a_password_reset_deletes_that_members_device_tokens_only(
+    db_client, admin_headers, member_login, make_member, db_session
+):
+    member, _ = member_login
+    staying = make_member(username="staying.member")
+    _token(db_session, member, "ExponentPushToken[lost-phone-one]")
+    _token(db_session, member, "ExponentPushToken[lost-phone-two]", "ios")
+    _token(db_session, staying, "ExponentPushToken[staying-one]")
+
+    response = db_client.post(f"/admin/members/{member.id}/reset-password", headers=admin_headers)
+
+    assert response.status_code == 200
+    remaining = db_session.scalars(select(DeviceToken.expo_push_token)).all()
+    assert sorted(remaining) == ["ExponentPushToken[staying-one]"]
+
+
+def test_a_reset_whose_password_update_fails_still_deletes_the_tokens(
+    spy_client, spy, admin_headers, member_login, db_session
+):
+    member, _ = member_login
+    _token(db_session, member, "ExponentPushToken[lost-phone-one]")
+    spy.fail["update_password"] = AuthAdminError("x")
+
+    response = spy_client.post(f"/admin/members/{member.id}/reset-password", headers=admin_headers)
+
+    # Fail closed: the flag and the token removal are committed before the password call.
+    assert response.status_code == 502
+    assert db_session.scalars(select(DeviceToken)).all() == []
+
+
+def test_deactivating_twice_keeps_a_token_registered_after_the_first_time(
+    db_client, admin_headers, make_member, db_session
+):
+    member = make_member(username="gone.member")
+    assert db_client.post(
+        f"/admin/members/{member.id}/deactivate", headers=admin_headers
+    ).status_code == 200
+    # An inactive account cannot register a token through the API, so a repeat is a no-op.
+    assert db_client.post(
+        f"/admin/members/{member.id}/deactivate", headers=admin_headers
+    ).status_code == 200
+    assert db_session.scalars(select(DeviceToken)).all() == []

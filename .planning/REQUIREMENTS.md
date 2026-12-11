@@ -9,20 +9,20 @@
 ### Authentication & Accounts
 
 - [x] **AUTH-01**: Admin can create a member account with a username, a temporary password and business details (name, contact, phone, GSTIN, address, state). There is no public sign-up path.
-- [ ] **AUTH-02**: A member can log in with a username and password. The username maps to the Supabase email `username@members.invalid`.
+- [x] **AUTH-02**: A member can log in with a username and password. The username maps to the Supabase email `username@members.invalid`.
 - [x] **AUTH-03**: A member with a temporary password is forced to set a new password (at least 10 characters) before any other API works. After that the temporary password no longer works.
 - [x] **AUTH-04**: Admin can deactivate a member, which blocks login and every API call immediately.
 - [x] **AUTH-05**: Admin can reset a member's password, which sets a new temporary password and forces a change again.
-- [ ] **AUTH-06**: The member app stays signed in between launches. The session is held in secure device storage (Keychain or Keystore).
+- [x] **AUTH-06**: The member app stays signed in between launches. The session is held in secure device storage (Keychain or Keystore).
 - [x] **AUTH-07**: Admin users log into the admin panel with the same login system, and only accounts with the admin role are admitted.
-- [ ] **AUTH-08**: A new retailer can request an account from the member app: business name, contact, phone, e-mail (required), optional GSTIN, address, state, and a username and password they choose. The request grants no access. The person cannot sign in or see any catalogue data until an admin approves. Admins see pending requests on a Requests screen in the admin panel and can accept them, or reject them with an optional reason that the requester sees in the app; a rejected requester may apply again. On acceptance the retailer receives an e-mail and can sign in with the password they chose. The public request endpoint is rate-limited and spam-protected. Admins can still add members directly, and admin or staff accounts can only be created by an admin, never by request.
+- [x] **AUTH-08**: A new retailer can request an account from the member app: business name, contact, phone, e-mail (required), optional GSTIN, address, state, and a username and password they choose. The request grants no access. The person cannot sign in or see any catalogue data until an admin approves. Admins see pending requests on a Requests screen in the admin panel and can accept them, or reject them with an optional reason that the requester sees in the app; a rejected requester may apply again. On acceptance the retailer receives an e-mail and can sign in with the password they chose. The public request endpoint is rate-limited and spam-protected. Admins can still add members directly, and admin or staff accounts can only be created by an admin, never by request.
 
 ### Security
 
 - [x] **SEC-01**: Every API route requires a valid Supabase JWT (signature, expiry, issuer and audience checked) except `GET /health` and the signature-verified Razorpay webhook. This is enforced at the router level, and a test fails if any route is reachable without a token.
 - [x] **SEC-02**: Every `/admin/*` route returns 403 for non-admin users.
-- [ ] **SEC-03**: A member can read or modify only their own cart, orders, payments and invoices. Requests for another member's records return 404.
-- [ ] **SEC-04**: Prices, totals, GST, stock and payment status are always computed on the server. Values sent by the client are ignored.
+- [x] **SEC-03**: A member can read or modify only their own cart, orders, payments and invoices. Requests for another member's records return 404.
+- [x] **SEC-04**: Prices, totals, GST, stock and payment status are always computed on the server. Values sent by the client are ignored.
 - [x] **SEC-05**: Login attempts and the API are rate-limited. `/docs` and `/openapi.json` are disabled in production. Errors never leak internals, and logs never contain passwords or tokens.
 - [ ] **SEC-06**: No secret (Supabase service key, Razorpay secret, DB password) appears in the mobile or admin bundles. Secrets live only in the server environment.
 - [ ] **SEC-07**: The Android release build has cleartext traffic disabled, app backup disabled, and is not debuggable.
@@ -47,24 +47,24 @@
 ### Stock
 
 - [x] **STK-01**: Admin can set each product's stock quantity, and every change is recorded as a stock movement.
-- [ ] **STK-02**: A member sees "out of stock" and cannot add or order more than the available stock.
-- [ ] **STK-03**: Placing an order reserves (decrements) stock atomically under a row lock, so two members can't both buy the last units. Cancelling an order restores the stock.
+- [x] **STK-02**: A member sees "out of stock" and cannot add or order more than the available stock.
+- [x] **STK-03**: Placing an order reserves (decrements) stock atomically under a row lock, so two members can't both buy the last units. Cancelling an order restores the stock.
 
 ### Cart & Checkout
 
-- [ ] **CART-01**: A member can add a product to a server-side cart. The quantity must be at least the MOQ and in multiples of the quantity step.
-- [ ] **CART-02**: A member can change quantities, remove items and clear the cart. The cart survives logout and reinstall.
-- [ ] **CART-03**: The cart and checkout show server-calculated subtotal, GST and total. Example: 24 Premium Tea + 24 Basmati Rice = ₹4,680 + ₹234 GST = ₹4,914.
-- [ ] **CART-04**: At checkout a member confirms the delivery address (pre-filled from the profile, editable per order) and can add notes.
+- [x] **CART-01**: A member can add a product to a server-side cart. The quantity must be at least the MOQ and in multiples of the quantity step.
+- [x] **CART-02**: A member can change quantities, remove items and clear the cart. The cart survives logout and reinstall.
+- [x] **CART-03**: The cart and checkout show server-calculated subtotal, GST and total. Example: 24 Premium Tea + 24 Basmati Rice = ₹4,680 + ₹234 GST = ₹4,914.
+- [x] **CART-04**: At checkout a member confirms the delivery address (pre-filled from the profile, editable per order) and can add notes.
 
 ### Orders
 
-- [ ] **ORD-01**: Placing an order re-validates active status, price, MOQ, step and stock on the server, then stores a snapshot of product names, prices and the address.
-- [ ] **ORD-02**: A member can see their order history and order details with status and payment status.
-- [ ] **ORD-03**: A member can cancel an order while it is still `placed`.
-- [ ] **ORD-04**: A member can reorder: the items of a past order are copied into the cart.
-- [ ] **ORD-05**: Admin can list all orders, filter them by status, member and date, open the details, and export them to CSV.
-- [ ] **ORD-06**: Admin can move an order through `placed → confirmed → packed → dispatched → delivered`, or to `cancelled`. Only valid transitions are allowed.
+- [x] **ORD-01**: Placing an order re-validates active status, price, MOQ, step and stock on the server, then stores a snapshot of product names, prices and the address.
+- [x] **ORD-02**: A member can see their order history and order details with status and payment status.
+- [x] **ORD-03**: A member can cancel an order while it is still `placed`.
+- [x] **ORD-04**: A member can reorder: the items of a past order are copied into the cart.
+- [x] **ORD-05**: Admin can list all orders, filter them by status, member and date, open the details, and export them to CSV.
+- [x] **ORD-06**: Admin can move an order through `placed → confirmed → packed → dispatched → delivered`, or to `cancelled`. Only valid transitions are allowed.
 
 ### Payments
 
@@ -89,8 +89,8 @@
 
 ### Notifications
 
-- [ ] **NTF-01**: A member gets a push notification (through the Expo push service) when their order status changes.
-- [ ] **NTF-02**: The admin gets an email for each new order, and the admin dashboard shows a new-orders counter.
+- [x] **NTF-01**: A member gets a push notification (through the Expo push service) when their order status changes.
+- [x] **NTF-02**: The admin gets an email for each new order, and the admin dashboard shows a new-orders counter.
 
 ### Admin Panel
 
@@ -100,7 +100,7 @@
 
 ### Member App UX
 
-- [ ] **APP-01**: The member app implements all PRD screens:
+- [x] **APP-01**: The member app implements all PRD screens:
   - login
   - change password
   - home
@@ -113,14 +113,14 @@
   - confirmation
   - orders and order detail
   - account
-- [ ] **APP-02**: The visual design follows prototype v5:
+- [x] **APP-02**: The visual design follows prototype v5:
   - orange-red gradient header with a white search bar
   - round category icons
   - product cards with an ADD button
   - floating green cart bar
   - peach product-detail screen
   - cream background
-- [ ] **APP-03**: Quantity steppers respect MOQ and step, and show the line total live.
+- [x] **APP-03**: Quantity steppers respect MOQ and step, and show the line total live.
 
 ### Operations
 
@@ -153,16 +153,16 @@
 | Requirement | Phase | Status |
 |-------------|-------|--------|
 | AUTH-01 | Phase 2 | Complete |
-| AUTH-02 | Phase 3 | Pending |
+| AUTH-02 | Phase 3 | Complete |
 | AUTH-03 | Phase 1 | Complete |
 | AUTH-04 | Phase 2 | Complete |
 | AUTH-05 | Phase 2 | Complete |
-| AUTH-06 | Phase 3 | Pending |
+| AUTH-06 | Phase 3 | Complete |
 | AUTH-07 | Phase 2 | Complete |
 | SEC-01 | Phase 1 | Complete |
 | SEC-02 | Phase 1 | Complete |
-| SEC-03 | Phase 3 | Pending |
-| SEC-04 | Phase 3 | Pending |
+| SEC-03 | Phase 3 | Complete |
+| SEC-04 | Phase 3 | Complete |
 | SEC-05 | Phase 1 | Complete |
 | SEC-06 | Phase 5 | Pending |
 | SEC-07 | Phase 5 | Pending |
@@ -175,19 +175,19 @@
 | CAT-06 | Phase 2 | Complete |
 | CAT-07 | Phase 2 | Complete |
 | STK-01 | Phase 2 | Complete |
-| STK-02 | Phase 3 | Pending |
-| STK-03 | Phase 3 | Pending |
-| CART-01 | Phase 3 | Pending |
-| CART-02 | Phase 3 | Pending |
-| CART-03 | Phase 3 | Pending |
-| CART-04 | Phase 3 | Pending |
-| AUTH-08 | Phase 3 | Pending |
-| ORD-01 | Phase 3 | Pending |
-| ORD-02 | Phase 3 | Pending |
-| ORD-03 | Phase 3 | Pending |
-| ORD-04 | Phase 3 | Pending |
-| ORD-05 | Phase 3 | Pending |
-| ORD-06 | Phase 3 | Pending |
+| STK-02 | Phase 3 | Complete |
+| STK-03 | Phase 3 | Complete |
+| CART-01 | Phase 3 | Complete |
+| CART-02 | Phase 3 | Complete |
+| CART-03 | Phase 3 | Complete |
+| CART-04 | Phase 3 | Complete |
+| AUTH-08 | Phase 3 | Complete |
+| ORD-01 | Phase 3 | Complete |
+| ORD-02 | Phase 3 | Complete |
+| ORD-03 | Phase 3 | Complete |
+| ORD-04 | Phase 3 | Complete |
+| ORD-05 | Phase 3 | Complete |
+| ORD-06 | Phase 3 | Complete |
 | PAY-01 | Phase 4 | Pending |
 | PAY-02 | Phase 4 | Pending |
 | PAY-03 | Phase 4 | Pending |
@@ -200,14 +200,14 @@
 | PRM-01 | Phase 4 | Pending |
 | PRM-02 | Phase 4 | Pending |
 | PRM-03 | Phase 4 | Pending |
-| NTF-01 | Phase 3 | Pending |
-| NTF-02 | Phase 3 | Pending |
+| NTF-01 | Phase 3 | Complete |
+| NTF-02 | Phase 3 | Complete |
 | ADM-01 | Phase 4 | Pending |
 | ADM-02 | Phase 2 | Complete |
 | ADM-03 | Phase 4 | Pending |
-| APP-01 | Phase 3 | Pending |
-| APP-02 | Phase 3 | Pending |
-| APP-03 | Phase 3 | Pending |
+| APP-01 | Phase 3 | Complete |
+| APP-02 | Phase 3 | Complete |
+| APP-03 | Phase 3 | Complete |
 | OPS-01 | Phase 5 | Pending |
 | OPS-02 | Phase 5 | Pending |
 | OPS-03 | Phase 5 | Pending |

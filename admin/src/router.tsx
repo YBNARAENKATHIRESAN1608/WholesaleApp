@@ -8,6 +8,10 @@ import { CategoriesPage } from "./pages/categories/CategoriesPage";
 import { ImportExportPage } from "./pages/import-export/ImportExportPage";
 import { MemberFormPage } from "./pages/members/MemberFormPage";
 import { MembersListPage } from "./pages/members/MembersListPage";
+import { OrderDetailPage } from "./pages/orders/OrderDetailPage";
+import { OrdersListPage } from "./pages/orders/OrdersListPage";
+import { RequestDetailPage } from "./pages/requests/RequestDetailPage";
+import { RequestsListPage } from "./pages/requests/RequestsListPage";
 import { ProductFormPage } from "./pages/products/ProductFormPage";
 import { ProductsListPage } from "./pages/products/ProductsListPage";
 import { SettingsPage } from "./pages/settings/SettingsPage";
@@ -41,6 +45,8 @@ export const routes: RouteObject[] = [
     ),
     children: [
       { index: true, element: <Navigate to="/products" replace /> },
+      { path: "orders", element: <OrdersListPage /> },
+      { path: "orders/:orderId", element: <OrderDetailPage /> },
       { path: "products", element: <ProductsListPage /> },
       { path: "products/new", element: <ProductFormPage /> },
       { path: "products/:productId", element: <ProductFormPage /> },
@@ -48,6 +54,8 @@ export const routes: RouteObject[] = [
       { path: "members", element: <MembersListPage /> },
       { path: "members/new", element: <MemberFormPage /> },
       { path: "members/:memberId", element: <MemberFormPage /> },
+      { path: "requests", element: <RequestsListPage /> },
+      { path: "requests/:requestId", element: <RequestDetailPage /> },
       { path: "import-export", element: <ImportExportPage /> },
       { path: "settings", element: <SettingsPage /> },
       { path: "*", element: <NotFoundPage /> },

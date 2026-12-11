@@ -61,3 +61,10 @@ def require_admin(
     """Admin-only routes. A member is refused as admin_required whatever their password state, so
     a temporary-password member is never sent to the panel's password screen (UAT item 7)."""
     return principal
+
+
+def require_member(principal: Principal = Depends(get_current_user)) -> Principal:
+    """Member-only routes (cart, orders). An admin token is refused: members own their own data."""
+    if principal.role != "member":
+        raise ApiError(403, "Member access required", "member_required")
+    return principal

@@ -19,7 +19,13 @@ import { usePageTitle } from "../../hooks/usePageTitle";
 import { useUnsavedChangesGuard } from "../../hooks/useUnsavedChangesGuard";
 import { ApiError } from "../../lib/api";
 import { applyServerErrors, genericMessage, uppercased } from "../../lib/formErrors";
-import { GSTIN_MESSAGE, GSTIN_PATTERN, GST_STATES } from "../../lib/gstStates";
+import {
+  GSTIN_CHECK_MESSAGE,
+  GSTIN_MESSAGE,
+  GSTIN_PATTERN,
+  GST_STATES,
+  gstinChecksumOk,
+} from "../../lib/gstStates";
 import { normalisePhone } from "../../lib/phone";
 import { sameVersion } from "../../lib/version";
 import { AccountAccessCard, LAST_ADMIN, OWN_ACCOUNT } from "./AccountAccessCard";
@@ -54,9 +60,11 @@ interface SchemaOptions {
   fixedRole?: MemberRole;
   /** Create only: the username is typed. On edit it is read-only. */
   checkUsername: boolean;
+  /** Edit only: the GSTIN as saved. Left unchanged, its check letter is not checked again (IN-10). */
+  storedGstin?: string | null;
 }
 
-function buildSchema({ fixedRole, checkUsername }: SchemaOptions) {
+function buildSchema({ fixedRole, checkUsername, storedGstin }: SchemaOptions) {
   return z
     .object({
       role: z.enum(["member", "admin"]).optional(),
@@ -85,8 +93,10 @@ function buildSchema({ fixedRole, checkUsername }: SchemaOptions) {
       }
       if (member && values.address.trim() === "") fail("address", "Enter address.");
       if (member && values.state_code === "") fail("state_code", "Choose state.");
-      if (values.gstin.trim() !== "" && !GSTIN_PATTERN.test(values.gstin.trim().toUpperCase())) {
-        fail("gstin", GSTIN_MESSAGE);
+      const gstin = values.gstin.trim().toUpperCase();
+      if (gstin !== "") {
+        if (!GSTIN_PATTERN.test(gstin)) fail("gstin", GSTIN_MESSAGE);
+        else if (gstin !== (storedGstin ?? "") && !gstinChecksumOk(gstin)) fail("gstin", GSTIN_CHECK_MESSAGE);
       }
     });
 }
@@ -189,8 +199,8 @@ function MemberForm({ member: existing, onReload }: MemberFormProps) {
 
   const fixedRole = isSelf ? existing.role : undefined;
   const schema = useMemo(
-    () => buildSchema({ fixedRole, checkUsername: !editing }),
-    [fixedRole, editing],
+    () => buildSchema({ fixedRole, checkUsername: !editing, storedGstin: existing?.gstin }),
+    [fixedRole, editing, existing?.gstin],
   );
   const {
     register,
@@ -465,7 +475,7 @@ function MemberForm({ member: existing, onReload }: MemberFormProps) {
             </FormField>
             <FormField
               label="GSTIN"
-              hint="Leave blank if the shop is not GST registered."
+              hint="Leave blank if the shop is not GST registered. Example: 33ABCDE1234F1Z7."
               error={errors.gstin?.message}
             >
               {(control) => (

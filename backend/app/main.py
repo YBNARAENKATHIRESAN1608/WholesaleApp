@@ -11,13 +11,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from slowapi.errors import RateLimitExceeded
 from sqlalchemy.orm import sessionmaker
 
-from app.core.auth import get_current_user, require_admin
+from app.core.auth import get_current_user, require_admin, require_member
 from app.core.config import Settings, get_settings
 from app.core.db import make_engine
 from app.core.errors import UnhandledErrorMiddleware, register_error_handlers
 from app.core.logging import configure_logging
 from app.core.ratelimit import (
     AppWideSlowAPIMiddleware,
+    KeyedRateLimiter,
     MediaRateLimiter,
     PasswordRateLimiter,
     build_limiter,
@@ -25,23 +26,39 @@ from app.core.ratelimit import (
 )
 from app.core.tokens import TokenVerifier, build_token_verifier
 from app.routers import (
+    account_requests,
     admin,
+    admin_account_requests,
     admin_catalogue,
     admin_csv,
     admin_images,
     admin_members,
+    admin_orders,
     admin_settings,
+    cart,
     catalogue,
+    devices,
     health,
+    home,
     me,
     media,
+    orders,
     webhooks,
 )
 from app.services.auth_admin import AuthAdmin, build_auth_admin
+from app.services.notifications import Notifier, build_notifier
 
 # The only routes that answer without a login. A test pins this set; adding to it is a
-# deliberate, reviewed decision.
-PUBLIC_ROUTES = frozenset({("GET", "/health"), ("POST", "/webhooks/razorpay")})
+# deliberate, reviewed decision. The two account-request routes are reviewed public routes (D-13):
+# rate limited, body capped, and they return nothing but a status.
+PUBLIC_ROUTES = frozenset(
+    {
+        ("GET", "/health"),
+        ("POST", "/webhooks/razorpay"),
+        ("POST", "/account-requests"),
+        ("GET", "/account-requests/status"),
+    }
+)
 
 
 def create_app(
@@ -49,6 +66,7 @@ def create_app(
     *,
     token_verifier: TokenVerifier | None = None,
     auth_admin: AuthAdmin | None = None,
+    notifier: Notifier | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
 
@@ -73,17 +91,28 @@ def create_app(
     if settings.DATABASE_URL:
         app.state.engine = make_engine(settings.DATABASE_URL, settings.DB_SCHEMA)
         app.state.sessionmaker = sessionmaker(app.state.engine, expire_on_commit=False)
+    app.state.notifier = notifier or build_notifier(
+        settings, getattr(app.state, "sessionmaker", None)
+    )
 
     register_error_handlers(app)
 
     app.state.limiter = build_limiter(settings)
     app.state.password_limiter = PasswordRateLimiter(settings)
     app.state.media_limiter = MediaRateLimiter(settings)
+    app.state.account_request_limiter = KeyedRateLimiter(
+        settings.RATE_LIMIT_ACCOUNT_REQUEST, settings.RATE_LIMIT_STORAGE_URI
+    )
+    app.state.request_status_limiter = KeyedRateLimiter(
+        settings.RATE_LIMIT_REQUEST_STATUS, settings.RATE_LIMIT_STORAGE_URI
+    )
     app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
 
-    # Public: the liveness probe, and the Razorpay webhook (authenticated by HMAC signature).
+    # Public: the liveness probe, the Razorpay webhook (authenticated by HMAC signature) and the
+    # account requests (D-13: each route depends on its rate limiter). Never under protected.
     app.include_router(health.router)
     app.include_router(webhooks.router)
+    app.include_router(account_requests.router)
 
     # Deny by default, admin side: every /admin router mounts under this parent. require_admin runs
     # the role check before the must-change gate (it still depends on get_current_user), so a
@@ -92,17 +121,23 @@ def create_app(
     admin_only.include_router(admin.router)
     admin_only.include_router(admin_settings.router)
     admin_only.include_router(admin_members.router)
+    admin_only.include_router(admin_account_requests.router)
     # Before admin_catalogue: /admin/products/export.csv must win over /admin/products/{id}.
     admin_only.include_router(admin_csv.router)
     admin_only.include_router(admin_catalogue.router)
     admin_only.include_router(admin_images.router)
+    admin_only.include_router(admin_orders.router)
     app.include_router(admin_only)
 
     # Deny by default: every member router mounts under this parent.
     protected = APIRouter(dependencies=[Depends(get_current_user)])
     protected.include_router(me.router)
+    protected.include_router(devices.router, dependencies=[Depends(require_member)])  # members only
     protected.include_router(catalogue.router)  # member routes: get_current_user only
+    protected.include_router(home.router)  # any signed-in user, like the catalogue
     protected.include_router(media.router)  # any signed-in user; members see visible products only
+    protected.include_router(cart.router, dependencies=[Depends(require_member)])  # members only
+    protected.include_router(orders.router, dependencies=[Depends(require_member)])  # members only
     app.include_router(protected)
 
     # Authenticated, but allowed while a temporary password is still in place.

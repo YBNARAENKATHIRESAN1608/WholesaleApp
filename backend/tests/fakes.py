@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
+from app.services.notifications import AccountApprovedEvent, NewOrderEvent, StatusEvent
 from app.services.profiles import Principal, get_profile_repository
 
 
@@ -113,9 +114,41 @@ class SpyAuthAdmin:
         return [call for call in self.calls if call.startswith(f"{method}:")]
 
 
+class RecordingNotifier:
+    """Stands in for ``Notifier``: records every event and never touches the network.
+
+    ``fail=True`` makes every method raise, to prove a broken notification service is harmless
+    (the real ``Notifier`` catches everything; the routers must not depend on that alone).
+    """
+
+    def __init__(self, *, fail: bool = False, email_configured: bool = False) -> None:
+        self.fail = fail
+        self.email_configured = email_configured
+        self.new_orders: list[NewOrderEvent] = []
+        self.status_changes: list[StatusEvent] = []
+        self.approvals: list[AccountApprovedEvent] = []
+
+    def _maybe_fail(self) -> None:
+        if self.fail:
+            raise RuntimeError("notification service is down")
+
+    def order_placed(self, event: NewOrderEvent) -> None:
+        self._maybe_fail()
+        self.new_orders.append(event)
+
+    def order_status_changed(self, event: StatusEvent) -> None:
+        self._maybe_fail()
+        self.status_changes.append(event)
+
+    def account_approved(self, event: AccountApprovedEvent) -> None:
+        self._maybe_fail()
+        self.approvals.append(event)
+
+
 __all__ = [
     "FakeProfile",
     "InMemoryProfileRepository",
+    "RecordingNotifier",
     "SpyAuthAdmin",
     "add_profile",
     "use_fake_repo",

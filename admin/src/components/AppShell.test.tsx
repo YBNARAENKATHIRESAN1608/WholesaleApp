@@ -1,10 +1,12 @@
-import { act, screen, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { usePageTitle } from "../hooks/usePageTitle";
 import { useConfirm } from "./ConfirmDialog";
+import { COUNTERS_REFETCH_MS, countersKey, countersQueryOptions } from "../lib/counters";
 import {
   adminSession,
+  jsonResponse,
   mockApi,
   renderRoutes,
   resetSupabase,
@@ -63,7 +65,7 @@ const sidebar = () => screen.getByRole("navigation", { name: "Main" }).closest("
 const menuButton = () => screen.getByRole("button", { name: "Open menu" });
 
 describe("office shell (wide)", () => {
-  it("puts the skip link first, lists the five sections in order and marks the current one", async () => {
+  it("puts the skip link first, lists the seven sections in order and marks the current one", async () => {
     await renderShell("/members");
     const user = userEvent.setup();
 
@@ -75,13 +77,15 @@ describe("office shell (wide)", () => {
     const nav = screen.getByRole("navigation", { name: "Main" });
     const links = within(nav).getAllByRole("link");
     expect(links.map((a) => a.textContent)).toEqual([
+      "Orders",
       "Products",
       "Categories",
       "Members",
+      "Requests",
       "Import / Export",
       "Settings",
     ]);
-    expect(links.filter((a) => a.getAttribute("aria-current") === "page")).toEqual([links[2]]);
+    expect(links.filter((a) => a.getAttribute("aria-current") === "page")).toEqual([links[3]]);
     expect(screen.getByText("Wholesale Admin", { selector: ".sidebar-brand span" })).toBeVisible();
   });
 
@@ -153,7 +157,7 @@ describe("office shell (narrow drawer)", () => {
     expect(menuButton()).toHaveAttribute("aria-expanded", "true");
     expect(sidebar()).not.toHaveAttribute("inert");
     expect(screen.getByTestId("scrim")).toBeInTheDocument();
-    expect(within(sidebar()).getByRole("link", { name: "Products" })).toHaveFocus();
+    expect(within(sidebar()).getByRole("link", { name: "Orders" })).toHaveFocus();
   });
 
   it("traps Tab and Shift+Tab inside the drawer", async () => {
@@ -215,5 +219,132 @@ describe("office shell (narrow drawer)", () => {
     expect(menuButton()).toHaveAttribute("aria-expanded", "false");
     expect(screen.queryByTestId("scrim")).not.toBeInTheDocument();
     expect(menuButton()).toHaveFocus();
+  });
+});
+
+describe("new-orders counter", () => {
+  const ordersLink = () => within(screen.getByRole("navigation", { name: "Main" })).getByRole("link", { name: /^Orders/ });
+
+  async function shellWithCounters(count: () => number | "fail") {
+    mockApi({
+      "GET /admin/session": adminSession,
+      "GET /admin/counters": () => {
+        const value = count();
+        return value === "fail"
+          ? jsonResponse(500, { detail: "boom" })
+          : { placed_orders: value, pending_requests: 0 };
+      },
+    });
+    const view = renderRoutes("/members", { extraRoutes });
+    await screen.findByText("Signed in as owner");
+    return view;
+  }
+
+  it("polls every 30 seconds, never in a background tab, and again when the tab is shown", () => {
+    expect(COUNTERS_REFETCH_MS).toBe(30_000);
+    expect(countersKey).toEqual(["counters"]);
+    expect(countersQueryOptions.refetchInterval).toBe(30_000);
+    expect(countersQueryOptions.refetchIntervalInBackground).toBe(false);
+    expect(countersQueryOptions.refetchOnWindowFocus).toBe(true);
+  });
+
+  it("names the link with the count and shows the badge hidden from screen readers", async () => {
+    await shellWithCounters(() => 3);
+
+    await waitFor(() => expect(screen.getByRole("link", { name: "Orders, 3 new" })).toBeInTheDocument());
+    const badge = ordersLink().querySelector(".nav-badge");
+    expect(badge).toHaveTextContent("3");
+    expect(badge).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("shows no badge at 0 and 99+ above 99", async () => {
+    const first = await shellWithCounters(() => 0);
+    await waitFor(() => expect(ordersLink()).toBeInTheDocument());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(ordersLink().querySelector(".nav-badge")).toBeNull();
+    expect(screen.getByRole("link", { name: "Orders" })).toBeInTheDocument();
+    first.unmount();
+
+    await shellWithCounters(() => 150);
+    await waitFor(() => expect(ordersLink().querySelector(".nav-badge")).toHaveTextContent("99+"));
+    expect(screen.getByRole("link", { name: "Orders, 99+ new" })).toBeInTheDocument();
+  });
+
+  it("hides the badge without an error when the counters cannot be read", async () => {
+    await shellWithCounters(() => "fail");
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(ordersLink().querySelector(".nav-badge")).toBeNull();
+    expect(screen.queryByText(/could not|went wrong|Cannot reach|Request failed/i)).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Orders" })).toBeInTheDocument();
+  });
+
+  it("announces new orders only when the count rises", async () => {
+    let count = 3;
+    const { queryClient } = await shellWithCounters(() => count);
+    await screen.findByRole("link", { name: "Orders, 3 new" });
+    // The first reading is not news.
+    expect(screen.queryByText(/new orders? arrived/)).not.toBeInTheDocument();
+
+    count = 4;
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: countersKey });
+    });
+    expect(await screen.findByText("1 new order arrived.")).toBeInTheDocument();
+    expect(screen.getByText("1 new order arrived.").closest("[role='status']")).toHaveAttribute(
+      "aria-live",
+      "polite",
+    );
+
+    count = 2;
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: countersKey });
+    });
+    await screen.findByRole("link", { name: "Orders, 2 new" });
+    expect(screen.queryByText(/new orders? arrived/)).not.toBeInTheDocument();
+
+    count = 5;
+    await act(async () => {
+      await queryClient.invalidateQueries({ queryKey: countersKey });
+    });
+    expect(await screen.findByText("3 new orders arrived.")).toBeInTheDocument();
+  });
+});
+
+describe("new-requests counter", () => {
+  async function shellWithRequests(pending: number) {
+    mockApi({
+      "GET /admin/session": adminSession,
+      "GET /admin/counters": { placed_orders: 0, pending_requests: pending },
+    });
+    renderRoutes("/members", { extraRoutes });
+    await screen.findByText("Signed in as owner");
+  }
+
+  const navLinks = () => within(screen.getByRole("navigation", { name: "Main" })).getAllByRole("link");
+
+  it("puts Requests between Members and Import / Export with the inbox icon", async () => {
+    await shellWithRequests(0);
+    const names = navLinks().map((a) => a.textContent);
+    expect(names.indexOf("Requests")).toBe(names.indexOf("Members") + 1);
+    expect(names.indexOf("Import / Export")).toBe(names.indexOf("Requests") + 1);
+    const link = within(screen.getByRole("navigation", { name: "Main" })).getByRole("link", { name: "Requests" });
+    expect(link).toHaveAttribute("href", "/requests");
+    expect(link.querySelector("svg")).not.toBeNull();
+  });
+
+  it("names the link with the count of waiting requests and hides the number from screen readers", async () => {
+    await shellWithRequests(2);
+    const link = await screen.findByRole("link", { name: "Requests, 2 new" });
+    const badge = link.querySelector(".nav-badge");
+    expect(badge).toHaveTextContent("2");
+    expect(badge).toHaveAttribute("aria-hidden", "true");
+    // The Orders link has nothing waiting here, so it carries no count.
+    expect(screen.getByRole("link", { name: "Orders" })).toBeInTheDocument();
+  });
+
+  it("shows 99+ above 99", async () => {
+    await shellWithRequests(120);
+    expect(await screen.findByRole("link", { name: "Requests, 99+ new" })).toBeInTheDocument();
   });
 });

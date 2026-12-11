@@ -105,9 +105,11 @@ describe("admin sign-in", () => {
 
     const nav = screen.getByRole("navigation", { name: "Main" });
     expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual([
+      "Orders",
       "Products",
       "Categories",
       "Members",
+      "Requests",
       "Import / Export",
       "Settings",
     ]);

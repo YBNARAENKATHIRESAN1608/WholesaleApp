@@ -2,14 +2,22 @@
 
 Usage, from the repo root (PowerShell or Git Bash):
     backend/.venv/Scripts/python backend/scripts/check_supabase.py
+    backend/.venv/Scripts/python backend/scripts/check_supabase.py --allow-pending-upgrade
 
 Prints one line per check, ``PASS <name>`` or ``FAIL <name>: <reason>``, then
 ``ALL CHECKS PASSED`` (exit 0) or exits 1. Reasons hold only status codes, counts and table
 names, never a key, token, password or a URL carrying credentials.
+
+A live schema behind the code's alembic head FAILS (WR-05): the API needs every applied
+revision. ``--allow-pending-upgrade`` is only for the documented step just BEFORE a live
+``alembic upgrade``: it turns "behind head" into an INFO line, and tables that the pending
+revisions create may be missing. The run after the upgrade uses no flag, so a skipped or
+half-done upgrade fails.
 """
 
 from __future__ import annotations
 
+import argparse
 import re
 import secrets
 import sys
@@ -22,6 +30,8 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 import httpx  # noqa: E402
+from alembic.config import Config  # noqa: E402
+from alembic.script import ScriptDirectory  # noqa: E402
 from sqlalchemy import text  # noqa: E402
 from sqlalchemy.pool import NullPool  # noqa: E402
 
@@ -51,6 +61,77 @@ class CheckFailed(Exception):
     """A check failed; the message is safe to print."""
 
 
+def pending_tables(script_dir: ScriptDirectory, live_rev: str | None, head: str) -> tuple[str, ...]:
+    """Tables declared (``NEW_TABLES``) by revisions newer than the live one, up to ``head``.
+
+    Empty when the live schema is at head. A live revision this code does not know (or none at
+    all) is a failure: the check cannot say which tables should exist.
+    """
+    known = {revision.revision for revision in script_dir.walk_revisions()}
+    if live_rev is None or live_rev not in known:
+        raise CheckFailed(f"live revision {live_rev} is not in this code's history")
+    if live_rev == head:
+        return ()
+    pending: list[str] = []
+    for revision in reversed(list(script_dir.iterate_revisions(head, live_rev))):
+        if revision.revision == live_rev:
+            continue
+        pending.extend(getattr(revision.module, "NEW_TABLES", ()))
+    return tuple(pending)
+
+
+def compare_tables(
+    model_tables: set[str],
+    present: set[str],
+    live_rev: str | None,
+    head: str,
+    pending: tuple[str, ...],
+    allow_pending: bool = False,
+) -> tuple[str | None, str | None]:
+    """Judge the live tables against the live revision: ``(fail reason, info line)``.
+
+    A live schema behind head is a failure (WR-05), unless ``allow_pending`` is set for the
+    pre-upgrade run: then it is an INFO line. Either way, only tables that a not-yet-applied
+    revision declares may be missing. At head nothing is exempt.
+    """
+    missing = sorted(set(model_tables) - set(present))
+    unexpected = [name for name in missing if live_rev == head or name not in pending]
+    reasons: list[str] = []
+    info = None
+    if live_rev != head:
+        waiting = f"(tables waiting: {', '.join(pending) or 'none'})"
+        if allow_pending:
+            info = f"live schema at {live_rev}, code head {head}: upgrade pending {waiting}"
+        else:
+            reasons.append(
+                f"live schema at {live_rev}, code head {head}: run the upgrade {waiting}; "
+                "only the documented pre-upgrade check may pass --allow-pending-upgrade"
+            )
+    if unexpected:
+        reasons.append("missing tables: " + ", ".join(unexpected))
+    return ("; ".join(reasons) or None), info
+
+
+def seed_problems(
+    products: int, profiles: dict[str, tuple[str, bool]]
+) -> tuple[str | None, str | None]:
+    """Judge the seed data: ``(fail reason, info line)``.
+
+    ``profiles`` maps username to ``(role, must_change_password)``. ramesh may have set their own
+    password (the phone test does that), so that is an INFO line, not a failure.
+    """
+    if products < 16:
+        return f"only {products} products (expected at least 16)", None
+    ramesh = profiles.get("ramesh")
+    if ramesh is None or ramesh[0] != "member":
+        return "member ramesh is missing or is not a member", None
+    admin = profiles.get("admin")
+    if admin is None or admin[0] != "admin":
+        return "admin profile is missing", None
+    info = "ramesh has set their own password" if ramesh[1] is False else None
+    return None, info
+
+
 def _key_headers(key: str) -> dict[str, str]:
     # Legacy JWT-format keys (eyJ...) go in both headers; new sb_ keys only in apikey.
     headers = {"apikey": key}
@@ -60,8 +141,9 @@ def _key_headers(key: str) -> dict[str, str]:
 
 
 class Checker:
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, *, allow_pending_upgrade: bool = False) -> None:
         self.settings = settings
+        self.allow_pending_upgrade = allow_pending_upgrade
         self.base = (settings.SUPABASE_URL or "").rstrip("/")
         self.client = httpx.Client(timeout=TIMEOUT)
         self.failed = False
@@ -79,6 +161,10 @@ class Checker:
             self._report(name, f"unexpected {type(exc).__name__}")
         else:
             print(f"PASS {name}")
+
+    def info(self, name: str, message: str) -> None:
+        """A note that does not fail the check."""
+        print(f"INFO {name}: {message}")
 
     def _report(self, name: str, reason: str) -> None:
         self.failed = True
@@ -358,14 +444,26 @@ class Checker:
                         text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
                     )
                 }
+                live_rev = conn.execute(text("SELECT version_num FROM alembic_version")).scalar()
                 conn.rollback()
         finally:
             engine.dispose()
         if problems:
             raise CheckFailed(f"{len(problems)} lock-down problems: " + "; ".join(problems[:5]))
-        missing = sorted(set(Base.metadata.tables) - present)
-        if missing:
-            raise CheckFailed("missing tables: " + ", ".join(missing))
+        script_dir = ScriptDirectory.from_config(Config(str(BACKEND_DIR / "alembic.ini")))
+        head = script_dir.get_current_head()
+        fail, info = compare_tables(
+            set(Base.metadata.tables),
+            present,
+            live_rev,
+            head,
+            pending_tables(script_dir, live_rev, head),
+            allow_pending=self.allow_pending_upgrade,
+        )
+        if info:
+            self.info("db_lockdown", info)
+        if fail:
+            raise CheckFailed(fail)
 
     def seed_present(self) -> None:
         if not self.settings.DATABASE_URL:
@@ -383,18 +481,32 @@ class Checker:
                 conn.rollback()
         finally:
             engine.dispose()
-        if products < 16:
-            raise CheckFailed(f"only {products} products (expected at least 16)")
-        ramesh = profiles.get("ramesh")
-        if ramesh is None or ramesh[0] != "member" or ramesh[1] is not True:
-            raise CheckFailed("member ramesh is missing or has already changed the password")
-        admin = profiles.get("admin")
-        if admin is None or admin[0] != "admin":
-            raise CheckFailed("admin profile is missing")
+        fail, info = seed_problems(products, profiles)
+        if info:
+            self.info("seed_present", info)
+        if fail:
+            raise CheckFailed(fail)
 
 
-def main() -> int:
-    checker = Checker(get_settings())
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    # No abbreviations: the gate flag must be typed in full, never switched on by a prefix.
+    parser = argparse.ArgumentParser(
+        description="Live checks of the Supabase project.", allow_abbrev=False
+    )
+    parser.add_argument(
+        "--allow-pending-upgrade",
+        action="store_true",
+        help=(
+            "only for the check just before a live alembic upgrade: a live schema behind the "
+            "code head is reported as INFO instead of FAIL"
+        ),
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    checker = Checker(get_settings(), allow_pending_upgrade=args.allow_pending_upgrade)
     checker.run("config", checker.config)
     checker.run("jwks", checker.jwks)
     checker.run("signup_disabled", checker.signup_disabled)

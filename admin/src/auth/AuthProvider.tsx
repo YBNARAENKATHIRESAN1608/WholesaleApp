@@ -102,6 +102,35 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     notice: null,
   });
 
+  /**
+   * Every way a session ends goes through here: nothing the admin loaded may stay in memory for the
+   * next person at this browser (AR-09 / IN-02). The cache is emptied before the state changes, so
+   * the sign-in screen never shows next to old data.
+   */
+  const endSession = useCallback(
+    (next: AuthState | ((prev: AuthState) => AuthState)) => {
+      queryClient.clear();
+      setState(next);
+    },
+    [queryClient],
+  );
+
+  // A request still loading when the session ended can be started again by a screen that has not
+  // unmounted yet. Once the signed-out state is on screen nothing observes the cache, so empty it
+  // once more (AR-09 / IN-02); without this a busy machine left empty entries of the old session.
+  useEffect(() => {
+    if (state.status === "signed-out") queryClient.clear();
+  }, [state.status, queryClient]);
+
+  /** Apply the answer of a session check: a signed-out answer ends the session, others just set state. */
+  const applyOutcome = useCallback(
+    (outcome: CheckOutcome) => {
+      if (outcome.state.status === "signed-out") endSession(outcome.state);
+      else setState(outcome.state);
+    },
+    [endSession],
+  );
+
   // On start: with a stored session ask the server; without one go to the sign-in screen.
   useEffect(() => {
     let cancelled = false;
@@ -109,25 +138,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const { data } = await supabase.auth.getSession();
       if (cancelled) return;
       if (!data.session) {
-        setState({ status: "signed-out", username: null, notice: null });
+        endSession({ status: "signed-out", username: null, notice: null });
         return;
       }
       const outcome = await checkAdminSession();
-      if (!cancelled) setState(outcome.state);
+      if (!cancelled) applyOutcome(outcome);
     })();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [endSession, applyOutcome]);
 
   useEffect(() => {
     const { data } = supabase.auth.onAuthStateChange((event) => {
       if (event === "SIGNED_OUT") {
-        setState((prev) => ({ status: "signed-out", username: null, notice: prev.notice }));
+        // The notice already on screen (for example "session ended") stays.
+        endSession((prev) => ({ status: "signed-out", username: null, notice: prev.notice }));
       }
     });
     return () => data.subscription.unsubscribe();
-  }, []);
+  }, [endSession]);
 
   const dirtyCount = useRef(0);
   const pendingReauth = useRef<PendingReauth[]>([]);
@@ -161,10 +191,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           return true;
         }
         await supabase.auth.signOut({ scope: "local" });
-        setState({ status: "signed-out", username: null, notice: MESSAGES.sessionEnded });
+        endSession({ status: "signed-out", username: null, notice: MESSAGES.sessionEnded });
         return false;
       }),
-    [requestReauth],
+    [requestReauth, endSession],
   );
 
   const reauthSignIn = useCallback(
@@ -207,9 +237,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       pending.reject(new ApiError(401, "session_ended", MESSAGES.sessionEnded));
     }
     await supabase.auth.signOut({ scope: "local" });
-    queryClient.clear();
-    setState({ status: "signed-out", username: null, notice: null });
-  }, [queryClient]);
+    endSession({ status: "signed-out", username: null, notice: null });
+  }, [endSession]);
 
   const signIn = useCallback(async (username: string, password: string): Promise<SignInResult> => {
     let signInError: { status?: number; name?: string } | null;
@@ -220,29 +249,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       });
       signInError = error;
     } catch {
-      setState({ status: "signed-out", username: null, notice: MESSAGES.network });
+      endSession({ status: "signed-out", username: null, notice: MESSAGES.network });
       return "failed";
     }
     if (signInError) {
       const notice = signInNotice(signInError);
-      setState({ status: "signed-out", username: null, notice });
+      endSession({ status: "signed-out", username: null, notice });
       return "failed";
     }
     const outcome = await checkAdminSession();
-    setState(outcome.state);
+    applyOutcome(outcome);
     return outcome.result;
-  }, []);
+  }, [endSession, applyOutcome]);
 
   const signOut = useCallback(async () => {
     await supabase.auth.signOut({ scope: "local" });
-    queryClient.clear();
-    setState({ status: "signed-out", username: null, notice: null });
-  }, [queryClient]);
+    endSession({ status: "signed-out", username: null, notice: null });
+  }, [endSession]);
 
   const recheck = useCallback(async () => {
     const outcome = await checkAdminSession();
-    setState(outcome.state);
-  }, []);
+    applyOutcome(outcome);
+  }, [applyOutcome]);
 
   const value = useMemo<AuthContextValue>(
     () => ({ ...state, signIn, signOut, recheck, registerDirty, requestReauth }),

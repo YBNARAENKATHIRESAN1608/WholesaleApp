@@ -1,19 +1,19 @@
 ---
 gsd_state_version: "1.0"
-current_phase: 3
-current_phase_name: Member App, Cart, Checkout & Orders
+current_phase: 4
+current_phase_name: Payments, GST Invoices, Promotions & Dashboard
 status: planning
-stopped_at: Phase 2 complete, ready to plan Phase 3
-last_updated: "2026-12-09T19:20:36.490Z"
-last_activity: 2026-12-10
-last_activity_desc: Phase 2 complete, transitioned to Phase 3
-state_head: cca5ea40771af4ca2da682ffe331a2dd8e6de49e
+stopped_at: Phase 3 complete, ready to plan Phase 4
+last_updated: "2026-12-11T00:36:36.410Z"
+last_activity: 2026-12-11
+last_activity_desc: Phase 3 complete, transitioned to Phase 4
+state_head: edc62daa588245732791ba72dd1856a84448c8cd
 progress:
   total_phases: 5
-  completed_phases: 2
-  total_plans: 17
-  completed_plans: 17
-  percent: 40
+  completed_phases: 3
+  total_plans: 34
+  completed_plans: 34
+  percent: 60
 ---
 
 # Project State
@@ -23,21 +23,21 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-08)
 
 **Core value:** Approved retailers can place correct bulk orders from their phones. Nobody without a valid login can see or call anything.
-**Current focus:** Phase 2 — Catalogue, Stock & Admin Panel
+**Current focus:** Phase 3 — Member App, Cart, Checkout & Orders
 
 ## Current Position
 
-Phase: 3 — Member App, Cart, Checkout & Orders
+Phase: 4 — Payments, GST Invoices, Promotions & Dashboard
 Plan: Not started
 Status: Ready to plan
-Last activity: 2026-12-10 — Phase 2 complete, transitioned to Phase 3
+Last activity: 2026-12-11 — Phase 3 complete, transitioned to Phase 4
 
-Progress: [████░░░░░░] 40%
+Progress: [██████░░░░] 60%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 17
+- Total plans completed: 34
 - Average duration: - min
 - Total execution time: 0.0 hours
 
@@ -47,6 +47,7 @@ Progress: [████░░░░░░] 40%
 |-------|-------|-------|----------|
 | 1 | 3 | - | - |
 | 2 | 14 | - | - |
+| 3 | 17 | - | - |
 
 **Recent Trend:**
 - Last 5 plans: none yet
@@ -74,6 +75,23 @@ Progress: [████░░░░░░] 40%
 | Phase 02 P12 | 60min | 2 tasks | 16 files |
 | Phase 02 P13 | 15min | 3 tasks | 14 files |
 | Phase 02 P14 | 16 min | 2 tasks | 11 files |
+| Phase 3 P01 | 55min | 3 tasks | 14 files |
+| Phase 3 P08 | 15min | 2 tasks | 5 files |
+| Phase 03 P02 | 30min | 3 tasks | 12 files |
+| Phase 03 P07 | 25min | 3 tasks | 10 files |
+| Phase 3 P11 | 2 sessions | 2 tasks | 14 files |
+| Phase 3 P03 | 40min | 3 tasks | 7 files |
+| Phase 3 P12 | 1 session | 3 tasks | 15 files |
+| Phase 3 P04 | 75min | 3 tasks | 12 files |
+| Phase 3 P09 | 55min | 3 tasks | 15 files |
+| Phase 3 P13 | 2 sessions | 3 tasks | 14 files |
+| Phase 3 P05 | 70min | 3 tasks | 12 files |
+| Phase 3 P14 | 1 session | 3 tasks | 14 files |
+| Phase 3 P06 | 25min | 3 tasks | 7 files |
+| Phase 3 P15 | 1 session | 2 tasks | 9 files |
+| Phase 03 P10 | 35min | 2 tasks | 13 files |
+| Phase 03 P16 | 1 session | 2 tasks | 13 files |
+| Phase 03 P17 | 75min | 3 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -121,6 +139,34 @@ Recent decisions affecting current work:
 - [Phase 02]: 02-13: Stock adjustments refetch the product detail (server bumps updated_at); photo changes patch the cache in place so the changed-elsewhere check stays exact
 - [Phase 02]: 02-13: ImageUpload does type, 8 MB and free-slot checks and returns {accepted, refused, skipped}; uploads run one at a time
 - [Phase 02]: 02-14: Hiding a category asks for confirmation only when an existing visible category is switched off; a tab-separated CSV gets the same browser-side message as a semicolon one
+- [Phase 3]: 03-01: Cart GST is rounded half-up per line; totals are sums of line values (D-05)
+- [Phase 3]: 03-01: Hidden products stay in the cart as unavailable lines; out_of_stock lines do not also report insufficient_stock
+- [Phase 3]: 03-08: Settings keeps owner-accepted GSTIN wording; only the Members form adopts UI-SPEC B5
+- [Phase 03]: 03-02: a failing cart line reports one reason in the cart's own order; placement locks cart row, products by id, then the counter row
+- [Phase 03]: 03-02: GET /home reuses the GET /categories function; make_order stages orders without touching stock or cart
+- [Phase 03]: 03-07: GSTIN check digit runs after the format and state checks; write_mobile_env accepts only private or loopback IP literals or localhost as the API address
+- [Phase 3]: 03-11: expo-router 57.0.32 peers (reanimated 4.5.1, worklets 0.10.1, gesture-handler 2.32.0, react-dom 19.2.3) and expo-asset 57.0.22 pinned directly; decode-uri-component high advisory is a documented exception until SDK 58
+- [Phase 3]: 03-03: admin cancel reuses cancel_order(member_id=None) so member and admin cancel share one stock-restoring path; other status moves lock the order row and use check_transition
+- [Phase 3]: 03-03: the order list and the CSV export share one statement builder (admin_orders_statement), so filters and invalid_date_range cannot drift; csvsafe is the single formula-injection writer for product and order CSV
+- [Phase 3]: Chunked secure-store session adapter (1,500-char parts, count last, this-device-only); no AsyncStorage
+- [Phase 3]: Transient offline or 5xx failures while checking the saved session keep the stored session; only real refusals run endSession
+- [Phase 3]: Root Stack.Protected order is (auth), (app), change-password so members open the app and only needs-password-change lands on the forced screen
+- [Phase 3]: 03-04: a member cancelling their own order sends no push; an admin cancel does
+- [Phase 3]: 03-04: every queued notification runs through run_safely, so nothing a notification raises can surface after a finished order or status change
+- [Phase 3]: 03-09: a 409 invalid_transition locks the status buttons until Reload order succeeds; sign-out clears the query cache a second time once the shell has unmounted
+- [Phase 3]: 03-13: plural(n, one, many) returns the whole phrase ('1 item'); display name is name + size; Stepper takes a step prop and the screen handles the minimum-order message
+- [Phase 3]: 03-05: an orphaned auth user is adopted banned-first (set_banned then update_password), so it never holds a requester's password while unbanned
+- [Phase 3]: 03-05: both public account-request routes send Cache-Control no-store; the limiter is each route's first dependency; a public route without a limiter is caught by a walker and canary
+- [Phase 3]: 03-14: useSetQuantity debounce is opt-in (debounceMs); only the Cart screen debounces, ADD and Product detail stay immediate
+- [Phase 3]: 03-14: online.ts never imports api.ts; api.ts injects the API address and the offline ApiError through configureOnline()
+- [Phase 3]: 03-06: reject deletes only an inactive member profile; approve refuses a request whose profile is gone (409 profile_missing)
+- [Phase 3]: 03-15: Cancel button follows can_cancel only; a 404 order detail is not retried and shows the neutral not-found state; reorder sends only the order id and keeps skipped items in memory for the Cart notice
+- [Phase 03]: 03-10: Requests list keeps Pending as the no-filter status choice so the address carries only accepted, rejected or all
+- [Phase 03]: 03-10: Reject on 409 not_pending closes the dialog and shows the Reload request callout in the Decision card; 502 stays inside the open dialog
+- [Phase 03]: 03-10: tel: and mailto: links are built from cleaned phone and e-mail values (T-03-55)
+- [Phase 03]: 03-16: Log in now and Back to log in use router.dismissTo; Apply again and the unknown-token restart use router.replace; clearRequest removes the token and the saved form
+- [Phase 03]: 03-16: the offline banner frame is mounted once in the root layout; the signed-out recovery loop starts there, the member loop stays in (app)/_layout
+- [Phase 03]: 03-17: expo-notifications is loaded through one replaceable lazy loader after the Expo Go and device guards (Jest cannot run native import()); eas-cli 27.11.0 recorded as owner-run npx only
 
 ### Pending Todos
 
@@ -145,6 +191,6 @@ Items acknowledged and deferred at milestone close, most recent first:
 
 ## Session Continuity
 
-Last session: 2026-12-09T16:18:01.758Z
-Stopped at: Phase 2 complete, ready to plan Phase 3
-Resume file: .planning/phases/02-catalogue-stock-admin-panel/02-VERIFICATION.md
+Last session: 2026-12-10T10:02:49.776Z
+Stopped at: Phase 3 complete, ready to plan Phase 4
+Resume file: None

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import uuid
+from decimal import Decimal
 
 import jwt
 import pytest
@@ -19,9 +20,12 @@ from app.core.config import Settings
 from app.core.db import get_db, make_engine
 from app.core.tokens import StaticJWKSProvider, TokenVerifier, mint_local_token
 from app.main import create_app
-from app.models import Profile
+from app.models import Category, Order, OrderItem, Product, Profile
+from app.services import money, numbering, order_states
 from app.services.auth_admin import LocalAuthAdmin
+from app.services.catalogue import now_utc
 from tests import dbutil
+from tests.fakes import RecordingNotifier
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -154,10 +158,16 @@ def local_auth_admin(tmp_path) -> LocalAuthAdmin:
 def make_app(make_settings, token_verifier, local_auth_admin):
     """Build an app on local auth. DATABASE_URL defaults to None so no engine is created."""
 
-    def _make(*, token_verifier=token_verifier, auth_admin=local_auth_admin, **overrides):
+    def _make(
+        *, token_verifier=token_verifier, auth_admin=local_auth_admin, notifier=None, **overrides
+    ):
         overrides.setdefault("DATABASE_URL", None)
+        # Always a recording notifier, so no test can reach an SMTP server or the Expo service.
         return create_app(
-            make_settings(**overrides), token_verifier=token_verifier, auth_admin=auth_admin
+            make_settings(**overrides),
+            token_verifier=token_verifier,
+            auth_admin=auth_admin,
+            notifier=notifier or RecordingNotifier(),
         )
 
     return _make
@@ -185,5 +195,130 @@ def make_profile(db_session):
         db_session.add(profile)
         db_session.flush()
         return profile
+
+    return _make
+
+
+@pytest.fixture
+def make_member(make_profile):
+    """A member profile with valid business fields (Tamil Nadu, state code 33)."""
+
+    def _make(**fields) -> Profile:
+        fields.setdefault("role", "member")
+        fields.setdefault("business_name", "Test Traders")
+        fields.setdefault("contact_name", "Test Owner")
+        fields.setdefault("phone", "9876543210")
+        fields.setdefault("address", "1 Test Street, Chennai")
+        fields.setdefault("state", "Tamil Nadu")
+        fields.setdefault("state_code", "33")
+        return make_profile(**fields)
+
+    return _make
+
+
+@pytest.fixture
+def member_headers(make_token):
+    """Authorization headers for a profile (a fresh token each call)."""
+
+    def _headers(profile: Profile) -> dict:
+        return {"Authorization": f"Bearer {make_token(profile.id)}"}
+
+    return _headers
+
+
+@pytest.fixture
+def make_product(db_session):
+    """A product in an active leaf category (one active parent + leaf pair per test)."""
+    leaf: list[Category] = []
+
+    def _leaf() -> Category:
+        if not leaf:
+            suffix = uuid.uuid4().hex[:8]
+            parent = Category(slug=f"parent-{suffix}", name=f"Parent {suffix}")
+            db_session.add(parent)
+            db_session.flush()
+            child = Category(slug=f"leaf-{suffix}", name=f"Leaf {suffix}", parent_id=parent.id)
+            db_session.add(child)
+            db_session.flush()
+            leaf.append(child)
+        return leaf[0]
+
+    def _make(**fields) -> Product:
+        suffix = uuid.uuid4().hex[:8].upper()
+        fields.setdefault("category_id", _leaf().id)
+        fields.setdefault("sku", f"SKU-{suffix}")
+        fields.setdefault("name", f"Product {suffix}")
+        fields.setdefault("price", Decimal("100.00"))
+        fields.setdefault("gst_rate", Decimal("5.00"))
+        fields.setdefault("moq", 12)
+        fields.setdefault("qty_step", 12)
+        fields.setdefault("stock_qty", 120)
+        product = Product(**fields)
+        db_session.add(product)
+        db_session.flush()
+        db_session.refresh(product)  # the values exactly as the database stores them
+        return product
+
+    return _make
+
+
+@pytest.fixture
+def make_order(db_session):
+    """A real order for ``member`` with ``lines=[(product, quantity), ...]``.
+
+    Written through the same helpers as placement (``numbering``, ``money.line_amounts``) so the
+    number, the snapshot lines and the totals look exactly like a placed order. It does not touch
+    stock or the cart, and a status past ``placed`` also sets the earlier timeline columns.
+    """
+
+    def _make(member: Profile, lines, status: str = "placed", **fields) -> Order:
+        placed_at = fields.pop("placed_at", None) or now_utc()
+        start_year, _ = numbering.financial_year(placed_at)
+        seq = numbering.next_number(db_session, "order", placed_at)
+        amounts = [
+            money.line_amounts(product.price, quantity, product.gst_rate)
+            for product, quantity in lines
+        ]
+        zero = Decimal("0.00")
+        fields.setdefault("delivery_address", member.address or "1 Test Street, Chennai")
+        fields.setdefault("buyer_state_code", member.state_code)
+        order = Order(
+            order_no=numbering.format_order_no(start_year, seq),
+            member_id=member.id,
+            status=status,
+            payment_method="online",
+            payment_status="pending",
+            subtotal=sum((a[0] for a in amounts), zero),
+            gst_total=sum((a[1] for a in amounts), zero),
+            total=sum((a[2] for a in amounts), zero),
+            placed_at=placed_at,
+            **fields,
+        )
+        db_session.add(order)
+        db_session.flush()
+        for (product, quantity), (subtotal, gst, total) in zip(lines, amounts, strict=True):
+            db_session.add(
+                OrderItem(
+                    order_id=order.id,
+                    product_id=product.id,
+                    sku=product.sku,
+                    product_name=product.name,
+                    unit=product.unit,
+                    hsn_code=product.hsn_code,
+                    unit_price=product.price,
+                    quantity=quantity,
+                    gst_rate=product.gst_rate,
+                    line_subtotal=subtotal,
+                    line_gst=gst,
+                    line_total=total,
+                )
+            )
+        path = ["placed", "confirmed", "packed", "dispatched", "delivered"]
+        reached = path[1 : path.index(status) + 1] if status in path else [status]
+        for reached_status in reached:
+            setattr(order, order_states.TIMESTAMP_FIELD[reached_status], placed_at)
+        db_session.flush()
+        db_session.refresh(order)
+        return order
 
     return _make

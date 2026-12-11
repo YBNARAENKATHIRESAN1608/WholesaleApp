@@ -1,4 +1,4 @@
-"""The full 17-table schema: lock-down, column types, trigram search and migration round trip."""
+"""The full 19-table schema: lock-down, column types, trigram search and migration round trip."""
 
 from __future__ import annotations
 
@@ -9,7 +9,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from app.core.dbsecurity import LOCKDOWN_ROLES, RELATION_KINDS, lockdown_violations
-from app.models import Base
+from app.models import Base, Order
+from app.models.profile import AccountRequest
 from tests import dbutil
 
 pytestmark = pytest.mark.db
@@ -32,9 +33,12 @@ EXPECTED_TABLES = {
     "business_settings",
     "invoices",
     "stock_movements",
+    "account_requests",
+    "number_counters",
 }
 
-MIGRATION_0002_TABLES = EXPECTED_TABLES - {"profiles"}
+MIGRATION_0004_TABLES = {"account_requests", "number_counters"}
+MIGRATION_0002_TABLES = EXPECTED_TABLES - {"profiles"} - MIGRATION_0004_TABLES
 
 MONEY_COLUMNS = [
     ("products", "price"),
@@ -82,7 +86,7 @@ def _trgm_schema(conn) -> str:
 # ---- (a) tables and revision -------------------------------------------------------------
 
 
-def test_all_17_tables_exist_and_revision_is_head(db_engine, db_schema):
+def test_all_19_tables_exist_and_revision_is_head(db_engine, db_schema):
     with db_engine.connect() as conn:
         assert EXPECTED_TABLES <= _tables(conn, db_schema)
         current = conn.execute(
@@ -333,7 +337,7 @@ def test_downgrade_to_0001_and_upgrade_again(test_database_url):
 
             dbutil.downgrade(conn, schema, "0001")
             after = _tables(conn, schema)
-            assert not (after & MIGRATION_0002_TABLES)
+            assert not (after & (MIGRATION_0002_TABLES | MIGRATION_0004_TABLES))
             assert "profiles" in after
             conn.rollback()
 
@@ -350,7 +354,7 @@ def test_downgrade_to_0001_and_upgrade_again(test_database_url):
 # ---- (i) models and migrations agree ----------------------------------------------------
 
 
-def test_models_match_the_17_tables():
+def test_models_match_the_19_tables():
     assert set(Base.metadata.tables) == EXPECTED_TABLES
 
 
@@ -398,11 +402,10 @@ def _insert_movement(executor, reason: str) -> None:
     )
 
 
-def test_revision_0003_follows_0002_and_is_head():
+def test_revision_0003_follows_0002():
     revision = _script().get_revision("0003")
     assert revision is not None
     assert revision.down_revision == "0002"
-    assert _script().get_current_head() == "0003"
 
 
 def test_settings_defaults_and_ranges(db_session):
@@ -476,6 +479,163 @@ def test_downgrade_to_0002_and_upgrade_again(test_database_url):
             conn.rollback()
 
             dbutil.migrate(conn, schema)
+            assert lockdown_violations(conn, schema) == []
+            conn.rollback()
+    finally:
+        with engine.connect() as conn:
+            dbutil.drop_schema(conn, schema)
+        engine.dispose()
+
+
+# ---- (k) migration 0004 ------------------------------------------------------------------
+
+
+def test_revision_0004_follows_0003_and_is_head():
+    revision = _script().get_revision("0004")
+    assert revision is not None
+    assert revision.down_revision == "0003"
+    assert _script().get_current_head() == "0004"
+
+
+def test_0004_columns_exist_and_are_nullable(db_engine, db_schema):
+    with db_engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT table_name, column_name, data_type, is_nullable "
+                "FROM information_schema.columns WHERE table_schema = :s "
+                "AND ((table_name = 'orders' AND column_name IN ('confirmed_at', 'packed_at', "
+                "'dispatched_at', 'delivered_at', 'idempotency_key', 'cancelled_at')) "
+                "OR (table_name = 'profiles' AND column_name = 'email'))"
+            ),
+            {"s": db_schema},
+        ).all()
+        conn.rollback()
+    columns = {(t, c): (dt, nullable) for t, c, dt, nullable in rows}
+    for name in ("confirmed_at", "packed_at", "dispatched_at", "delivered_at", "cancelled_at"):
+        assert columns[("orders", name)] == ("timestamp with time zone", "YES"), name
+    assert columns[("orders", "idempotency_key")] == ("text", "YES")
+    assert columns[("profiles", "email")] == ("text", "YES")
+
+
+def _order(member_id, order_no, key=None) -> Order:
+    return Order(
+        order_no=order_no,
+        member_id=member_id,
+        subtotal=0,
+        gst_total=0,
+        total=0,
+        delivery_address="1 Test Street",
+        idempotency_key=key,
+    )
+
+
+def test_idempotency_key_is_unique_per_member(db_session, make_member):
+    first, second = make_member(), make_member()
+    db_session.add(_order(first.id, "ORD-T-1", "key-12345678"))
+    db_session.flush()
+
+    with pytest.raises(IntegrityError), db_session.begin_nested():
+        db_session.add(_order(first.id, "ORD-T-2", "key-12345678"))
+        db_session.flush()
+    # The same key for a different member, and any number of orders without a key, are fine.
+    with db_session.begin_nested():
+        db_session.add(_order(second.id, "ORD-T-3", "key-12345678"))
+        db_session.add(_order(first.id, "ORD-T-4"))
+        db_session.add(_order(first.id, "ORD-T-5"))
+        db_session.flush()
+
+
+def test_idempotency_key_length_is_checked(db_session, make_member):
+    member = make_member()
+    for key in ("short", "x" * 65):
+        with pytest.raises(IntegrityError), db_session.begin_nested():
+            db_session.add(_order(member.id, f"ORD-L-{len(key)}", key))
+            db_session.flush()
+    with db_session.begin_nested():
+        db_session.add(_order(member.id, "ORD-L-OK", "x" * 64))
+        db_session.flush()
+
+
+def _request(username, status="pending", suffix="t") -> AccountRequest:
+    return AccountRequest(
+        username=username,
+        business_name="Test Traders",
+        contact_name="Owner",
+        phone="9876543210",
+        email="owner@example.com",
+        address="1 Test Street",
+        state="Tamil Nadu",
+        state_code="33",
+        status=status,
+        token_hash=f"hash-{suffix}-{username}-{status}",
+    )
+
+
+def test_only_one_pending_account_request_per_username(db_session):
+    db_session.add(_request("newshop"))
+    db_session.flush()
+    with pytest.raises(IntegrityError), db_session.begin_nested():
+        db_session.add(_request("newshop", suffix="again"))
+        db_session.flush()
+    # A decided request does not block a new one, nor another username.
+    with db_session.begin_nested():
+        db_session.add(_request("newshop", status="rejected"))
+        db_session.add(_request("othershop"))
+        db_session.flush()
+
+
+def test_account_request_status_is_checked(db_session):
+    with pytest.raises(IntegrityError), db_session.begin_nested():
+        db_session.add(_request("badstatus", status="maybe"))
+        db_session.flush()
+
+
+def test_number_counters_are_unique_per_kind_and_year(db_session):
+    insert = text(
+        "INSERT INTO number_counters (kind, financial_year, last_seq) VALUES (:k, :fy, :n)"
+    )
+    db_session.execute(insert, {"k": "order", "fy": "2026-27", "n": 1})
+    db_session.execute(insert, {"k": "invoice", "fy": "2026-27", "n": 1})
+    for params in (
+        {"k": "order", "fy": "2026-27", "n": 2},  # duplicate (kind, year)
+        {"k": "other", "fy": "2026-27", "n": 1},  # unknown kind
+        {"k": "order", "fy": "2027-28", "n": 0},  # sequence must be positive
+    ):
+        with pytest.raises(IntegrityError), db_session.begin_nested():
+            db_session.execute(insert, params)
+
+
+def test_downgrade_to_0003_and_upgrade_again(test_database_url):
+    from app.core.db import make_engine
+
+    schema = dbutil.new_schema_name()
+    engine = make_engine(test_database_url, schema, pool_size=1, max_overflow=0)
+    try:
+        with engine.connect() as conn:
+            dbutil.create_schema(conn, schema)
+            dbutil.migrate(conn, schema)
+
+            dbutil.downgrade(conn, schema, "0003")
+            assert not (_tables(conn, schema) & MIGRATION_0004_TABLES)
+            columns = {
+                (row[0], row[1])
+                for row in conn.execute(
+                    text(
+                        "SELECT table_name, column_name FROM information_schema.columns "
+                        "WHERE table_schema = :s AND table_name IN ('orders', 'profiles')"
+                    ),
+                    {"s": schema},
+                )
+            }
+            for gone in ("confirmed_at", "packed_at", "dispatched_at", "delivered_at",
+                         "idempotency_key"):
+                assert ("orders", gone) not in columns, gone
+            assert ("profiles", "email") not in columns
+            assert ("orders", "cancelled_at") in columns  # from 0002, untouched
+            conn.rollback()
+
+            dbutil.migrate(conn, schema)
+            assert _tables(conn, schema) >= EXPECTED_TABLES
             assert lockdown_violations(conn, schema) == []
             conn.rollback()
     finally:

@@ -1,0 +1,170 @@
+"""Admin orders API (ORD-05, ORD-06): open an order and move it along the status table.
+
+Mounted under the ``admin_only`` parent in main.py, so ``require_admin`` runs the role check
+before any handler. The admin panel keeps no transition table of its own: it shows the
+``allowed_next`` list this API returns (D-15).
+"""
+
+from __future__ import annotations
+
+import logging
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Literal
+from uuid import UUID
+
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.auth import require_admin
+from app.core.db import get_db
+from app.core.pagination import Page, PageParams, page_params
+from app.models import DeviceToken
+from app.routers.orders import OrderOut
+from app.services import orders, orders_csv
+from app.services.notifications import StatusEvent, run_safely
+from app.services.profiles import Principal
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/admin", tags=["admin"])
+
+OrderStatus = Literal["placed", "confirmed", "packed", "dispatched", "delivered", "cancelled"]
+
+
+class StatusIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: OrderStatus
+
+
+class OrderMemberOut(BaseModel):
+    id: UUID
+    username: str | None
+    business_name: str | None
+    contact_name: str | None
+    phone: str | None
+    gstin: str | None
+
+
+class AdminOrderOut(OrderOut):
+    member: OrderMemberOut
+    allowed_next: list[str]
+
+
+class AdminOrderRow(BaseModel):
+    id: UUID
+    order_no: str
+    status: str
+    payment_method: str
+    payment_status: str
+    total: Decimal
+    item_count: int
+    placed_at: datetime
+    member_id: UUID
+    username: str
+    business_name: str | None
+
+
+class CountersOut(BaseModel):
+    placed_orders: int
+    pending_requests: int
+
+
+def order_filters(
+    status: OrderStatus | None = None,
+    member_id: UUID | None = None,
+    q: str | None = Query(None, max_length=64),
+    placed_from: date | None = None,
+    placed_to: date | None = None,
+    sort: str = "-placed_at",
+) -> orders.OrderFilters:
+    """The filters of the list (and, later, the CSV export), read from the query string."""
+    return orders.OrderFilters(
+        status=status,
+        member_id=member_id,
+        q=q,
+        placed_from=placed_from,
+        placed_to=placed_to,
+        sort=sort,
+    )
+
+
+@router.get("/orders", response_model=Page[AdminOrderRow])
+def list_orders(
+    filters: orders.OrderFilters = Depends(order_filters),
+    params: PageParams = Depends(page_params),
+    _principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> Page[AdminOrderRow]:
+    return orders.list_orders_admin(db, filters, params)
+
+
+# Literal paths first: "/orders/export.csv" must win over "/orders/{order_id}" (see admin_csv).
+@router.get("/orders/export.csv")
+def export_orders(
+    filters: orders.OrderFilters = Depends(order_filters),
+    _principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> Response:
+    data = orders_csv.export_orders_csv(db, filters)
+    filename = orders_csv.export_file_name(datetime.now(orders.IST))
+    return Response(
+        content=data,
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.get("/counters", response_model=CountersOut)
+def read_counters(
+    _principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> CountersOut:
+    return CountersOut(**orders.counters(db))
+
+
+@router.get("/orders/{order_id}", response_model=AdminOrderOut)
+def read_order(
+    order_id: UUID,
+    _principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> AdminOrderOut:
+    order = orders.get_order(db, order_id)
+    return AdminOrderOut(**orders.admin_order_out(db, order))
+
+
+@router.post("/orders/{order_id}/status", response_model=AdminOrderOut)
+def set_order_status(
+    order_id: UUID,
+    body: StatusIn,
+    request: Request,
+    background_tasks: BackgroundTasks,
+    principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> AdminOrderOut:
+    order = orders.transition_order(db, principal.user_id, order_id, body.status)
+    out = AdminOrderOut(**orders.admin_order_out(db, order))
+    # The move is committed. The push runs after the response, on plain values (D-09, D-12).
+    try:
+        tokens = tuple(
+            db.scalars(
+                select(DeviceToken.expo_push_token)
+                .where(DeviceToken.member_id == order.member_id)
+                .order_by(DeviceToken.created_at, DeviceToken.id)
+            )
+        )
+        event = StatusEvent(
+            order_id=str(order.id), order_no=order.order_no, status=order.status, tokens=tokens
+        )
+        background_tasks.add_task(
+            run_safely, request.app.state.notifier.order_status_changed, event
+        )
+    except Exception as exc:  # noqa: BLE001 - the status change is already saved
+        logger.warning("status push not queued: %s", type(exc).__name__)
+    return out

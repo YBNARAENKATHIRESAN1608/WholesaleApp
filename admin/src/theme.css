@@ -1882,3 +1882,222 @@ textarea.input {
 .category-dialog {
   width: 480px;
 }
+
+/* ---------- Orders: list cell, detail layout, timeline (Plan 03-09) ---------- */
+
+.cell-order {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-xs);
+}
+
+/* On a phone the Status column is hidden, so its badge sits under the order number. */
+.cell-order-badge {
+  display: none;
+}
+
+@media (max-width: 767px) {
+  .cell-order-badge {
+    display: block;
+  }
+}
+
+.order-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm) var(--space-md);
+}
+
+/* Long names, addresses and notes wrap inside their card and keep their line breaks. */
+.order-wrap {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.order-lines {
+  white-space: pre-line;
+}
+
+.order-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-md);
+  align-items: start;
+}
+
+.order-main,
+.order-side {
+  display: contents;
+}
+
+/* Below 1024px the cards stack as Status, Items, Delivery, Retailer, Payment. */
+.order-status {
+  order: 1;
+}
+
+.order-items {
+  order: 2;
+}
+
+.order-delivery {
+  order: 3;
+}
+
+.order-retailer {
+  order: 4;
+}
+
+.order-payment {
+  order: 5;
+}
+
+@media (min-width: 1024px) {
+  .order-layout {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  }
+
+  .order-main,
+  .order-side {
+    display: grid;
+    gap: var(--space-md);
+    min-width: 0;
+  }
+}
+
+.order-card {
+  display: grid;
+  gap: var(--space-sm);
+  min-width: 0;
+}
+
+.order-card-title {
+  font-size: var(--size-heading);
+  font-weight: var(--weight-strong);
+}
+
+.order-subtitle {
+  margin-top: var(--space-sm);
+  font-size: var(--size-body);
+  font-weight: var(--weight-strong);
+}
+
+.order-facts {
+  display: grid;
+  gap: var(--space-sm);
+  margin: 0;
+}
+
+.order-facts dd {
+  margin: 0;
+}
+
+.order-items tfoot th,
+.order-items tfoot td {
+  padding: 12px var(--space-md);
+  background: var(--table-head);
+  font-weight: var(--weight-regular);
+}
+
+.order-items .order-total-row th,
+.order-items .order-total-row td {
+  font-size: var(--size-heading);
+  font-weight: var(--weight-strong);
+}
+
+.order-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm);
+}
+
+.timeline {
+  display: grid;
+  gap: var(--space-sm);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.timeline-step {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  column-gap: var(--space-sm);
+  align-items: center;
+  color: var(--muted);
+}
+
+.timeline-step .timeline-time {
+  grid-column: 2;
+}
+
+.timeline-done {
+  color: var(--ink);
+}
+
+.timeline-done .icon {
+  color: var(--success-text);
+}
+
+.timeline-done .timeline-label {
+  font-weight: var(--weight-strong);
+}
+
+.timeline-cancelled {
+  color: var(--danger-text);
+  font-weight: var(--weight-strong);
+}
+
+/* Orders list: the export button with its helper line, and the two date filters. */
+.export-action {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-xs);
+}
+
+.filter-dates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-md);
+}
+
+.filter-dates .field {
+  flex: 0 1 200px;
+}
+
+@media (max-width: 480px) {
+  .filter-dates .field {
+    flex-basis: 100%;
+  }
+}
+
+/* Sidebar count badge: white pill on the dark sidebar, not accent coloured (UI-SPEC UI-16). */
+.nav-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  margin-left: auto;
+  padding: 0 var(--space-sm);
+  border-radius: 12px;
+  background: #ffffff;
+  color: #2a211c;
+  font-size: var(--size-small);
+  font-weight: var(--weight-strong);
+  line-height: 24px;
+}
+
+/* ---------- Requests: reject dialog and the quoted reason (Plan 03-10) ---------- */
+
+.reject-dialog {
+  width: 480px;
+}
+
+.request-reason {
+  margin: 0;
+  padding: var(--space-sm) var(--space-md);
+  border-left: 4px solid var(--hairline);
+  background: var(--table-head);
+  border-radius: 0 8px 8px 0;
+}

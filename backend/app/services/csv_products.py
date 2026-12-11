@@ -31,6 +31,7 @@ from app.core.errors import ApiError
 from app.models import Category, Product, StockMovement
 from app.services import audit
 from app.services.catalogue import normalise_sku, now_utc
+from app.services.csvsafe import DANGEROUS_PREFIXES, safe
 from app.services.stock import MAX_STOCK
 
 COLUMNS = (
@@ -53,10 +54,6 @@ COLUMNS = (
 # A file without these columns is still read: a file that only adds new products needs no version.
 OPTIONAL_COLUMNS = ("version",)
 TEXT_COLUMNS = ("sku", "name", "category_slug", "description", "unit", "pack_size")
-# OWASP: a cell starting with one of these can be run as a formula by a spreadsheet. The
-# full-width forms are included because some spreadsheet programs fold them to the ASCII ones.
-DANGEROUS_PREFIXES = ("=", "+", "-", "@", "\t", "\r", "\n", "＝", "＋", "－", "＠")
-
 MAX_NUMBER = 1_000_000
 # At most 10 digits: enough for every limit below, and a very long digit run never reaches int(),
 # which refuses more than 4,300 digits with a ValueError (a 500 instead of a row error).
@@ -89,11 +86,7 @@ def version_text(updated_at: datetime) -> str:
     return _as_utc(updated_at).isoformat(timespec="microseconds")
 
 
-def _safe(text: str) -> str:
-    """Write a text cell so a spreadsheet shows it as text: one extra leading apostrophe."""
-    if text.startswith(DANGEROUS_PREFIXES) or text.startswith("'"):
-        return "'" + text
-    return text
+_safe = safe  # the one shared writer lives in csvsafe (orders use it too)
 
 
 def _unsafe(text: str) -> str:
