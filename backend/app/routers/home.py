@@ -16,9 +16,11 @@ from sqlalchemy.orm import Session
 
 from app.core.auth import get_current_user
 from app.core.db import get_db
+from app.models import Product
 from app.routers import catalogue as catalogue_routes
 from app.routers.catalogue import CategoryNode, ProductCard
 from app.services import promotions
+from app.services.catalogue import StockStatus
 from app.services.profiles import Principal
 
 router = APIRouter(tags=["home"])
@@ -35,11 +37,24 @@ class BannerOut(BaseModel):
     link_name: str | None
 
 
+class FeaturedCard(ProductCard):
+    # Display text such as "10% OFF". The card's price is the product's own price, always.
+    discount_label: str | None
+
+
 class HomeOut(BaseModel):
     banners: list[BannerOut]
-    product_of_the_day: ProductCard | None
-    featured: list[ProductCard]
+    product_of_the_day: FeaturedCard | None
+    featured: list[FeaturedCard]
     categories: list[CategoryNode]
+
+
+def _featured_card(
+    product: Product, thumb_url: str | None, status: StockStatus, label: str | None
+) -> FeaturedCard:
+    return FeaturedCard(
+        **catalogue_routes._card_fields(product, thumb_url, status), discount_label=label
+    )
 
 
 def _banner_out(item: promotions.LiveBanner) -> BannerOut:
@@ -63,10 +78,11 @@ def read_home(
     db: Session = Depends(get_db),
 ) -> HomeOut:
     at = promotions.now()
+    product_of_the_day, featured = promotions.home_featured(db, at, _featured_card)
     return HomeOut(
         banners=[_banner_out(item) for item in promotions.live_banners(db, at)],
-        product_of_the_day=None,
-        featured=[],
+        product_of_the_day=product_of_the_day,
+        featured=featured,
         # Built by the very function behind GET /categories, so the two can never differ.
         categories=catalogue_routes.list_categories(principal=principal, db=db),
     )

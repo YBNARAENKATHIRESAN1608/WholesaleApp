@@ -10,22 +10,27 @@ Discount labels are display text only. Nothing here, and no cart or order code, 
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, Literal
 from uuid import UUID, uuid4
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, text
 from sqlalchemy.orm import Session, aliased
 
 from app.core.errors import ApiError
-from app.models import Category, Product, Promotion
+from app.models import Category, FeaturedProduct, Product, Promotion
 from app.services import audit, catalogue, images
 from app.services.orders import IST
 from app.services.profiles import Principal
 
 BannerStatus = Literal["live", "scheduled", "ended", "off"]
+FeaturedStatus = Literal["live", "scheduled", "ended", "off", "product_hidden"]
+HOME_FEATURED_LIMIT = 8
+# One lock for every product-of-the-day write, so two admins cannot both pass the overlap check.
+_PRODUCT_OF_DAY_LOCK = "wholesale.featured.product_of_day"
 LINK_TYPES = ("none", "product", "category")
 
 
@@ -393,3 +398,264 @@ def _member_link_names(db: Session, rows: list[Promotion]) -> dict[UUID, str]:
             names[row.id] = categories[target]
     return names
 
+
+
+# ---- product of the day and featured products -------------------------------------------------
+
+
+def featured_status(row: FeaturedProduct, product_visible: bool, at: datetime) -> FeaturedStatus:
+    """Like a banner's status, plus ``product_hidden`` (checked first after ``off``)."""
+    if not row.is_active:
+        return "off"
+    if not product_visible:
+        return "product_hidden"
+    return window_status(True, row.starts_at, row.ends_at, at)
+
+
+def _lock_featured(db: Session, featured_id: UUID) -> FeaturedProduct:
+    row = db.execute(
+        select(FeaturedProduct).where(FeaturedProduct.id == featured_id).with_for_update()
+    ).scalar_one_or_none()
+    if row is None:
+        raise _not_found()
+    return row
+
+
+def get_featured(db: Session, featured_id: UUID) -> FeaturedProduct:
+    row = db.get(FeaturedProduct, featured_id)
+    if row is None:
+        raise _not_found()
+    return row
+
+
+def _require_active_product(db: Session, product_id: UUID) -> Product:
+    product = db.get(Product, product_id)
+    if product is None:
+        raise ApiError(422, "Product not found", "product_not_found")
+    if not product.is_active:
+        raise ApiError(422, "This product is hidden, so it cannot be promoted", "product_inactive")
+    return product
+
+
+def _windows_overlap(
+    a_start: datetime | None,
+    a_end: datetime | None,
+    b_start: datetime | None,
+    b_end: datetime | None,
+) -> bool:
+    """Do [a_start, a_end) and [b_start, b_end) share any moment? A missing end is infinite."""
+    return (a_start is None or b_end is None or a_start < b_end) and (
+        b_start is None or a_end is None or b_start < a_end
+    )
+
+
+def _check_overlap(
+    db: Session,
+    *,
+    kind: str,
+    is_active: bool,
+    starts_at: datetime | None,
+    ends_at: datetime | None,
+    excluding: UUID | None,
+) -> None:
+    """Only one ACTIVE product of the day may be live at any moment (PRM-02, D-15).
+
+    An entry that has already ended can never clash, so it is ignored.
+    """
+    if kind != "product_of_day" or not is_active:
+        return
+    db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext(:name))"), {"name": _PRODUCT_OF_DAY_LOCK}
+    )
+    stmt = (
+        select(FeaturedProduct, Product)
+        .join(Product, Product.id == FeaturedProduct.product_id)
+        .where(FeaturedProduct.kind == "product_of_day", FeaturedProduct.is_active.is_(True))
+        .order_by(FeaturedProduct.created_at, FeaturedProduct.id)
+    )
+    if excluding is not None:
+        stmt = stmt.where(FeaturedProduct.id != excluding)
+    at = now()
+    for other, product in db.execute(stmt):
+        if other.ends_at is not None and other.ends_at <= at:
+            continue
+        if _windows_overlap(starts_at, ends_at, other.starts_at, other.ends_at):
+            name = display_name(product)
+            raise ApiError(
+                409,
+                f"{name} is already the product of the day for these dates",
+                "overlap",
+                extra={"product_name": name, "featured_id": str(other.id)},
+            )
+
+
+def _featured_snapshot(row: FeaturedProduct) -> dict[str, Any]:
+    return {
+        "product_id": row.product_id,
+        "kind": row.kind,
+        "discount_label": row.discount_label,
+        "starts_on": starts_on(row.starts_at),
+        "ends_on": ends_on(row.ends_at),
+        "sort_order": row.sort_order,
+        "is_active": row.is_active,
+    }
+
+
+def create_featured(db: Session, actor: Principal, data: Any) -> FeaturedProduct:
+    product = _require_active_product(db, data.product_id)
+    check_date_range(data.starts_on, data.ends_on)
+    starts_at, ends_at = day_start(data.starts_on), day_end(data.ends_on)
+    _check_overlap(
+        db, kind=data.kind, is_active=data.is_active, starts_at=starts_at, ends_at=ends_at,
+        excluding=None,
+    )
+    row = FeaturedProduct(
+        product_id=product.id,
+        kind=data.kind,
+        discount_label=data.discount_label,
+        starts_at=starts_at,
+        ends_at=ends_at,
+        sort_order=data.sort_order,
+        is_active=data.is_active,
+    )
+    db.add(row)
+    db.flush()
+    audit.record(
+        db, actor.user_id, "featured.create", "featured_product", str(row.id),
+        {"product": display_name(product), **_featured_snapshot(row)},
+    )
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def update_featured(
+    db: Session, actor: Principal, featured_id: UUID, data: Any, fields_set: set[str]
+) -> FeaturedProduct:
+    fields = set(fields_set) - {"expected_updated_at"}
+    row = _lock_featured(db, featured_id)
+    check_not_stale(getattr(data, "expected_updated_at", None), row.updated_at)
+
+    values = {name: getattr(data, name) for name in fields}
+    cleared = [
+        name for name in ("product_id", "kind", "sort_order", "is_active")
+        if name in values and values[name] is None
+    ]
+    if cleared:
+        raise ApiError(422, "Required: " + ", ".join(cleared), "validation_error")
+
+    before = _featured_snapshot(row)
+    new_start = values["starts_on"] if "starts_on" in values else before["starts_on"]
+    new_end = values["ends_on"] if "ends_on" in values else before["ends_on"]
+    check_date_range(new_start, new_end)
+    if "product_id" in values and values["product_id"] != row.product_id:
+        _require_active_product(db, values["product_id"])
+
+    for name in ("product_id", "kind", "discount_label", "sort_order", "is_active"):
+        if name in values:
+            setattr(row, name, values[name])
+    if "starts_on" in values:
+        row.starts_at = day_start(values["starts_on"])
+    if "ends_on" in values:
+        row.ends_at = day_end(values["ends_on"])
+    if fields & {"kind", "is_active", "starts_on", "ends_on"}:
+        _check_overlap(
+            db, kind=row.kind, is_active=row.is_active, starts_at=row.starts_at,
+            ends_at=row.ends_at, excluding=row.id,
+        )
+
+    changed = audit.changed_fields(before, _featured_snapshot(row))
+    if changed["changed"]:
+        product = db.get(Product, row.product_id)
+        about = {"product": display_name(product) if product else None, "kind": row.kind}
+        if set(changed["changed"]) == {"is_active"}:
+            action, details = ("featured.show" if row.is_active else "featured.hide"), about
+        else:
+            action, details = "featured.update", {**about, **changed}
+        db.flush()
+        audit.record(db, actor.user_id, action, "featured_product", str(row.id), details)
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def delete_featured(db: Session, actor: Principal, featured_id: UUID) -> None:
+    row = _lock_featured(db, featured_id)
+    product = db.get(Product, row.product_id)
+    audit.record(
+        db, actor.user_id, "featured.delete", "featured_product", str(row.id),
+        {"product": display_name(product) if product else None, "kind": row.kind},
+    )
+    db.delete(row)
+    db.commit()
+
+
+@dataclass
+class FeaturedContext:
+    """The product behind a featured row, as the admin list needs it."""
+
+    product: Product
+    visible: bool
+    thumb_url: str | None
+
+
+def featured_contexts(db: Session, rows: list[FeaturedProduct]) -> dict[UUID, FeaturedContext]:
+    """Product, member visibility and first picture for each featured row, in three queries."""
+    product_ids = list({row.product_id for row in rows})
+    if not product_ids:
+        return {}
+    products = {p.id: p for p in db.scalars(select(Product).where(Product.id.in_(product_ids)))}
+    visible = {
+        product.id
+        for product, _category in db.execute(
+            catalogue.member_visible_products().where(Product.id.in_(product_ids))
+        )
+    }
+    thumbs = catalogue.first_images(db, product_ids)
+    contexts: dict[UUID, FeaturedContext] = {}
+    for row in rows:
+        product = products.get(row.product_id)
+        if product is None:
+            continue
+        image_id = thumbs.get(product.id)
+        contexts[row.id] = FeaturedContext(
+            product, product.id in visible,
+            catalogue.image_urls(image_id)[0] if image_id else None,
+        )
+    return contexts
+
+
+def home_featured[CardT](
+    db: Session,
+    at: datetime,
+    to_card: Callable[[Product, str | None, catalogue.StockStatus, str | None], CardT],
+) -> tuple[CardT | None, list[CardT]]:
+    """The product of the day and up to 8 featured cards for /home (D-16, D-17).
+
+    Only live entries whose product members can see. ``to_card(product, thumb_url, stock status,
+    discount label)`` builds each card; the price on it is the product's own price.
+    """
+
+    def live(kind: str):
+        return (
+            catalogue.member_visible_products()
+            .add_columns(FeaturedProduct)
+            .join(FeaturedProduct, FeaturedProduct.product_id == Product.id)
+            .where(FeaturedProduct.kind == kind, *_live_window(FeaturedProduct, at))
+            .order_by(FeaturedProduct.sort_order, FeaturedProduct.created_at, FeaturedProduct.id)
+        )
+
+    day_rows = db.execute(live("product_of_day").limit(1)).all()
+    featured_rows = db.execute(live("featured").limit(HOME_FEATURED_LIMIT)).all()
+    product_ids = [row[0].id for row in (*day_rows, *featured_rows)]
+    thumbs = catalogue.first_images(db, product_ids)
+    threshold = catalogue.low_stock_threshold(db)
+
+    def card(row: Any) -> CardT:
+        product, _category_name, entry = row
+        image_id = thumbs.get(product.id)
+        status = catalogue.stock_status(product.stock_qty, product.moq, threshold)
+        thumb = catalogue.image_urls(image_id)[0] if image_id else None
+        return to_card(product, thumb, status, entry.discount_label)
+
+    return (card(day_rows[0]) if day_rows else None), [card(row) for row in featured_rows]

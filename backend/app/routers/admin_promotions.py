@@ -13,7 +13,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from fastapi.concurrency import run_in_threadpool
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -22,7 +22,7 @@ from app.core.body import read_capped_body
 from app.core.db import get_db
 from app.core.errors import ApiError
 from app.core.pagination import Page, PageParams, page_params, paginate, parse_sort
-from app.models import Promotion
+from app.models import FeaturedProduct, Promotion
 from app.services import images, promotions
 from app.services.profiles import Principal
 
@@ -35,8 +35,11 @@ MAX_IMAGE_BYTES = 8 * 1024 * 1024
 LinkType = Literal["none", "product", "category"]
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=60)]
 Subtitle = Annotated[str, StringConstraints(strip_whitespace=True, max_length=100)]
+DiscountLabel = Annotated[str, StringConstraints(strip_whitespace=True, max_length=20)]
+FeaturedKind = Literal["product_of_day", "featured"]
 
 BANNER_SORTS = {"sort_order": Promotion.sort_order, "starts_at": Promotion.starts_at}
+FEATURED_SORTS = {"sort_order": FeaturedProduct.sort_order, "starts_at": FeaturedProduct.starts_at}
 
 
 # ---- banners ----------------------------------------------------------------------------------
@@ -207,4 +210,142 @@ def delete_banner(
     db: Session = Depends(get_db),
 ) -> Response:
     promotions.delete_banner(db, request.app.state.settings.MEDIA_ROOT, principal, banner_id)
+    return Response(status_code=204)
+
+
+# ---- product of the day and featured products -------------------------------------------------
+
+
+def _blank_label_is_none(value: str | None) -> str | None:
+    return value or None
+
+
+class FeaturedIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    product_id: UUID
+    kind: FeaturedKind
+    discount_label: DiscountLabel | None = None
+    starts_on: date | None = None
+    ends_on: date | None = None
+    sort_order: int = Field(0, ge=0, le=999)
+    is_active: bool = True
+
+    _label = field_validator("discount_label")(_blank_label_is_none)
+
+
+class FeaturedPatch(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    product_id: UUID | None = None
+    kind: FeaturedKind | None = None
+    discount_label: DiscountLabel | None = None
+    starts_on: date | None = None
+    ends_on: date | None = None
+    sort_order: int | None = Field(None, ge=0, le=999)
+    is_active: bool | None = None
+    expected_updated_at: datetime | None = None
+
+    _label = field_validator("discount_label")(_blank_label_is_none)
+
+
+class FeaturedAdminOut(BaseModel):
+    id: UUID
+    product_id: UUID
+    product_name: str
+    product_sku: str
+    thumb_url: str | None
+    product_active: bool
+    kind: FeaturedKind
+    discount_label: str | None
+    starts_on: date | None
+    ends_on: date | None
+    sort_order: int
+    is_active: bool
+    status: promotions.FeaturedStatus
+    updated_at: datetime
+
+
+def _featured_outs(db: Session, rows: list[FeaturedProduct]) -> list[FeaturedAdminOut]:
+    contexts = promotions.featured_contexts(db, rows)
+    at = promotions.now()
+    outs = []
+    for row in rows:
+        context = contexts[row.id]  # the product row is never deleted without its featured row
+        outs.append(
+            FeaturedAdminOut(
+                id=row.id,
+                product_id=row.product_id,
+                product_name=promotions.display_name(context.product),
+                product_sku=context.product.sku,
+                thumb_url=context.thumb_url,
+                product_active=context.visible,
+                kind=row.kind,
+                discount_label=row.discount_label,
+                starts_on=promotions.starts_on(row.starts_at),
+                ends_on=promotions.ends_on(row.ends_at),
+                sort_order=row.sort_order,
+                is_active=row.is_active,
+                status=promotions.featured_status(row, context.visible, at),
+                updated_at=row.updated_at,
+            )
+        )
+    return outs
+
+
+@router.get("/featured", response_model=Page[FeaturedAdminOut])
+def list_featured(
+    sort: str | None = Query(None, max_length=32),
+    params: PageParams = Depends(page_params),
+    _principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> Page[FeaturedAdminOut]:
+    order = parse_sort(sort, FEATURED_SORTS, "sort_order", tiebreaker=FeaturedProduct.created_at)
+    page = paginate(
+        db, select(FeaturedProduct).order_by(*order, FeaturedProduct.id), params, lambda row: row
+    )
+    return Page[FeaturedAdminOut](
+        items=_featured_outs(db, page.items),
+        page=page.page,
+        page_size=page.page_size,
+        total=page.total,
+    )
+
+
+@router.post("/featured", response_model=FeaturedAdminOut, status_code=201)
+def create_featured(
+    body: FeaturedIn,
+    principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> FeaturedAdminOut:
+    return _featured_outs(db, [promotions.create_featured(db, principal, body)])[0]
+
+
+@router.get("/featured/{featured_id}", response_model=FeaturedAdminOut)
+def read_featured(
+    featured_id: UUID,
+    _principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> FeaturedAdminOut:
+    return _featured_outs(db, [promotions.get_featured(db, featured_id)])[0]
+
+
+@router.patch("/featured/{featured_id}", response_model=FeaturedAdminOut)
+def update_featured(
+    featured_id: UUID,
+    body: FeaturedPatch,
+    principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> FeaturedAdminOut:
+    row = promotions.update_featured(db, principal, featured_id, body, set(body.model_fields_set))
+    return _featured_outs(db, [row])[0]
+
+
+@router.delete("/featured/{featured_id}", status_code=204)
+def delete_featured(
+    featured_id: UUID,
+    principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> Response:
+    promotions.delete_featured(db, principal, featured_id)
     return Response(status_code=204)
