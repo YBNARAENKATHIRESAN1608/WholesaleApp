@@ -124,8 +124,11 @@ Full list: `.planning/phases/*/NN-CONTEXT.md` (decisions sections). Highlights:
 | 5 | Security Hardening & Deployment | ○ not started |
 
 **Phase 4 so far:** decisions written (`04-CONTEXT.md`), screen design approved (`04-UI-SPEC.md`),
-code patterns mapped (`04-PATTERNS.md`). **In progress:** writing the build plans (`04-NN-PLAN.md`).
-**Next:** check the plans → build them wave by wave → review → verify → owner phone test → merge.
+code patterns mapped (`04-PATTERNS.md`), **21 build plans written** (`04-01-PLAN.md` … `04-21-PLAN.md`,
+8 waves; wave 1 = 04-01 tracer + migration 0005). **In progress:** plan check.
+**Next:** fix any plan-check findings → build wave by wave (`/gsd-execute-phase 4`) → review → verify →
+owner phone test → merge. Migration 0005 (all Phase 4 schema, incl. the invoice-prefix CHECK) is applied
+live in plan 04-02 with check_supabase before/after.
 
 Key Phase 4 choices: Razorpay checkout runs on a backend-served web page opened inside the app (works
 in Expo Go, no paid build); invoice number given in the same database transaction as the payment
@@ -134,7 +137,10 @@ expire after 10 minutes and return stock; refunds are manual (owner marks refund
 
 Test counts at the end of Phase 3: backend 1,215 passed; admin 522 passed; mobile 268 passed.
 
+Owner audit fixes done 2026-12-11 (commit 08d11c8): first-login password change lands on Home;
+mid-session 403s route to Change password / sign-in (app + admin); admin→member needs business details;
+CSV download revoke delay; product id URL-encoded. The invoice-prefix DB CHECK is part of migration 0005.
+
 Known follow-ups carried from Phase 3 (see `.planning/phases/03-*/03-UAT.md`): push on a dev build,
 real SMTP e-mail, re-run `check:secrets` after `write_mobile_env.py`, owner retest of the new request
-form, v5 deviations, app name. Small fix to do: after a first-login password change the app should go
-to Home, not Account (`mobile/app/.../change-password.tsx`, `router.replace("/account")`).
+form, v5 deviations, app name.
