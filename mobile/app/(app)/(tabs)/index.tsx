@@ -1,4 +1,5 @@
-// Home (UI-SPEC A5): gradient header with search, category icons, the first 8 products.
+// Home (UI-SPEC A5 and Phase 4 A6): gradient header with search, the owner's banners, the product of
+// the day, category icons, then featured products (or the first 8 products when none are featured).
 import { useRouter } from "expo-router";
 import { useCallback, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, useWindowDimensions, View } from "react-native";
@@ -11,6 +12,7 @@ import {
   CategoryTile,
   GradientHeader,
   ProductCard,
+  ProductOfTheDay,
   SearchField,
   useQuickAdd,
 } from "../../../src/components/catalogue";
@@ -24,6 +26,10 @@ const SKELETON_TILES = 5;
 function HomeSkeleton({ cardWidth }: { cardWidth: number }) {
   return (
     <View accessible accessibilityLabel="Loading" accessibilityLiveRegion="polite" style={{ gap: space.lg }}>
+      <View
+        testID="skeleton-banner"
+        style={{ height: 144, borderRadius: radius.lg, backgroundColor: colors.skeleton }}
+      />
       <View style={{ flexDirection: "row", gap: space.md }}>
         {Array.from({ length: SKELETON_TILES }, (_, i) => (
           <View
@@ -91,7 +97,12 @@ export default function HomeScreen() {
   const loading = !failed && (!home.data || !products.data);
   const categories = home.data?.categories ?? [];
   const items = products.data?.items ?? [];
-  const productsTitle = (home.data?.featured.length ?? 0) > 0 ? "Featured products" : "Products";
+  const featured = home.data?.featured ?? [];
+  const productOfTheDay = home.data?.product_of_the_day ?? null;
+  // The owner's featured products in the owner's order; none featured falls back to the first 8 by name.
+  const hasFeatured = featured.length > 0;
+  const gridProducts: ProductCardData[] = (hasFeatured ? featured : items).slice(0, 8);
+  const productsTitle = hasFeatured ? "Featured products" : "Products";
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.cream }}>
@@ -120,6 +131,15 @@ export default function HomeScreen() {
           ) : (
             <>
               <BannerSlot banners={home.data?.banners ?? []} onOpen={openBanner} />
+
+              {productOfTheDay ? (
+                <View style={{ gap: space.md }}>
+                  <Text role="heading" accessibilityRole="header">
+                    Product of the day
+                  </Text>
+                  <ProductOfTheDay product={productOfTheDay} onOpen={open} />
+                </View>
+              ) : null}
 
               {categories.length > 0 ? (
                 <View style={{ gap: space.md }}>
@@ -151,7 +171,7 @@ export default function HomeScreen() {
                 </View>
               ) : null}
 
-              {items.length === 0 ? (
+              {gridProducts.length === 0 ? (
                 <EmptyState
                   icon="basket-outline"
                   title="No products yet"
@@ -163,7 +183,7 @@ export default function HomeScreen() {
                     {productsTitle}
                   </Text>
                   <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.md, paddingBottom: space.sm }}>
-                    {items.slice(0, 8).map((product) => (
+                    {gridProducts.map((product) => (
                       <ProductCard
                         key={product.id}
                         product={product}
