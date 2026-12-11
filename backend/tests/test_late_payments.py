@@ -17,7 +17,7 @@ from app.models import AuditLog, Invoice, OrderItem, Payment, Product
 from app.services import order_expiry
 from app.services.catalogue import now_utc
 from tests import test_payments as shared
-from tests.test_admin_payments import mark_refunded
+from tests.test_admin_payments import mark_paid, mark_refunded
 from tests.test_pay_page import confirm_body
 from tests.test_payments import captured_event, open_session, post_event, razorpay_order_id_of
 
@@ -149,6 +149,87 @@ def test_a_repeated_webhook_for_a_late_payment_changes_nothing(
 
     assert audit_count(db_session, "payment.late") == 1
     assert_flagged(db_client, db_session, member_headers, admin_headers, member, order, stock)
+
+
+@pytest.fixture
+def settled_offline(db_client, db_session, member_headers, admin_headers, reference_order):
+    """The reference order with its payment page open, then marked paid by the owner (BE-WR-02).
+
+    Returns ``(member, order, razorpay_order_id, path)``.
+    """
+    member, order = reference_order
+    opened = open_session(db_client, member_headers(member), order)
+    assert opened.status_code == 201
+    razorpay_order_id = razorpay_order_id_of(db_session, order)
+    order.status = "confirmed"  # the owner moved it past Placed, so "mark paid" is allowed
+    db_session.flush()
+    settled = mark_paid(db_client, admin_headers, order, "pending", note="Cash at the shop")
+    assert settled.status_code == 200, settled.text
+    return member, order, razorpay_order_id, opened.json()["path"]
+
+
+def assert_duplicate_flagged(db_client, db_session, admin_headers, order, *, order_state):
+    db_session.refresh(order)
+    assert order.payment_status == order_state  # the order's own state is never rewritten
+    payments = db_session.scalars(select(Payment).where(Payment.order_id == order.id))
+    rows = {p.provider: p for p in payments}
+    assert rows["razorpay"].status == "paid"
+    assert rows["razorpay"].paid_at is not None
+    assert audit_count(db_session, "payment.duplicate") == 1
+    assert audit_count(db_session, "payment.paid") == 0
+    assert db_session.scalar(select(func.count()).select_from(Invoice)) == 1  # the offline one
+
+    detail = db_client.get(f"/admin/orders/{order.id}", headers=admin_headers).json()
+    assert detail["needs_review"] is True
+    assert detail["needs_review_reason"] == "duplicate_payment"
+    listed = db_client.get("/admin/orders?payment=needs_review", headers=admin_headers).json()
+    assert [row["id"] for row in listed["items"]] == [str(order.id)]
+    assert listed["items"][0]["needs_review"] is True
+    dashboard = db_client.get("/admin/dashboard", headers=admin_headers).json()
+    assert dashboard["payments_to_review"] == 1
+
+
+def test_a_razorpay_payment_on_an_order_the_owner_already_settled_is_flagged_not_merged(
+    db_client, db_session, admin_headers, settled_offline
+):
+    _, order, razorpay_order_id, _ = settled_offline
+
+    response = post_event(db_client, captured_event(razorpay_order_id))
+
+    assert response.status_code == 200
+    assert_duplicate_flagged(db_client, db_session, admin_headers, order, order_state="paid")
+    again = post_event(db_client, captured_event(razorpay_order_id))  # a repeat delivery
+    assert again.status_code == 200
+    assert audit_count(db_session, "payment.duplicate") == 1
+
+
+def test_a_checkout_confirm_on_a_settled_order_tells_the_member_it_is_paid_and_flags_it(
+    db_client, db_session, admin_headers, settled_offline
+):
+    _, order, razorpay_order_id, path = settled_offline
+
+    response = db_client.post(f"{path}/confirm", json=confirm_body(razorpay_order_id))
+
+    assert (response.status_code, response.json()) == (200, {"result": "already_paid"})
+    assert_duplicate_flagged(db_client, db_session, admin_headers, order, order_state="paid")
+
+
+def test_a_payment_never_turns_a_refunded_order_back_into_paid(
+    db_client, db_session, admin_headers, settled_offline
+):
+    _, order, razorpay_order_id, _ = settled_offline
+    refunded = mark_refunded(db_client, admin_headers, order, "paid", note="Refunded")
+    assert refunded.status_code == 200, refunded.text
+
+    assert post_event(db_client, captured_event(razorpay_order_id)).status_code == 200
+
+    assert_duplicate_flagged(db_client, db_session, admin_headers, order, order_state="refunded")
+    # The owner refunds the extra money too and records it: the flag clears.
+    cleared = mark_refunded(db_client, admin_headers, order, "refunded", note="Refunded twice")
+    assert cleared.status_code == 200, cleared.text
+    detail = db_client.get(f"/admin/orders/{order.id}", headers=admin_headers).json()
+    assert detail["needs_review"] is False
+    assert detail["payment_state"] == "refunded"
 
 
 def test_a_payment_that_wins_the_race_with_the_deadline_is_a_normal_paid_order(

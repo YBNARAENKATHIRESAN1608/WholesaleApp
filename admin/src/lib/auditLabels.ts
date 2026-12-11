@@ -33,6 +33,7 @@ export const AUDIT_LABELS: Record<string, string> = {
   "stock.adjust": "Adjusted stock",
   "payment.paid": "Payment received online",
   "payment.late": "Payment received after the order ended",
+  "payment.duplicate": "Second payment received on an order already settled",
   "payment.failed": "Payment failed",
   "payment.amount_mismatch": "Payment amount did not match",
   "payment.mark_paid": "Marked order paid",

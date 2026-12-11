@@ -38,6 +38,7 @@ AUDIT_ACTIONS: frozenset[str] = frozenset(
         # Phase 4
         "payment.paid",
         "payment.late",
+        "payment.duplicate",
         "payment.failed",
         "payment.amount_mismatch",
         "payment.mark_paid",

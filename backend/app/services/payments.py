@@ -20,7 +20,7 @@ from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, and_, exists, select
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -51,7 +51,7 @@ CURRENCY = "INR"
 # The app's own deep link always; Expo Go links (exp://, exps://) only outside production.
 RETURN_URL_RE = re.compile(r"(?P<scheme>wholesale|exps?)://[^\s\x00-\x1f\x7f]*")
 
-MarkPaidResult = Literal["paid", "already_paid", "late", "ignored"]
+MarkPaidResult = Literal["paid", "already_paid", "late", "duplicate", "ignored"]
 PageState = Literal["ready", "expired", "not_payable", "not_configured"]
 
 
@@ -120,9 +120,37 @@ def paid_payment_exists() -> ColumnElement[bool]:
     )
 
 
+def paid_payment_count() -> ColumnElement[int]:
+    """SQL scalar: how many paid (not refunded) payment rows the order has. Correlated to Order."""
+    return (
+        select(func.count())
+        .select_from(Payment)
+        .where(Payment.order_id == Order.id, Payment.status == "paid")
+        .correlate(Order)
+        .scalar_subquery()
+    )
+
+
 def needs_review_clause() -> ColumnElement[bool]:
-    """A cancelled order that holds a paid payment: money to refund or to explain (UI-36)."""
-    return and_(Order.status == "cancelled", paid_payment_exists())
+    """Money the owner must look at (UI-36, D-09, BE-WR-02). Any of:
+
+    * a cancelled order that holds a paid payment (money to refund or to explain);
+    * a refunded order that still holds a paid payment (money arrived after the refund);
+    * an order with two or more paid payments (collected twice).
+    """
+    paid = paid_payment_exists()
+    return or_(
+        and_(Order.status == "cancelled", paid),
+        and_(Order.payment_status == "refunded", paid),
+        paid_payment_count() > 1,
+    )
+
+
+def needs_review(order: Order, paid_count: int) -> bool:
+    """The Python twin of ``needs_review_clause`` for an order and its paid payment count."""
+    if paid_count < 1:
+        return False
+    return paid_count > 1 or order.status == "cancelled" or order.payment_status == "refunded"
 
 
 def current_payment(db: Session, order_id: UUID) -> Payment | None:
@@ -163,31 +191,35 @@ def payment_fields(db: Session, order: Order, *, admin: bool) -> dict[str, Any]:
 
     Members never get the Razorpay ids, the attempts or the owner's note (T-04-31).
     """
-    has_paid = bool(
-        db.scalar(select(paid_payment_exists()).select_from(Order).where(Order.id == order.id))
+    paid_count = int(
+        db.scalar(select(paid_payment_count()).select_from(Order).where(Order.id == order.id)) or 0
     )
+    has_paid = paid_count > 0
     current = current_payment(db, order.id)
     minutes = timeout_minutes(db)
-    needs_review = order.status == "cancelled" and has_paid
+    needs_review_now = needs_review(order, paid_count)
     fields: dict[str, Any] = {
         "payment_state": payment_state(order, has_paid),
         "payment_due_at": payment_due_at(order, minutes),
         "can_pay": is_payable(order, now_utc(), minutes),
         "paid_at": current.paid_at if current is not None else None,
         "refunded_at": current.refunded_at if current is not None else None,
-        "needs_review": needs_review,
+        "needs_review": needs_review_now,
         "invoice": _invoice_out(db, order.id),
     }
     if admin:
         reason = None
-        if needs_review:
+        if needs_review_now:
             paid_at = current.paid_at if current is not None else None
             late = (
                 paid_at is not None
                 and order.cancelled_at is not None
                 and paid_at > order.cancelled_at
             )
-            reason = "late_payment" if late else "cancelled_after_payment"
+            if paid_count > 1 or order.payment_status == "refunded":
+                reason = "duplicate_payment"  # BE-WR-02: money collected on a settled order
+            else:
+                reason = "late_payment" if late else "cancelled_after_payment"
         fields["needs_review_reason"] = reason
         fields["payment"] = (
             None
@@ -347,6 +379,8 @@ def mark_paid(
     * ``already_paid``: this payment was recorded before; nothing changes;
     * ``late``: the order was cancelled meanwhile; the payment is recorded and flagged, the order
       and its stock are left alone (D-09);
+    * ``duplicate``: the order was already paid (offline or by another payment) or refunded; the
+      payment is recorded and the order flagged for review, the order's state is not changed;
     * ``ignored``: unknown Razorpay order, or the amount or currency is not the order's.
 
     The caller has already proved the sender (webhook HMAC or checkout signature).
@@ -428,6 +462,22 @@ def _mark_paid(
         "razorpay_payment_id": razorpay_payment_id,
         "source": source,
     }
+
+    if order.payment_status in ("paid", "refunded"):
+        # The order's money is already settled by another payment (an offline "mark paid", or a
+        # refund the owner recorded). Real money has now arrived a second time: record it on its
+        # own row and flag the order for the owner, but never touch the order's state, issue a
+        # second invoice or turn a refunded order back into a paid one (BE-WR-02, D-09).
+        audit.record(
+            db,
+            None,
+            "payment.duplicate",
+            "payment",
+            str(order.id),
+            {**details, "order_payment_status": order.payment_status},
+        )
+        db.commit()
+        return "duplicate"
 
     if order.status == "cancelled":
         audit.record(db, None, "payment.late", "payment", str(order.id), details)
@@ -592,7 +642,9 @@ def _mark_refunded(
     state = payment_state(order, bool(paid_rows))
     if state != expected_state:
         raise _payment_changed()
-    if state != "paid" or not paid_rows:
+    # A "refunded" order that still holds a paid row is money that arrived after the refund
+    # (BE-WR-02): the owner clears it here once that extra payment is refunded too.
+    if state not in ("paid", "refunded") or not paid_rows:
         raise _not_allowed()
 
     refunded_at = now_utc()
@@ -927,6 +979,8 @@ def _confirm_checkout(
         raise expired
     if result == "already_paid":
         db.commit()  # mark_paid changed nothing; keep the session closed for good
+    if result == "duplicate":
+        return "already_paid"  # the order is paid; the owner has been flagged about the extra money
     return result
 
 

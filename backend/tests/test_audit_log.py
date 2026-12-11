@@ -25,6 +25,7 @@ WALKED_DIRS = ("app", "scripts")
 PHASE_4_CODES = {
     "payment.paid",
     "payment.late",
+    "payment.duplicate",
     "payment.failed",
     "payment.amount_mismatch",
     "payment.mark_paid",
@@ -177,8 +178,8 @@ def test_the_walk_catches_an_unlisted_code_and_a_hidden_action():
     assert found[12] == ({"product.import_create"}, False)
 
 
-def test_the_list_holds_the_25_old_and_the_23_new_codes():
-    assert len(AUDIT_ACTIONS) == 48
+def test_the_list_holds_the_25_old_codes_and_the_phase_4_codes():
+    assert len(AUDIT_ACTIONS) == 49
     assert PHASE_4_CODES <= AUDIT_ACTIONS
     assert len(AUDIT_ACTIONS - PHASE_4_CODES) == 25
     assert AUDIT_ENTITY_TYPES == (
