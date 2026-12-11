@@ -143,26 +143,41 @@ Plans:
 **Plans:** 21 plans
 
 Plans:
+**Wave 1**
 - [ ] 04-01-PLAN.md — Tracer: online order paid through a signed Razorpay webhook gets INV/26-27/0001 in the same transaction; migration 0005; Razorpay adapter and fake (wave 1)
+
+**Wave 2** *(blocked on Wave 1 completion)*
 - [ ] 04-02-PLAN.md — [BLOCKING] Approval record, reportlab/pypdf pins, Noto Sans rupee font, settings documented, live upgrade to 0005 (wave 2)
 - [ ] 04-03-PLAN.md — Backend-served Razorpay checkout page and signed confirm, six reviewed public routes, router mount points (wave 2)
+
+**Wave 3** *(blocked on Wave 2 completion)*
 - [ ] 04-04-PLAN.md — Payment status everywhere: one state rule, failed payments, needs-review flag, admin payment filters, CSV columns (wave 3)
 - [ ] 04-05-PLAN.md — GST invoice PDF (ReportLab), amount in words, member and admin downloads, missing-details path (wave 3)
 - [ ] 04-06-PLAN.md — Promotions API: banners with images, product of the day, featured, filled /home (wave 3)
+- [ ] 04-17-PLAN.md — App Payment screen with in-app Razorpay checkout; expo-web-browser, file-system, sharing pins (wave 3)
+
+**Wave 4** *(blocked on Wave 3 completion)*
 - [ ] 04-07-PLAN.md — Credit switch and credit orders, invoice on confirm, mark paid offline, mark refunded, refund webhook (wave 4)
 - [ ] 04-08-PLAN.md — Dashboard API, audit-log API with checked action codes, DPDP consent record (D-20) (wave 4)
-- [ ] 04-09-PLAN.md — Unpaid-order expiry sweep (lifespan + reads) and late payments end to end (wave 5)
 - [ ] 04-10-PLAN.md — Admin Orders: payment badges, filters, invoice column, Payment card, review banner, new icons (wave 4)
+- [ ] 04-18-PLAN.md — App checkout payment options (online / credit) and Confirmation variants (wave 4)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 04-09-PLAN.md — Unpaid-order expiry sweep (lifespan + reads) and late payments end to end (wave 5)
 - [ ] 04-11-PLAN.md — Admin order actions: mark paid / refunded dialogs, Invoice card and download (wave 5)
 - [ ] 04-12-PLAN.md — Admin Members credit switch and Request consent row (wave 5)
 - [ ] 04-13-PLAN.md — Admin Dashboard as the landing page (wave 5)
-- [ ] 04-14-PLAN.md — Admin Promotions: Banners tab, banner form with preview, product picker (wave 6)
-- [ ] 04-15-PLAN.md — Admin Promotions: Featured products tab and dialog (wave 7)
-- [ ] 04-16-PLAN.md — Admin Audit log screen and plain-English action labels (wave 7)
-- [ ] 04-17-PLAN.md — App Payment screen with in-app Razorpay checkout; expo-web-browser, file-system, sharing pins (wave 3)
-- [ ] 04-18-PLAN.md — App checkout payment options (online / credit) and Confirmation variants (wave 4)
 - [ ] 04-19-PLAN.md — App orders payment states and invoice download (wave 5)
 - [ ] 04-20-PLAN.md — App Home banners, product of the day, featured with tags; consent version (wave 5)
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [ ] 04-14-PLAN.md — Admin Promotions: Banners tab, banner form with preview, product picker (wave 6)
+
+**Wave 7** *(blocked on Wave 6 completion)*
+- [ ] 04-15-PLAN.md — Admin Promotions: Featured products tab and dialog (wave 7)
+- [ ] 04-16-PLAN.md — Admin Audit log screen and plain-English action labels (wave 7)
+
+**Wave 8** *(blocked on Wave 7 completion)*
 - [ ] 04-21-PLAN.md — Phase gate: audit sweep over every mutating admin route, full suites, Razorpay run guides (wave 8)
 **UI hint**: yes
 
