@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { apiFetch, apiJson } from "../../lib/api";
 import { countersKey } from "../../lib/counters";
+import { DASHBOARD_KEY } from "../dashboard/api";
 import { exportStamp } from "../import-export/api";
 import type { Page } from "../members/api";
 
@@ -258,9 +259,6 @@ export const orderKeys = {
   list: (params: OrderListParams) => ["orders", params] as const,
   one: (id: string) => ["order", id] as const,
 };
-
-/** The dashboard query key. Plan 04-13 uses the same literal for its query. */
-export const DASHBOARD_KEY = ["dashboard"] as const;
 
 /** After a status or payment change: the lists, the order itself, the sidebar counters and the dashboard (T-03-54). */
 export function invalidateOrders(client: QueryClient, id?: string): Promise<unknown> {
