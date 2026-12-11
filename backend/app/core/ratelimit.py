@@ -197,6 +197,10 @@ def enforce_request_status_rate_limit(request: Request) -> None:
     _enforce_public_limit(request, "request_status_limiter")
 
 
+def enforce_payment_page_rate_limit(request: Request) -> None:
+    _enforce_public_limit(request, "payment_page_limiter")
+
+
 def enforce_password_rate_limit(
     request: Request, principal: Principal = Depends(authenticate)
 ) -> None:

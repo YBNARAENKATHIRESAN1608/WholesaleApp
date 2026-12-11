@@ -43,6 +43,7 @@ from app.routers import (
     me,
     media,
     orders,
+    pay,
     webhooks,
 )
 from app.services.auth_admin import AuthAdmin, build_auth_admin
@@ -51,13 +52,18 @@ from app.services.razorpay import RazorpayGateway, build_razorpay
 
 # The only routes that answer without a login. A test pins this set; adding to it is a
 # deliberate, reviewed decision. The two account-request routes are reviewed public routes (D-13):
-# rate limited, body capped, and they return nothing but a status.
+# rate limited, body capped, and they return nothing but a status. The two /pay routes are reviewed
+# too (D-01, D-03): the member's checkout page and its confirm call are identified by a single-use
+# session token and, for the confirm, by Razorpay's signature; both are rate limited and neither
+# ever reads the Supabase login.
 PUBLIC_ROUTES = frozenset(
     {
         ("GET", "/health"),
         ("POST", "/webhooks/razorpay"),
         ("POST", "/account-requests"),
         ("GET", "/account-requests/status"),
+        ("GET", "/pay/{token}"),
+        ("POST", "/pay/{token}/confirm"),
     }
 )
 
@@ -109,13 +115,18 @@ def create_app(
     app.state.request_status_limiter = KeyedRateLimiter(
         settings.RATE_LIMIT_REQUEST_STATUS, settings.RATE_LIMIT_STORAGE_URI
     )
+    app.state.payment_page_limiter = KeyedRateLimiter(
+        settings.RATE_LIMIT_PAYMENT_PAGE, settings.RATE_LIMIT_STORAGE_URI
+    )
     app.add_exception_handler(RateLimitExceeded, rate_limit_exceeded_handler)
 
-    # Public: the liveness probe, the Razorpay webhook (authenticated by HMAC signature) and the
-    # account requests (D-13: each route depends on its rate limiter). Never under protected.
+    # Public: the liveness probe, the Razorpay webhook (authenticated by HMAC signature), the
+    # account requests (D-13: each route depends on its rate limiter) and the payment page. Never
+    # under protected.
     app.include_router(health.router)
     app.include_router(webhooks.router)
     app.include_router(account_requests.router)
+    app.include_router(pay.router)
 
     # Deny by default, admin side: every /admin router mounts under this parent. require_admin runs
     # the role check before the must-change gate (it still depends on get_current_user), so a

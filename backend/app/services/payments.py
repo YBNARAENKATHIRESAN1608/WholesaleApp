@@ -14,7 +14,9 @@ import hashlib
 import logging
 import re
 import secrets
+from dataclasses import dataclass
 from datetime import datetime, timedelta
+from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
@@ -28,11 +30,21 @@ from app.models import BusinessSettings, Order, Payment, PaymentSession
 from app.services import audit, invoices
 from app.services.catalogue import now_utc
 from app.services.orders import _busy, _is_lock_timeout, _set_lock_timeout
-from app.services.razorpay import RazorpayError, RazorpayGateway, to_paise
+from app.services.razorpay import (
+    RazorpayError,
+    RazorpayGateway,
+    checkout_signature_ok,
+    to_paise,
+)
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_TIMEOUT_MINUTES = 10
+# A confirm may arrive this long after the page link expired: the signature, not the token, is
+# the proof of payment, and a member can finish a slow bank step after the link ran out.
+CONFIRM_GRACE = timedelta(minutes=30)
+DEFAULT_BUSINESS_NAME = "Wholesale"
+MIN_CHECKOUT_TIMEOUT_SECONDS = 60
 MAX_RETURN_URL = 300
 CURRENCY = "INR"
 
@@ -40,6 +52,7 @@ CURRENCY = "INR"
 RETURN_URL_RE = re.compile(r"(?P<scheme>wholesale|exps?)://[^\s\x00-\x1f\x7f]*")
 
 MarkPaidResult = Literal["paid", "already_paid", "late", "ignored"]
+PageState = Literal["ready", "expired", "not_payable", "not_configured"]
 
 
 # ---- payment window -----------------------------------------------------------------------------
@@ -297,6 +310,172 @@ def _mark_paid(
     audit.record(db, None, "payment.paid", "payment", str(order.id), details)
     db.commit()
     return "paid"
+
+
+# ---- the checkout page --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class PageContext:
+    """What the public checkout page may show. Public values only: never a secret or a token."""
+
+    state: PageState
+    business_name: str
+    key_id: str = ""
+    amount_paise: int = 0
+    currency: str = CURRENCY
+    razorpay_order_id: str = ""
+    order_id: str = ""
+    order_no: str = ""
+    total_display: str = ""
+    timeout_seconds: int = MIN_CHECKOUT_TIMEOUT_SECONDS
+    confirm_path: str = ""
+    return_url: str = ""
+
+
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("ascii", "replace")).hexdigest()
+
+
+def _rupees(amount: Decimal) -> str:
+    """The amount with the rupee sign and Indian digit grouping, such as ``₹1,23,456.50``."""
+    whole, _, paise = f"{amount:.2f}".partition(".")
+    head, tail = whole[:-3], whole[-3:]
+    groups = []
+    while len(head) > 2:
+        groups.insert(0, head[-2:])
+        head = head[:-2]
+    if head:
+        groups.insert(0, head)
+    return "₹" + ",".join([*groups, tail]) + "." + paise
+
+
+def page_context(
+    db: Session, settings: Settings, gateway: RazorpayGateway | None, token: str
+) -> PageContext:
+    """The state of the payment page for ``token`` (read only; the page never changes anything)."""
+    legal_name = db.scalar(select(BusinessSettings.legal_name).limit(1))
+    business_name = (legal_name or "").strip() or DEFAULT_BUSINESS_NAME
+
+    session = db.scalar(
+        select(PaymentSession).where(PaymentSession.token_hash == _token_hash(token))
+    )
+    now = now_utc()
+    if session is None:
+        return PageContext("expired", business_name)
+    # The link back to the app is the session's own, so a stopped payment still returns there.
+    known = {"order_id": str(session.order_id), "return_url": session.return_url}
+    if session.used_at is not None or now >= session.expires_at:
+        return PageContext("expired", business_name, **known)
+
+    order = db.get(Order, session.order_id)
+    minutes = timeout_minutes(db)
+    if order is None or not is_payable(order, now, minutes):
+        return PageContext("not_payable", business_name, **known)
+    if gateway is None or not settings.payments_configured:
+        return PageContext("not_configured", business_name, **known)
+
+    due = payment_due_at(order, minutes)
+    assert due is not None  # noqa: S101 - is_payable was true
+    return PageContext(
+        state="ready",
+        business_name=business_name,
+        key_id=gateway.key_id,
+        amount_paise=to_paise(order.total),
+        currency=CURRENCY,
+        razorpay_order_id=session.razorpay_order_id,
+        order_id=str(order.id),
+        order_no=order.order_no,
+        total_display=_rupees(order.total),
+        timeout_seconds=max(MIN_CHECKOUT_TIMEOUT_SECONDS, int((due - now).total_seconds())),
+        confirm_path=f"/pay/{token}/confirm",
+        return_url=session.return_url,
+    )
+
+
+def confirm_checkout(
+    db: Session,
+    settings: Settings,
+    token: str,
+    *,
+    razorpay_order_id: str,
+    razorpay_payment_id: str,
+    razorpay_signature: str,
+) -> Literal["paid", "already_paid", "late"]:
+    """The page's success callback, proved by Razorpay's signature (PAY-02, D-03).
+
+    The signature is checked against the SESSION's own Razorpay order id, never an id the browser
+    sent, so a valid signature for some other payment cannot pay this order. A refusal changes
+    nothing. The session is marked used in the same commit that marks the order paid.
+    """
+    try:
+        return _confirm_checkout(
+            db,
+            settings,
+            token,
+            razorpay_order_id=razorpay_order_id,
+            razorpay_payment_id=razorpay_payment_id,
+            razorpay_signature=razorpay_signature,
+        )
+    except OperationalError as exc:
+        if not _is_lock_timeout(exc):
+            raise
+        db.rollback()
+        raise _busy() from None
+
+
+def _confirm_checkout(
+    db: Session,
+    settings: Settings,
+    token: str,
+    *,
+    razorpay_order_id: str,
+    razorpay_payment_id: str,
+    razorpay_signature: str,
+) -> Literal["paid", "already_paid", "late"]:
+    expired = ApiError(410, "This payment link has expired", "session_expired")
+    _set_lock_timeout(db)
+    session = db.execute(
+        select(PaymentSession)
+        .where(PaymentSession.token_hash == _token_hash(token))
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    now = now_utc()
+    if session is None or now > session.expires_at + CONFIRM_GRACE:
+        raise expired
+
+    if session.used_at is not None:
+        payment_status = db.scalar(
+            select(Payment.status).where(Payment.razorpay_order_id == session.razorpay_order_id)
+        )
+        if payment_status in ("paid", "refunded"):
+            return "already_paid"
+        raise expired
+
+    if razorpay_order_id != session.razorpay_order_id or not checkout_signature_ok(
+        session.razorpay_order_id,
+        razorpay_payment_id,
+        razorpay_signature,
+        settings.RAZORPAY_KEY_SECRET,
+    ):
+        raise ApiError(400, "Invalid signature", "invalid_signature")
+
+    session.used_at = now
+    result = mark_paid(
+        db,
+        razorpay_order_id=session.razorpay_order_id,
+        razorpay_payment_id=razorpay_payment_id,
+        amount_paise=None,
+        currency=None,
+        source="checkout",
+    )
+    if result == "ignored":  # the Razorpay order is not known any more: nothing was committed
+        db.rollback()
+        raise expired
+    if result == "already_paid":
+        db.commit()  # mark_paid changed nothing; keep the session closed for good
+    return result
 
 
 # ---- webhook events -----------------------------------------------------------------------------
