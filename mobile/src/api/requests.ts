@@ -39,6 +39,8 @@ export interface RequestSubmission extends SavedRequestForm {
   password: string;
   /** Always true: the form will not send until the privacy box is ticked. */
   privacy_accepted: true;
+  /** The version of the privacy notice the requester saw (D-20), for example "2026-12-10". */
+  privacy_notice_version: string;
   /** Honeypot. People never fill it in, so the app always sends "". */
   website: string;
 }
@@ -157,6 +159,7 @@ export async function submitRequest(form: RequestSubmission, idempotencyKey: str
         username: form.username,
         password: form.password,
         privacy_accepted: form.privacy_accepted,
+        privacy_notice_version: form.privacy_notice_version,
         website: form.website,
       }),
     },
