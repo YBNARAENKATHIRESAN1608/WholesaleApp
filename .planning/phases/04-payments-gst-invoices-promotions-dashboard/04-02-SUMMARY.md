@@ -3,7 +3,7 @@ phase: 04-payments-gst-invoices-promotions-dashboard
 plan: 02
 subsystem: payments
 tags: [reportlab, pypdf, noto-sans, approvals, alembic, live-migration, env-example]
-status: blocked
+status: complete
 
 requires:
   - phase: 04-payments-gst-invoices-promotions-dashboard
@@ -90,3 +90,18 @@ None.
 - Files exist and are committed: 04-APPROVALS.md, three font files, test_pdf_toolchain.py, pins, .env.example, .gitignore.
 - Commits: a262bea (Task 1), 9c1af45 (Task 2 documentation half); 2 measured by `rev-list` from 0fcc24b.
 - Not done: Task 2 steps d-f (live upgrade), blocked as above.
+
+## Resolution (2026-12-11, orchestrator, owner decision)
+
+The owner chose the invoice prefix `INV`. `backend/scripts/fix_invoice_prefix.py` changed the one
+live row from the Phase 2 test value `INVJIHJJIH` to `INV` (guarded on the exact old value, one
+`settings.update` audit row). Then Task 2 steps a–f ran:
+
+- a. `check_supabase.py --allow-pending-upgrade`: `INFO db_lockdown: live schema at 0004, code head 0005: upgrade pending (tables waiting: payment_sessions)`, `ALL CHECKS PASSED`
+- b. `db_status.py`: `schema=public current=0004 head=0005 profiles_oid=17706`
+- c. 0001–0004 unchanged against a585639 (exit 0)
+- d. `alembic upgrade head`: completed
+- e. `db_status.py --expect-head`: `schema=public current=0005 head=0005 profiles_oid=17706` (same oid)
+- f. `check_supabase.py`: `ALL CHECKS PASSED`, no upgrade-pending line
+
+Migration 0005 is live.
