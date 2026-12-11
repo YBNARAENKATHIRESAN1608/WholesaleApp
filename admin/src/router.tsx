@@ -4,6 +4,7 @@ import { ChangePasswordPage } from "./auth/ChangePasswordPage";
 import { CheckingSignIn, RequireAdmin, useAuth } from "./auth/AuthProvider";
 import { LoginPage } from "./auth/LoginPage";
 import { AppShell } from "./components/AppShell";
+import { AuditLogPage } from "./pages/audit-log/AuditLogPage";
 import { CategoriesPage } from "./pages/categories/CategoriesPage";
 import { DashboardPage } from "./pages/dashboard/DashboardPage";
 import { ImportExportPage } from "./pages/import-export/ImportExportPage";
@@ -63,6 +64,7 @@ export const routes: RouteObject[] = [
       { path: "promotions/banners/new", element: <BannerFormPage /> },
       { path: "promotions/banners/:bannerId", element: <BannerFormPage /> },
       { path: "import-export", element: <ImportExportPage /> },
+      { path: "audit-log", element: <AuditLogPage /> },
       { path: "settings", element: <SettingsPage /> },
       { path: "*", element: <NotFoundPage /> },
     ],

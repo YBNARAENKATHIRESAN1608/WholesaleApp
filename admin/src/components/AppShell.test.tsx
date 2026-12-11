@@ -77,7 +77,7 @@ const sidebar = () => screen.getByRole("navigation", { name: "Main" }).closest("
 const menuButton = () => screen.getByRole("button", { name: "Open menu" });
 
 describe("office shell (wide)", () => {
-  it("puts the skip link first, lists the nine sections in order (Dashboard first) and marks the current one", async () => {
+  it("puts the skip link first, lists the ten sections in order (Dashboard first) and marks the current one", async () => {
     await renderShell("/members");
     const user = userEvent.setup();
 
@@ -97,6 +97,7 @@ describe("office shell (wide)", () => {
       "Requests",
       "Promotions",
       "Import / Export",
+      "Audit log",
       "Settings",
     ]);
     expect(links.filter((a) => a.getAttribute("aria-current") === "page")).toEqual([links[4]]);

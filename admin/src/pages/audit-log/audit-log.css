@@ -1,0 +1,131 @@
+/* Audit log (Phase 4, B4). Uses only the existing theme variables. */
+
+.audit-intro {
+  margin: 0;
+}
+
+.audit-when {
+  white-space: nowrap;
+}
+
+.audit-action {
+  font-weight: var(--weight-strong);
+}
+
+/* The Who and Item cells wrap long text instead of cutting it. */
+.audit-who {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-xs);
+  color: var(--muted);
+}
+
+.audit-who-name,
+.audit-item {
+  display: block;
+  max-width: 280px;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+/* ---------- Detail dialog: 640 wide ---------- */
+
+.audit-dialog {
+  width: 640px;
+}
+
+.audit-dialog-body {
+  display: grid;
+  gap: var(--space-md);
+  align-content: start;
+}
+
+.audit-summary {
+  display: grid;
+  gap: var(--space-sm);
+  margin: 0;
+}
+
+.audit-summary > div {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 1fr);
+  gap: var(--space-sm);
+}
+
+.audit-summary dt {
+  color: var(--muted);
+}
+
+.audit-summary dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+  .audit-summary > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+}
+
+.audit-entry-number {
+  font-family: var(--font-mono);
+  font-size: var(--size-small);
+}
+
+.audit-changed-heading {
+  margin: 0;
+}
+
+/* The field and value table: values wrap, nothing is truncated. */
+.audit-changes {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.audit-changes th,
+.audit-changes td {
+  padding: var(--space-sm);
+  border-bottom: 1px solid var(--hairline);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.audit-changes thead th {
+  background: var(--table-head);
+  font-weight: var(--weight-strong);
+}
+
+.audit-changes .audit-field {
+  width: 35%;
+  font-weight: var(--weight-strong);
+}
+
+.audit-raw summary {
+  cursor: pointer;
+  min-height: 24px;
+  font-weight: var(--weight-strong);
+}
+
+/* The raw JSON scrolls sideways inside its own box; it is read with the keyboard too (tabindex 0). */
+.audit-raw pre {
+  margin: var(--space-sm) 0 0;
+  padding: var(--space-md);
+  overflow-x: auto;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius);
+  background: var(--table-head);
+  font-family: var(--font-mono);
+  font-size: var(--size-small);
+  font-weight: var(--weight-regular);
+  white-space: pre;
+}
+
+.audit-loading {
+  display: grid;
+  gap: var(--space-sm);
+}
