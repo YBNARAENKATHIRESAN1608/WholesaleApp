@@ -443,6 +443,9 @@ def _mark_paid(
 
 # ---- the owner's records: paid at the shop, refunded (PAY-03, PAY-04, D-05, D-07) ----------------
 
+RefundResult = Literal["refunded", "already_refunded", "ignored"]
+
+
 def _payment_changed() -> ApiError:
     return ApiError(
         409,
@@ -552,6 +555,125 @@ def _mark_paid_offline(
     db.commit()
     db.refresh(order)
     return order
+
+
+def mark_refunded(
+    db: Session,
+    actor_id: UUID,
+    order_id: UUID,
+    *,
+    note: str | None,
+    expected_state: PaymentState,
+) -> Order:
+    """Record a refund the owner already made. No refund API is ever called (D-05).
+
+    Allowed only while the order's money is ``paid``, which includes a payment that arrived after
+    the order was cancelled: this is how "Paid after the order ended" is cleared by hand.
+    """
+    try:
+        return _mark_refunded(db, actor_id, order_id, note=note, expected_state=expected_state)
+    except OperationalError as exc:
+        if not _is_lock_timeout(exc):
+            raise
+        db.rollback()
+        raise _busy() from None
+
+
+def _mark_refunded(
+    db: Session,
+    actor_id: UUID,
+    order_id: UUID,
+    *,
+    note: str | None,
+    expected_state: PaymentState,
+) -> Order:
+    order, rows = _lock_order_payments(db, order_id)
+    paid_rows = [row for row in rows if row.status == "paid"]
+    state = payment_state(order, bool(paid_rows))
+    if state != expected_state:
+        raise _payment_changed()
+    if state != "paid" or not paid_rows:
+        raise _not_allowed()
+
+    refunded_at = now_utc()
+    for row in paid_rows:
+        row.status = "refunded"
+        row.refunded_at = refunded_at
+        if note is not None:
+            row.note = note
+    order.payment_status = "refunded"
+    audit.record(
+        db,
+        actor_id,
+        "payment.mark_refunded",
+        "payment",
+        str(order.id),
+        {"order_no": order.order_no, "amount": order.total, "note": note},
+    )
+    db.commit()
+    db.refresh(order)
+    return order
+
+
+def refund_from_webhook(
+    db: Session, *, razorpay_payment_id: str, refund_id: str, amount_paise: int | None
+) -> RefundResult:
+    """Record a verified ``refund.processed`` event (D-05).
+
+    * ``refunded``: the paid payment with this Razorpay payment id and its order are now refunded;
+    * ``already_refunded``: it was refunded before (a repeat delivery); nothing changes;
+    * ``ignored``: unknown payment id, or a payment that was never paid.
+    """
+    try:
+        return _refund_from_webhook(
+            db,
+            razorpay_payment_id=razorpay_payment_id,
+            refund_id=refund_id,
+            amount_paise=amount_paise,
+        )
+    except OperationalError as exc:
+        if not _is_lock_timeout(exc):
+            raise
+        db.rollback()
+        raise _busy() from None
+
+
+def _refund_from_webhook(
+    db: Session, *, razorpay_payment_id: str, refund_id: str, amount_paise: int | None
+) -> RefundResult:
+    _set_lock_timeout(db)
+    payment = db.execute(
+        select(Payment)
+        .where(Payment.razorpay_payment_id == razorpay_payment_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if payment is None:
+        return "ignored"
+    if payment.status == "refunded":
+        return "already_refunded"
+    if payment.status != "paid":
+        return "ignored"
+    order = db.execute(
+        select(Order)
+        .where(Order.id == payment.order_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one()
+
+    payment.status = "refunded"
+    payment.refunded_at = now_utc()
+    order.payment_status = "refunded"
+    audit.record(
+        db,
+        None,
+        "payment.refunded",
+        "payment",
+        str(order.id),
+        {"order_no": order.order_no, "refund_id": refund_id, "amount": amount_paise},
+    )
+    db.commit()
+    return "refunded"
 
 
 MarkFailedResult = Literal["failed", "already_failed", "ignored"]
@@ -850,6 +972,18 @@ def apply_webhook_event(db: Session, event: dict) -> str:
             razorpay_order_id=failed_order_id,
             razorpay_payment_id=failed_id,
             reason=_text(failed.get("error_description")),
+        )
+    if name == "refund.processed":
+        refund = _entity(event, "refund")
+        refunded_payment_id = _text(refund.get("payment_id"))
+        refund_id = _text(refund.get("id"))
+        if refunded_payment_id is None or refund_id is None:
+            return "ignored"
+        return refund_from_webhook(
+            db,
+            razorpay_payment_id=refunded_payment_id,
+            refund_id=refund_id,
+            amount_paise=_amount(refund.get("amount")),
         )
     if name == "payment.captured":
         payment = _entity(event, "payment")

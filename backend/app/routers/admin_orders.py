@@ -233,3 +233,21 @@ def mark_order_paid(
         expected_state=body.expected_payment_state,
     )
     return AdminOrderOut(**orders.admin_order_out(db, order))
+
+
+@router.post("/orders/{order_id}/mark-refunded", response_model=AdminOrderOut)
+def mark_order_refunded(
+    order_id: UUID,
+    body: MarkPaymentIn,
+    principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> AdminOrderOut:
+    """Record a refund the owner made outside the app. Nothing is sent to Razorpay (D-05)."""
+    order = payments.mark_refunded(
+        db,
+        principal.user_id,
+        order_id,
+        note=body.note,
+        expected_state=body.expected_payment_state,
+    )
+    return AdminOrderOut(**orders.admin_order_out(db, order))
