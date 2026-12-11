@@ -29,7 +29,7 @@ import { type CheckoutOutcome, isPaymentResult, openCheckout, type PaymentResult
 import { colors, space } from "../../../src/theme/tokens";
 
 type Phase = "ready" | "opening" | "checking" | "unconfirmed";
-/** "single": one read after the browser closed without a verdict. "poll": 3 s x 10 until the server says. */
+/** "single": one read after the page said "dismissed". "poll": 3 s x 10 until the server says. */
 type CheckMode = "single" | "poll";
 
 /** A deep link that arrives within this time of the browser ending is the same return, not a new one. */
@@ -116,9 +116,12 @@ export default function PaymentScreen() {
   const browserEnded = useCallback(
     (outcome: CheckoutOutcome) => {
       const hint = outcome.result;
-      // Only a missing or "dismissed" verdict from a closed browser is a single look. Anything that
-      // might mean "paid" or "bank slow" keeps asking for 30 s (UI-23, UI-24).
-      const poll = hint === "success" || hint === "failed" || (outcome.type === "success" && hint === null);
+      // Only the page's own "dismissed" (the member closed Razorpay without paying) is a single look.
+      // Everything else keeps asking for 30 s (UI-23, UI-24), including a browser that closed with no
+      // verdict: on Android that is the normal return from a UPI app, where money may be on its way
+      // and the webhook has not landed yet. "Checking your payment" has no Pay button and says "Do not
+      // pay again"; if the 30 s end unanswered, "We have not heard from the bank yet" says it too.
+      const poll = hint !== "dismissed";
       startChecking(poll, hint);
     },
     [startChecking],

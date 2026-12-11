@@ -316,8 +316,8 @@ describe("Not set up (D-04)", () => {
 });
 
 describe("Dismissed", () => {
-  it("a closed browser with the order still pending goes back to Ready with the toast and does not poll", async () => {
-    mockOpenAuth.mockResolvedValue({ type: "cancel" });
+  it("result=dismissed from the deep link is a single look: back to Ready with the toast, no polling", async () => {
+    mockOpenAuth.mockResolvedValue(returnedWith("dismissed"));
     await openReady();
     jest.useFakeTimers();
     await tapPay();
@@ -329,12 +329,45 @@ describe("Dismissed", () => {
     expect(world.reads).toBe(readsNow);
     expect(mockRouter.replace).not.toHaveBeenCalled();
   });
+});
 
-  it("result=dismissed from the deep link is the same single look", async () => {
-    mockOpenAuth.mockResolvedValue(returnedWith("dismissed"));
+describe("The browser closes with no verdict (FE-WR-03, UI-24)", () => {
+  it.each(["cancel", "dismiss"] as const)(
+    "%s with the order still pending keeps checking, with no Pay button, and ends on the bank message",
+    async (type) => {
+      mockOpenAuth.mockResolvedValue({ type });
+      await openReady();
+      jest.useFakeTimers();
+      await tapPay();
+      await waitFor(() => expect(screen.getByText("Checking your payment…")).toBeTruthy());
+      // Not the "dismissed" toast, and Pay is not offered while the answer is unknown.
+      expect(screen.queryByText("Payment was not completed. Your order is still waiting.")).toBeNull();
+      expect(screen.getByText("Please wait. Do not pay again.")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /^Pay / })).toBeNull();
+      const afterOpen = world.reads;
+
+      await advance(PAYMENT_POLL_MS * (PAYMENT_POLL_MAX - 1));
+      expect(screen.getByText("Checking your payment…")).toBeTruthy();
+      expect(world.reads).toBe(afterOpen + PAYMENT_POLL_MAX - 1);
+      await advance(PAYMENT_POLL_MS);
+
+      expect(screen.getByText("We have not heard from the bank yet")).toBeTruthy();
+      expect(screen.getByText(/Do not pay twice\.$/)).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /^Pay / })).toBeNull();
+      expect(mockRouter.replace).not.toHaveBeenCalled();
+    },
+  );
+
+  it("a UPI payment that lands while the app is checking moves to Confirmation", async () => {
+    world.script = (n) => (n < 4 ? PENDING : PAID);
+    mockOpenAuth.mockResolvedValue({ type: "cancel" });
     await openReady();
+    jest.useFakeTimers();
     await tapPay();
-    expect(await screen.findByText("Payment was not completed. Your order is still waiting.")).toBeTruthy();
+    await waitFor(() => expect(screen.getByText("Checking your payment…")).toBeTruthy());
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+    await advance(PAYMENT_POLL_MS * 3);
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith(`/confirmation/${ID}`));
   });
 });
 
@@ -609,7 +642,7 @@ describe("My orders list after a terminal answer (FE-WR-02)", () => {
   });
 
   it("is left alone while the order is still pending", async () => {
-    mockOpenAuth.mockResolvedValue({ type: "cancel" });
+    mockOpenAuth.mockResolvedValue(returnedWith("dismissed"));
     await openReady();
     seedList();
     await tapPay();
