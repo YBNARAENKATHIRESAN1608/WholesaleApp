@@ -631,7 +631,7 @@ export default function RequestAccountScreen() {
             label="Door number and street"
             required
             autoComplete="address-line1"
-            maxLength={150}
+            maxLength={120}
             {...bind("address_line1", "address_line2")}
           />,
         )}
@@ -641,13 +641,13 @@ export default function RequestAccountScreen() {
             label="Landmark or building"
             hint="Optional."
             autoComplete="address-line2"
-            maxLength={150}
+            maxLength={100}
             {...bind("address_line2", "area")}
           />,
         )}
         {place(
           "area",
-          <TextField label="Area or locality" required autoCapitalize="words" maxLength={100} {...bind("area", "city")} />,
+          <TextField label="Area or locality" required autoCapitalize="words" maxLength={50} {...bind("area", "city")} />,
         )}
         {place(
           "city",
@@ -655,13 +655,13 @@ export default function RequestAccountScreen() {
             label="City or town"
             required
             autoCapitalize="words"
-            maxLength={100}
+            maxLength={50}
             {...bind("city", "district")}
           />,
         )}
         {place(
           "district",
-          <TextField label="District" required autoCapitalize="words" maxLength={100} {...bind("district")} />,
+          <TextField label="District" required autoCapitalize="words" maxLength={50} {...bind("district")} />,
         )}
         {place(
           "state_code",

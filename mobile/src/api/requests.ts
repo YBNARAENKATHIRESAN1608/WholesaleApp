@@ -20,7 +20,8 @@ export interface SavedRequestForm {
   contact_name: string;
   phone: string;
   email: string;
-  gst_registered: boolean;
+  /** null when an older app version saved the form without the question: the screen leaves it unchosen. */
+  gst_registered: boolean | null;
   gstin: string | null;
   address_line1: string;
   address_line2: string | null;
@@ -34,6 +35,7 @@ export interface SavedRequestForm {
 
 /** The body of POST /account-requests: the saved fields, the password, the privacy tick, and the honeypot. */
 export interface RequestSubmission extends SavedRequestForm {
+  gst_registered: boolean;
   password: string;
   /** Always true: the form will not send until the privacy box is ticked. */
   privacy_accepted: true;
@@ -98,9 +100,9 @@ export async function getSavedForm(): Promise<SavedRequestForm | null> {
       contact_name: text("contact_name"),
       phone: text("phone"),
       email: text("email"),
-      gst_registered: typeof value.gst_registered === "boolean" ? value.gst_registered : gstin !== null,
+      gst_registered: typeof value.gst_registered === "boolean" ? value.gst_registered : gstin !== null ? true : null,
       gstin,
-      address_line1: text("address_line1") || text("address").slice(0, 150),
+      address_line1: text("address_line1") || text("address").slice(0, 120),
       address_line2: line2 === "" ? null : line2,
       area: text("area"),
       city: text("city"),

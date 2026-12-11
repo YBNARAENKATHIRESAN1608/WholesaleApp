@@ -544,3 +544,26 @@ def test_a_request_with_nothing_in_common_has_no_warning(client, admin_headers, 
     request_id = request_id_for(db_session, "lakshmi.stores")
     body = client.get(f"/admin/account-requests/{request_id}", headers=admin_headers).json()
     assert body["possible_duplicates"] == []
+
+
+def test_the_same_email_in_other_capitals_is_a_duplicate(client, admin_headers, db_session):
+    # WR-03: an older row kept the address as typed.
+    submit(client, username="ravi.one", email="ravi@gmail.com", phone="9840000011")
+    first = request_id_for(db_session, "ravi.one")
+    db_session.get(AccountRequest, first).email = "Ravi@Gmail.com"
+    db_session.flush()
+    submit(client, username="ravi.two", email="RAVI@gmail.com", phone="9840000012", gstin=None,
+           gst_registered=False)
+    second = request_id_for(db_session, "ravi.two")
+
+    body = client.get(f"/admin/account-requests/{second}", headers=admin_headers).json()
+
+    assert "Same e-mail as another waiting request (ravi.one)." in body["possible_duplicates"]
+
+
+def test_a_decided_request_shows_no_duplicate_warning(client, admin_headers, three_requests):
+    # IN-02: the warning is only for the decision; after it, it would list the request itself.
+    body = client.get(
+        f"/admin/account-requests/{three_requests['first']}", headers=admin_headers
+    ).json()
+    assert body["possible_duplicates"] == []

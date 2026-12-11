@@ -9,7 +9,6 @@ answers carry nothing but a status token, a status and a rejection reason.
 from __future__ import annotations
 
 import re
-import unicodedata
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Request, Response
@@ -17,6 +16,7 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     StringConstraints,
     ValidationInfo,
     field_validator,
@@ -78,12 +78,21 @@ RESERVED_USERNAMES = frozenset(
 
 BUSINESS_NAME_MIN, BUSINESS_NAME_MAX = 2, 150
 CONTACT_NAME_MIN, CONTACT_NAME_MAX = 3, 100
-LINE_MIN, LINE_MAX = 5, 150
-PLACE_MIN, PLACE_MAX = 2, 100
+# The address built from these parts must fit the 500-character address on members and orders:
+# 120 + 100 + 3 x 50 + the longest state name (40) + " - PIN" and separators stays under 450.
+LINE_MIN, LINE1_MAX, LINE2_MAX = 5, 120, 100
+PLACE_MIN, PLACE_MAX = 2, 50
 USERNAME_MIN, USERNAME_MAX = 4, 30
+# Words that may not appear anywhere in a username, so "admin1" or "support_team" cannot pose as
+# the shop.
+RESERVED_USERNAME_PARTS = ("admin", "support", "official", "helpdesk")
 
-_BUSINESS_EXTRA = set(" &.-'/,()")
-_CONTACT_EXTRA = set(" .'-")
+# Zero-width joiners (U+200C, U+200D) are typed inside words by some Indian-language keyboards.
+_JOINERS = set("\u200c\u200d")
+_BUSINESS_EXTRA = set(" &.-'/,()") | _JOINERS
+_CONTACT_EXTRA = set(" .'-") | _JOINERS
+# Phone keyboards ("smart punctuation") turn ' into a curly quote and -- into a long dash.
+_TIDY = str.maketrans({"\u2018": "'", "\u2019": "'", "\u02bc": "'", "\u2013": "-", "\u2014": "-"})
 
 PHONE_START_MESSAGE = "A mobile number starts with 6, 7, 8 or 9."
 GSTIN_REQUIRED_MESSAGE = "Enter your GSTIN, or choose No for GST registered."
@@ -97,22 +106,36 @@ PIN_MESSAGE = "A PIN code has exactly 6 digits and does not start with 0."
 PRIVACY_MESSAGE = "Tick the box to agree before sending."
 
 
+def _tidy(value: str) -> str:
+    return value.translate(_TIDY)
+
+
+def _is_letter(char: str) -> bool:
+    """The same test as isLetter in mobile/src/lib/formChecks.ts: Latin letters (with accents) or
+    a character of an Indian script (U+0900-U+0DFF, vowel signs included), but not its digits or
+    the danda full stops."""
+    code = ord(char)
+    if 0x41 <= code <= 0x5A or 0x61 <= code <= 0x7A:
+        return True
+    if 0xC0 <= code <= 0x24F:
+        return code not in (0xD7, 0xF7)
+    if 0x900 <= code <= 0xDFF:
+        return code not in (0x964, 0x965) and not 0x66 <= (code & 0x7F) <= 0x6F
+    return False
+
+
 def _letters(value: str) -> int:
-    return sum(1 for char in value if char.isalpha())
+    return sum(1 for char in value if _is_letter(char))
 
 
 def _only(value: str, extra: set[str], *, digits: bool) -> bool:
-    for char in value:
-        if char.isalpha() or char in extra or (digits and char.isdigit() and char.isascii()):
-            continue
-        # Indian scripts write vowel signs as combining marks (category M*): part of a name.
-        if unicodedata.category(char).startswith("M"):
-            continue
-        return False
-    return True
+    return all(
+        _is_letter(char) or char in extra or (digits and "0" <= char <= "9") for char in value
+    )
 
 
 def _check_business_name(value: str) -> str:
+    value = _tidy(value)
     if len(value) < BUSINESS_NAME_MIN or _letters(value) == 0:
         raise ValueError("Enter the business name: at least 2 characters, with letters.")
     if len(value) > BUSINESS_NAME_MAX:
@@ -123,6 +146,7 @@ def _check_business_name(value: str) -> str:
 
 
 def _check_contact_name(value: str) -> str:
+    value = _tidy(value)
     if not _only(value, _CONTACT_EXTRA, digits=False) or _letters(value) == 0:
         raise ValueError("Use letters only. Spaces, dots ( . ), apostrophes and hyphens are fine.")
     if len(value) < CONTACT_NAME_MIN:
@@ -133,10 +157,11 @@ def _check_contact_name(value: str) -> str:
 
 
 def _check_place(value: str, what: str, low: int, high: int) -> str:
+    value = _tidy(value)
     if len(value) < low or _letters(value) == 0:
         raise ValueError(f"Enter the {what}: at least {low} characters, with letters.")
     if len(value) > high:
-        raise ValueError(f"The {what} can have at most {high} characters.")
+        raise ValueError(f"This line can have at most {high} characters.")
     return value
 
 
@@ -153,7 +178,11 @@ def _check_username(value: str) -> str:
             f"A username has {USERNAME_MIN} to {USERNAME_MAX} characters. "
             f"You typed {len(username)}."
         )
-    if username in RESERVED_USERNAMES:
+    if username[-1] in "._" or any(pair in username for pair in ("..", "__", "._", "_.")):
+        raise ValueError(
+            "A username cannot end with a dot or underscore, or have two of them together."
+        )
+    if username in RESERVED_USERNAMES or any(part in username for part in RESERVED_USERNAME_PARTS):
         raise ValueError("That username is kept for the shop. Choose another.")
     return normalise_username(username)
 
@@ -214,7 +243,7 @@ class AccountRequestIn(BaseModel):
     pincode: Text = Field(max_length=16)
     username: str = Field(max_length=64)
     password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_BYTES)
-    privacy_accepted: bool
+    privacy_accepted: StrictBool
     website: str = Field(default="", max_length=200)  # honeypot: people never fill this in
 
     @field_validator("business_name")
@@ -230,7 +259,19 @@ class AccountRequestIn(BaseModel):
     @field_validator("phone")
     @classmethod
     def _phone_valid(cls, value: str) -> str:
-        digits = normalise_phone(value)
+        # The same steps as phoneDigits/phoneProblem in the app, so the messages match.
+        digits = value.strip().replace(" ", "").replace("-", "")
+        if digits.startswith("+91"):
+            digits = digits[3:]
+        elif digits.startswith("91") and len(digits) == 12:
+            digits = digits[2:]
+        elif digits.startswith("0") and len(digits) == 11:
+            digits = digits[1:]
+        if not re.fullmatch(r"[0-9]*", digits):
+            raise ValueError("A mobile number has digits only.")
+        if len(digits) != 10:
+            raise ValueError(f"A mobile number has exactly 10 digits. You typed {len(digits)}.")
+        digits = normalise_phone(digits)
         if digits[0] not in "6789":
             raise ValueError(PHONE_START_MESSAGE)
         return digits
@@ -239,8 +280,6 @@ class AccountRequestIn(BaseModel):
     @classmethod
     def _email_valid(cls, value: str) -> str:
         email = check_email(value)
-        if len(email) < 5:
-            raise ValueError("Enter an e-mail address like name@example.com.")
         local, domain = email.rsplit("@", 1)
         return f"{local}@{domain.lower()}"
 
@@ -265,10 +304,11 @@ class AccountRequestIn(BaseModel):
     @field_validator("address_line1")
     @classmethod
     def _line1_valid(cls, value: str) -> str:
+        value = _tidy(value)
         if len(value) < LINE_MIN:
             raise ValueError("Enter the door number and street: at least 5 characters.")
-        if len(value) > LINE_MAX:
-            raise ValueError(f"Address line 1 can have at most {LINE_MAX} characters.")
+        if len(value) > LINE1_MAX:
+            raise ValueError(f"This line can have at most {LINE1_MAX} characters.")
         return value
 
     @field_validator("address_line2")
@@ -276,8 +316,9 @@ class AccountRequestIn(BaseModel):
     def _line2_valid(cls, value: str | None) -> str | None:
         if value is None or value == "":
             return None
-        if len(value) > LINE_MAX:
-            raise ValueError(f"Address line 2 can have at most {LINE_MAX} characters.")
+        value = _tidy(value)
+        if len(value) > LINE2_MAX:
+            raise ValueError(f"This line can have at most {LINE2_MAX} characters.")
         return value
 
     @field_validator("area")

@@ -858,3 +858,81 @@ def test_logs_never_hold_the_password_token_email_or_phone(client, spy, caplog):
     text = caplog.text
     for private in (PASSWORD, token, "lakshmi@gmail.com", "9876543210", "98765 43210"):
         assert private not in text
+
+
+# ---- code-review fixes (03-REVIEW-FORM.md) -------------------------------------------------------
+
+
+def test_the_longest_allowed_address_fits_the_500_character_member_address(client, db_session):
+    # CR-01: members and orders keep at most 500 characters of address.
+    response = submit(
+        client,
+        address_line1="1" * 5 + "a" * 115,
+        address_line2="b" * 100,
+        area="c" * 50,
+        city="d" * 50,
+        district="e" * 50,
+        state_code="26",  # the longest state name
+        gstin=None,
+        gst_registered=False,
+    )
+    assert response.status_code == 201, response.text
+    assert len(db_session.scalars(select(AccountRequest)).one().address) <= 500
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("address_line1", "a" * 121), ("address_line2", "b" * 101), ("city", "c" * 51)],
+)
+def test_an_address_part_over_its_limit_is_422(client, field, value):
+    assert _field_message(submit(client, **{field: value}), field).startswith(
+        "This line can have at most"
+    )
+
+
+@pytest.mark.parametrize("name", ["रवि १२", "रवि।", "Raví́́", "رضا"])
+def test_the_server_and_the_app_agree_on_letters(client, name):
+    # WR-01 / IN-03: Indian digits, danda, stacked accents and other scripts are refused on both.
+    assert submit(client, contact_name=name).status_code == 422
+
+
+@pytest.mark.parametrize("name", ["रवि कुमार", "ಶ್ರೀನಿವಾಸ", "Ramesh‌Kumar"])
+def test_indian_language_names_are_accepted(client, name):
+    assert submit(client, contact_name=name).status_code == 201
+
+
+def test_curly_apostrophes_and_long_dashes_are_read_as_plain_ones(client, db_session):
+    # WR-02: iPhone smart punctuation.
+    response = submit(client, contact_name="D’Souza", business_name="Ravi — Sons")
+    assert response.status_code == 201, response.text
+    row = db_session.scalars(select(AccountRequest)).one()
+    assert row.contact_name == "D'Souza"
+    assert row.business_name == "Ravi - Sons"
+
+
+@pytest.mark.parametrize("value", ["yes", "1", 1])
+def test_privacy_must_be_a_real_true(client, value):
+    # WR-04: no loose "yes" or 1.
+    assert submit(client, privacy_accepted=value).status_code == 422
+
+
+@pytest.mark.parametrize("username", ["admin1", "support_team", "the.official", "myhelpdesk"])
+def test_a_username_containing_a_shop_word_is_422(client, username):
+    # WR-05
+    assert _field_message(submit(client, username=username), "username") == (
+        "That username is kept for the shop. Choose another."
+    )
+
+
+@pytest.mark.parametrize("username", ["ravi.", "ravi_", "ra..vi", "ra__vi", "ra._vi"])
+def test_a_username_ending_in_or_doubling_a_dot_or_underscore_is_422(client, username):
+    # IN-06
+    assert _field_message(submit(client, username=username), "username") == (
+        "A username cannot end with a dot or underscore, or have two of them together."
+    )
+
+
+def test_a_phone_with_five_digits_says_how_many_were_typed(client):
+    assert _field_message(submit(client, phone="98400"), "phone") == (
+        "A mobile number has exactly 10 digits. You typed 5."
+    )

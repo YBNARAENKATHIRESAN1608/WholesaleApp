@@ -5,15 +5,28 @@ import { GSTIN_PATTERN, gstinChecksumOk, stateName } from "./gstStates";
 
 // ---- names ---------------------------------------------------------------------------------------
 
-/** A letter: Latin (with accents) or an Indian script, whose vowel signs are part of the word. */
+/**
+ * A letter: Latin (with accents) or a character of an Indian script (U+0900-U+0DFF, vowel signs
+ * included) that is not one of its digits or the danda full stops. Same test as the server's
+ * _is_letter.
+ */
 function isLetter(char: string): boolean {
   const code = char.codePointAt(0) ?? 0;
-  return (
-    (code >= 0x41 && code <= 0x5a) ||
-    (code >= 0x61 && code <= 0x7a) ||
-    (code >= 0xc0 && code <= 0x24f && code !== 0xd7 && code !== 0xf7) ||
-    (code >= 0x900 && code <= 0xdff)
-  );
+  if ((code >= 0x41 && code <= 0x5a) || (code >= 0x61 && code <= 0x7a)) return true;
+  if (code >= 0xc0 && code <= 0x24f) return code !== 0xd7 && code !== 0xf7;
+  if (code >= 0x900 && code <= 0xdff) {
+    const offset = code & 0x7f;
+    return code !== 0x964 && code !== 0x965 && !(offset >= 0x66 && offset <= 0x6f);
+  }
+  return false;
+}
+
+/** Zero-width joiners, typed inside words by some Indian-language keyboards. */
+const JOINERS = "‌‍";
+
+/** Phone keyboards turn ' into a curly quote and -- into a long dash; read them as typed plainly. */
+export function tidy(value: string): string {
+  return value.replace(/[‘’ʼ]/g, "'").replace(/[–—]/g, "-");
 }
 
 function hasLetter(value: string): boolean {
@@ -42,18 +55,18 @@ export const NAME_COPY = {
 } as const;
 
 export function businessNameProblem(raw: string): string | null {
-  const value = raw.trim();
+  const value = tidy(raw.trim());
   if (value === "") return NAME_COPY.businessEmpty;
   if (value.length < 2 || !hasLetter(value)) return NAME_COPY.businessShort;
   if (value.length > 150) return NAME_COPY.businessLong;
-  if (!only(value, " &.-'/,()", true)) return NAME_COPY.businessCharacters;
+  if (!only(value, " &.-'/,()" + JOINERS, true)) return NAME_COPY.businessCharacters;
   return null;
 }
 
 export function contactNameProblem(raw: string): string | null {
-  const value = raw.trim();
+  const value = tidy(raw.trim());
   if (value === "") return NAME_COPY.contactEmpty;
-  if (!only(value, " .'-", false) || !hasLetter(value)) return NAME_COPY.contactShape;
+  if (!only(value, " .'-" + JOINERS, false) || !hasLetter(value)) return NAME_COPY.contactShape;
   if (value.length < 3) return NAME_COPY.contactShort;
   if (value.length > 100) return NAME_COPY.contactLong;
   return null;
@@ -154,7 +167,7 @@ function likelyProviderTypo(rawDomain: string): string | null {
 export function emailProblem(raw: string): string | null {
   const email = raw.trim();
   if (email === "") return EMAIL_COPY.empty;
-  if (email.length < 5 || email.length > 254 || email.split("@").length !== 2) return EMAIL_COPY.shape;
+  if (email.length > 254 || email.split("@").length !== 2) return EMAIL_COPY.shape;
   const [local, domain] = email.split("@");
   if (local === "" || !EMAIL_LOCAL_PATTERN.test(local) || local.includes("..") || local.startsWith(".") || local.endsWith(".")) {
     return EMAIL_COPY.shape;
@@ -207,26 +220,27 @@ export const ADDRESS_COPY = {
   pin: "A PIN code has exactly 6 digits and does not start with 0.",
 } as const;
 
+// The address built from the parts must fit the 500-character address on members and orders.
 export function line1Problem(raw: string): string | null {
-  const value = raw.trim();
+  const value = tidy(raw.trim());
   if (value === "") return ADDRESS_COPY.line1Empty;
   if (value.length < 5) return ADDRESS_COPY.line1Short;
-  if (value.length > 150) return ADDRESS_COPY.lineLong(150);
+  if (value.length > 120) return ADDRESS_COPY.lineLong(120);
   return null;
 }
 
 export function line2Problem(raw: string): string | null {
-  return raw.trim().length > 150 ? ADDRESS_COPY.lineLong(150) : null;
+  return tidy(raw.trim()).length > 100 ? ADDRESS_COPY.lineLong(100) : null;
 }
 
-/** Area, city or district: 2 to 100 characters with a letter. */
+/** Area, city or district: 2 to 50 characters with a letter. */
 export function placeProblem(raw: string, what: "area or locality" | "city or town" | "district"): string | null {
-  const value = raw.trim();
+  const value = tidy(raw.trim());
   if (value === "") {
     return what === "district" ? ADDRESS_COPY.districtEmpty : what === "city or town" ? ADDRESS_COPY.cityEmpty : ADDRESS_COPY.areaEmpty;
   }
   if (value.length < 2 || !hasLetter(value)) return ADDRESS_COPY.place(what);
-  if (value.length > 100) return ADDRESS_COPY.lineLong(100);
+  if (value.length > 50) return ADDRESS_COPY.lineLong(50);
   return null;
 }
 
@@ -244,6 +258,8 @@ const RESERVED_USERNAMES = new Set([
   "wholesale", "wholesaler", "manager", "root", "system", "test", "null", "account", "accounts",
   "billing", "info", "contact", "service", "official",
 ]);
+/** Words that may not appear anywhere in a username (backend RESERVED_USERNAME_PARTS). */
+const RESERVED_USERNAME_PARTS = ["admin", "support", "official", "helpdesk"];
 
 export const USERNAME_COPY = {
   hint: "4 to 30 characters. Start with a letter, then letters, numbers, dot ( . ) or underscore ( _ ). No spaces. Capital letters are fine: you can log in with small or capital letters.",
@@ -252,6 +268,7 @@ export const USERNAME_COPY = {
   start: "A username must start with a letter.",
   spaces: "A username cannot have spaces.",
   characters: "Use only letters, numbers, dot ( . ) or underscore ( _ ).",
+  ending: "A username cannot end with a dot or underscore, or have two of them together.",
   reserved: "That username is kept for the shop. Choose another.",
 } as const;
 
@@ -262,6 +279,9 @@ export function usernameProblem(raw: string): string | null {
   if (!/^[a-z0-9._]*$/.test(value)) return USERNAME_COPY.characters;
   if (!/^[a-z]/.test(value)) return USERNAME_COPY.start;
   if (value.length < 4 || value.length > 30) return USERNAME_COPY.length(value.length);
-  if (RESERVED_USERNAMES.has(value)) return USERNAME_COPY.reserved;
+  if (/[._]$/.test(value) || /[._]{2}/.test(value)) return USERNAME_COPY.ending;
+  if (RESERVED_USERNAMES.has(value) || RESERVED_USERNAME_PARTS.some((part) => value.includes(part))) {
+    return USERNAME_COPY.reserved;
+  }
   return null;
 }

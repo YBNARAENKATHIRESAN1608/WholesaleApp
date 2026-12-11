@@ -13,7 +13,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.auth import require_admin
@@ -89,6 +89,11 @@ def _row(row: AccountRequest) -> AccountRequestRow:
 _DUPLICATE_FIELDS = (("phone", "mobile number"), ("email", "e-mail"), ("gstin", "GSTIN"))
 
 
+def _same(column, field: str, value: str):
+    # E-mail addresses are compared without regard to capitals (older rows kept them as typed).
+    return func.lower(column) == value.lower() if field == "email" else column == value
+
+
 def _possible_duplicates(db: Session, row: AccountRequest) -> list[str]:
     """Members and other pending requests that share this request's mobile, e-mail or GSTIN.
 
@@ -98,6 +103,8 @@ def _possible_duplicates(db: Session, row: AccountRequest) -> list[str]:
     request_users = select(AccountRequest.user_id).where(
         AccountRequest.status != "approved", AccountRequest.user_id.is_not(None)
     )
+    if row.status != "pending":
+        return []  # only useful before the owner decides
     found: list[str] = []
     for field, label in _DUPLICATE_FIELDS:
         value = getattr(row, field)
@@ -106,7 +113,7 @@ def _possible_duplicates(db: Session, row: AccountRequest) -> list[str]:
         members = db.scalars(
             select(Profile.username)
             .where(
-                getattr(Profile, field) == value,
+                _same(getattr(Profile, field), field, value),
                 Profile.role == "member",
                 Profile.id.not_in(request_users),
             )
@@ -117,7 +124,7 @@ def _possible_duplicates(db: Session, row: AccountRequest) -> list[str]:
         others = db.scalars(
             select(AccountRequest.username)
             .where(
-                getattr(AccountRequest, field) == value,
+                _same(getattr(AccountRequest, field), field, value),
                 AccountRequest.status == "pending",
                 AccountRequest.id != row.id,
             )
