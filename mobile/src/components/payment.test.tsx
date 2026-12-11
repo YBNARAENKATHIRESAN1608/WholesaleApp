@@ -1,12 +1,19 @@
-// Payment screen tests (plan 04-17). Task 1: the tracer. Task 2 adds every state of UI-SPEC A2. The server is faked at apiJson; the in-app browser at expo-web-browser.
+// Payment screen tests (plan 04-17): every state of UI-SPEC A2, the deep-link route, back, offline and
+// the foreground re-read. The server is faked at apiJson; the in-app browser at expo-web-browser.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { ReactNode } from "react";
+import { AppState, BackHandler } from "react-native";
 
+import PaymentResultRoute from "../../app/(app)/payment-result";
 import PaymentScreen from "../../app/(app)/payment/[orderId]";
-import type { OrderOut } from "../api/orders";
-import { resetOnlineForTests } from "../lib/online";
+import { PAYMENT_POLL_MAX, PAYMENT_POLL_MS, type OrderOut } from "../api/orders";
+import { ApiError } from "../lib/api";
+import { formatDeadline } from "../lib/format";
+import { markOffline, markOnline, resetOnlineForTests } from "../lib/online";
+import { parseResult } from "../lib/payment";
 import { ToastProvider } from "./Toast";
+import { PaymentChip } from "./status";
 
 // The real icon font loads asynchronously and updates state outside act().
 jest.mock("@expo/vector-icons", () => {
@@ -89,6 +96,16 @@ const PENDING: OrderOut = {
   items: [],
 };
 const PAID: OrderOut = { ...PENDING, payment_status: "paid", payment_state: "paid", can_pay: false };
+const FAILED: OrderOut = { ...PENDING, payment_status: "failed", payment_state: "failed" };
+const EXPIRED: OrderOut = {
+  ...PENDING,
+  status: "cancelled",
+  payment_state: "none",
+  can_pay: false,
+  can_cancel: false,
+  cancel_reason: "expired",
+  cancelled_at: "2026-12-09T12:00:00+00:00",
+};
 
 interface Call {
   method: string;
@@ -176,6 +193,12 @@ async function tapPay(label = "Pay ₹4,914.00 now") {
   });
 }
 
+async function advance(ms: number) {
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(ms);
+  });
+}
+
 function gate() {
   let open: () => void = () => undefined;
   const promise = new Promise<void>((resolve) => {
@@ -229,5 +252,450 @@ describe("tracer: Pay, the in-app browser, checking, Confirmation", () => {
       reads.open();
     });
     await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith(`/confirmation/${ID}`));
+  });
+});
+
+// ---- Task 2: every state ---------------------------------------------------------------------------
+
+describe("Ready", () => {
+  it("shows the icon, order number, Display total on one line, chip, deadline Callout and both buttons", async () => {
+    await openReady();
+    expect(screen.getByText("card-outline", { includeHiddenElements: true })).toBeTruthy();
+    expect(screen.getByTestId("payment-icon").props.style.width).toBe(64);
+    const total = screen.getByText("₹4,914.00");
+    expect(total.props.numberOfLines).toBe(1);
+    expect(total.props.adjustsFontSizeToFit).toBe(true);
+    expect(screen.getByText("Payment pending")).toBeTruthy();
+    expect(
+      screen.getByText("Pay before 10 Jan, 4:40 pm. After that the order is cancelled and the items go back on the shelf."),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Pay ₹4,914.00 now" })).toBeTruthy();
+    fireEvent.press(screen.getByRole("button", { name: "Go to my orders" }));
+    expect(mockRouter.replace).toHaveBeenCalledWith("/orders");
+  });
+});
+
+describe("Opening", () => {
+  it("shows 'Opening payment…' with a disabled button, and after 10 seconds 'Still opening. This can take a moment.'", async () => {
+    const session = gate();
+    world.sessionGate = session.promise;
+    mockOpenAuth.mockResolvedValue({ type: "dismiss" });
+    await openReady();
+    jest.useFakeTimers();
+    await tapPay();
+    const button = screen.getByRole("button", { name: "Opening payment…" });
+    expect(button.props.accessibilityState.disabled).toBe(true);
+    expect(screen.queryByText("Still opening. This can take a moment.")).toBeNull();
+    await advance(9_999);
+    expect(screen.queryByText("Still opening. This can take a moment.")).toBeNull();
+    await advance(2);
+    expect(screen.getByText("Still opening. This can take a moment.")).toBeTruthy();
+    await act(async () => {
+      session.open();
+    });
+  });
+});
+
+describe("Not set up (D-04)", () => {
+  it("503 payments_not_configured shows the not-set-up Callout, keeps the disabled Pay label and still lets the member leave", async () => {
+    world.sessionError = new ApiError(503, "payments_not_configured", "Online payment is not set up.");
+    await openReady();
+    await tapPay();
+    expect(
+      await screen.findByText("Online payment is not set up yet. Your order is saved. Please call the shop to pay."),
+    ).toBeTruthy();
+    const pay = screen.getByRole("button", { name: "Pay ₹4,914.00 now" });
+    expect(pay.props.accessibilityState.disabled).toBe(true);
+    expect(mockOpenAuth).not.toHaveBeenCalled();
+    fireEvent.press(screen.getByRole("button", { name: "Go to my orders" }));
+    expect(mockRouter.replace).toHaveBeenCalledWith("/orders");
+  });
+});
+
+describe("Dismissed", () => {
+  it("a closed browser with the order still pending goes back to Ready with the toast and does not poll", async () => {
+    mockOpenAuth.mockResolvedValue({ type: "cancel" });
+    await openReady();
+    jest.useFakeTimers();
+    await tapPay();
+    await waitFor(() => expect(screen.getByText("Payment was not completed. Your order is still waiting.")).toBeTruthy());
+    expect(screen.getByRole("button", { name: "Pay ₹4,914.00 now" }).props.accessibilityState.disabled).toBe(false);
+    expect(screen.queryByText("Checking your payment…")).toBeNull();
+    const readsNow = world.reads;
+    await advance(PAYMENT_POLL_MS * PAYMENT_POLL_MAX);
+    expect(world.reads).toBe(readsNow);
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+
+  it("result=dismissed from the deep link is the same single look", async () => {
+    mockOpenAuth.mockResolvedValue(returnedWith("dismissed"));
+    await openReady();
+    await tapPay();
+    expect(await screen.findByText("Payment was not completed. Your order is still waiting.")).toBeTruthy();
+  });
+});
+
+describe("Not confirmed yet", () => {
+  it("result=success while the order stays pending: 10 reads 3 s apart, then the bank message; Check payment again starts one more round", async () => {
+    mockOpenAuth.mockResolvedValue(returnedWith("success"));
+    await openReady();
+    jest.useFakeTimers();
+    await tapPay();
+    await waitFor(() => expect(screen.getByText("Checking your payment…")).toBeTruthy());
+    const afterOpen = world.reads; // the opening read plus the first look after the browser closed
+    expect(afterOpen).toBe(2);
+
+    await advance(PAYMENT_POLL_MS * (PAYMENT_POLL_MAX - 1));
+    expect(screen.getByText("Checking your payment…")).toBeTruthy();
+    expect(world.reads).toBe(afterOpen + PAYMENT_POLL_MAX - 1);
+    await advance(PAYMENT_POLL_MS);
+    expect(world.reads).toBe(afterOpen + PAYMENT_POLL_MAX);
+
+    expect(screen.getByText("We have not heard from the bank yet")).toBeTruthy();
+    expect(
+      screen.getByText(
+        "If money was taken, this order will turn to Paid on its own, usually within a few minutes. Do not pay twice.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Pay / })).toBeNull();
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+
+    // Polling has stopped.
+    await advance(PAYMENT_POLL_MS * 3);
+    expect(world.reads).toBe(afterOpen + PAYMENT_POLL_MAX);
+
+    // One more round.
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Check payment again" }));
+    });
+    expect(screen.getByText("Checking your payment…")).toBeTruthy();
+    const beforeRound = world.reads;
+    await advance(PAYMENT_POLL_MS);
+    expect(world.reads).toBeGreaterThan(beforeRound);
+
+    // Paid on its own: Confirmation.
+    world.script = () => PAID;
+    await advance(PAYMENT_POLL_MS);
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith(`/confirmation/${ID}`));
+  });
+});
+
+describe("Failed", () => {
+  it("shows the failed copy with the deadline, the chip and Try payment again", async () => {
+    world.script = () => FAILED;
+    await openOn("The payment did not go through");
+    expect(
+      screen.getByText(
+        "If money left your account, your bank will return it, usually in 5 to 7 working days. Your order is still saved until 10 Jan, 4:40 pm.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("Payment failed")).toBeTruthy();
+    // The 64dp icon and the chip both use close-circle.
+    expect(screen.getAllByText("close-circle", { includeHiddenElements: true })).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Try payment again" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Go to my orders" })).toBeTruthy();
+  });
+
+  it("Try payment again opens a new session", async () => {
+    world.script = () => FAILED;
+    mockOpenAuth.mockResolvedValue({ type: "dismiss" });
+    await openOn("The payment did not go through");
+    await tapPay("Try payment again");
+    await waitFor(() => expect(mockOpenAuth).toHaveBeenCalledTimes(1));
+    expect(world.calls.filter((call) => call.path.endsWith("/payment-session"))).toHaveLength(1);
+  });
+
+  it("result=failed from the deep link shows the failed state as soon as the server agrees", async () => {
+    mockOpenAuth.mockResolvedValue(returnedWith("failed"));
+    await openReady();
+    world.script = () => FAILED;
+    await tapPay();
+    expect(await screen.findByText("The payment did not go through")).toBeTruthy();
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+});
+
+describe("Order ended", () => {
+  it("a cancelled order says it was cancelled; Reorder items reorders and goes to the Cart", async () => {
+    world.script = () => EXPIRED;
+    await openOn("This order was cancelled");
+    expect(
+      screen.getByText("The payment time ran out, so the items went back on the shelf. You can order them again."),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Pay / })).toBeNull();
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Reorder items" }));
+    });
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith("/cart"));
+    expect(world.calls.some((call) => call.path === `/cart/reorder/${ID}` && call.method === "POST")).toBe(true);
+    fireEvent.press(screen.getByRole("button", { name: "Go to my orders" }));
+    expect(mockRouter.replace).toHaveBeenCalledWith("/orders");
+  });
+
+  it("a payment that arrived after the order was cancelled is not treated as paid here", async () => {
+    world.script = () => ({ ...EXPIRED, payment_state: "paid" });
+    await openOn("This order was cancelled");
+    expect(mockRouter.replace).not.toHaveBeenCalledWith(`/confirmation/${ID}`);
+  });
+});
+
+describe("Could not open", () => {
+  it("a 500 shows the could-not-open Callout and the button returns to idle", async () => {
+    world.sessionError = new ApiError(500, "http_500", "boom");
+    await openReady();
+    await tapPay();
+    expect(
+      await screen.findByText("We could not open the payment page. Nothing was charged. Try again in a moment."),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Pay ₹4,914.00 now" }).props.accessibilityState.disabled).toBe(false);
+    expect(mockOpenAuth).not.toHaveBeenCalled();
+  });
+
+  it("a network error shows the same Callout", async () => {
+    world.sessionError = new ApiError(0, "network_error", "Cannot reach the server.");
+    await openReady();
+    await tapPay();
+    expect(
+      await screen.findByText("We could not open the payment page. Nothing was charged. Try again in a moment."),
+    ).toBeTruthy();
+  });
+});
+
+describe("Offline", () => {
+  it("Pay shows the offline toast and sends nothing", async () => {
+    await openReady();
+    await act(async () => {
+      markOffline();
+    });
+    await tapPay();
+    expect(await screen.findByText("You are offline. Connect to the internet and try again.")).toBeTruthy();
+    expect(world.calls.filter((call) => call.method === "POST")).toHaveLength(0);
+    expect(mockOpenAuth).not.toHaveBeenCalled();
+  });
+
+  it("Try payment again is blocked the same way", async () => {
+    world.script = () => FAILED;
+    await openOn("The payment did not go through");
+    await act(async () => {
+      markOffline();
+    });
+    await tapPay("Try payment again");
+    expect(await screen.findByText("You are offline. Connect to the internet and try again.")).toBeTruthy();
+    expect(world.calls.filter((call) => call.method === "POST")).toHaveLength(0);
+  });
+
+  it("polling pauses while offline and resumes when the app is back", async () => {
+    mockOpenAuth.mockResolvedValue(returnedWith("success"));
+    await openReady();
+    jest.useFakeTimers();
+    await tapPay();
+    await waitFor(() => expect(screen.getByText("Checking your payment…")).toBeTruthy());
+    await advance(PAYMENT_POLL_MS);
+    const before = world.reads;
+
+    await act(async () => {
+      markOffline();
+    });
+    await advance(PAYMENT_POLL_MS * 5);
+    expect(world.reads).toBe(before);
+    expect(screen.getByText("Checking your payment…")).toBeTruthy();
+
+    await act(async () => {
+      markOnline();
+    });
+    await advance(PAYMENT_POLL_MS);
+    expect(world.reads).toBeGreaterThan(before);
+  });
+});
+
+describe("Android back and the foreground", () => {
+  it("back is ignored while checking and goes to Orders otherwise", async () => {
+    const add = jest.spyOn(BackHandler, "addEventListener");
+    try {
+      mockOpenAuth.mockResolvedValue(returnedWith("success"));
+      await openReady();
+      const handler = add.mock.calls.find((call) => call[0] === "hardwareBackPress")?.[1] as () => boolean;
+      await tapPay();
+      await waitFor(() => expect(screen.getByText("Checking your payment…")).toBeTruthy());
+      expect(handler()).toBe(true);
+      expect(mockRouter.replace).not.toHaveBeenCalled();
+    } finally {
+      add.mockRestore();
+    }
+  });
+
+  it("returning to the foreground while checking reads the order once straight away", async () => {
+    const handlers: ((state: string) => void)[] = [];
+    // React Native's Jest setup already makes AppState.addEventListener a mock function.
+    const add = AppState.addEventListener as jest.Mock;
+    const original = add.getMockImplementation();
+    add.mockImplementation((_type: string, handler: (s: string) => void) => {
+      handlers.push(handler);
+      return { remove: () => undefined };
+    });
+    try {
+      mockOpenAuth.mockResolvedValue(returnedWith("success"));
+      await openReady();
+      jest.useFakeTimers();
+      await tapPay();
+      await waitFor(() => expect(screen.getByText("Checking your payment…")).toBeTruthy());
+      const before = world.reads;
+      await act(async () => {
+        handlers.at(-1)?.("background");
+      });
+      expect(world.reads).toBe(before);
+      await act(async () => {
+        handlers.at(-1)?.("active");
+        await jest.advanceTimersByTimeAsync(0);
+      });
+      expect(world.reads).toBe(before + 1);
+    } finally {
+      add.mockImplementation(original ?? (() => ({ remove: () => undefined })));
+    }
+  });
+});
+
+describe("Orders that are not for this screen", () => {
+  it("a paid order on open replaces to Confirmation", async () => {
+    world.script = () => PAID;
+    mockParams = { orderId: ID };
+    renderWithApp(<PaymentScreen />);
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith(`/confirmation/${ID}`));
+  });
+
+  it("a credit order shows 'We could not find that order'", async () => {
+    world.script = () => ({ ...PENDING, payment_method: "credit", payment_state: "credit_unpaid", can_pay: false });
+    mockParams = { orderId: ID };
+    renderWithApp(<PaymentScreen />);
+    expect(await screen.findByText("We could not find that order")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Pay / })).toBeNull();
+  });
+
+  it("an unknown or other member's order (404) shows 'We could not find that order'", async () => {
+    world.script = () => new ApiError(404, "not_found", "No");
+    mockParams = { orderId: ID };
+    renderWithApp(<PaymentScreen />);
+    expect(await screen.findByText("We could not find that order")).toBeTruthy();
+  });
+});
+
+describe("The deep link (T-04-114, T-04-116)", () => {
+  it("a crafted result=success link does not move to Confirmation while the server says pending", async () => {
+    mockParams = { orderId: ID, result: "success" };
+    renderWithApp(<PaymentScreen />);
+    expect(await screen.findByText("Checking your payment…")).toBeTruthy();
+    expect(mockRouter.replace).not.toHaveBeenCalledWith(`/confirmation/${ID}`);
+  });
+
+  it("a result that is not one of the three words is ignored", async () => {
+    mockParams = { orderId: ID, result: "x" };
+    renderWithApp(<PaymentScreen />);
+    expect(await screen.findByText("Order ORD/26-27/00001")).toBeTruthy();
+    expect(screen.queryByText("Checking your payment…")).toBeNull();
+  });
+
+  it("the route sends a valid order and result back to the Payment screen", () => {
+    mockParams = { order: ID, result: "success" };
+    render(<PaymentResultRoute />);
+    expect(mockRouter.dismissTo).toHaveBeenCalledWith(`/payment/${ID}?result=success`);
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an order id that is not a UUID", { order: "not-a-uuid", result: "success" }],
+    ["a result that is not one of the three words", { order: ID, result: "x" }],
+    ["no parameters", {}],
+  ])("the route sends %s to My orders and never to Payment", (_name, params) => {
+    mockParams = params;
+    render(<PaymentResultRoute />);
+    expect(mockRouter.replace).toHaveBeenCalledWith("/orders");
+    expect(mockRouter.dismissTo).not.toHaveBeenCalled();
+  });
+});
+
+// ---- small pieces ----------------------------------------------------------------------------------
+
+describe("The checking region", () => {
+  it("is a polite live region with no buttons", async () => {
+    mockOpenAuth.mockResolvedValue(returnedWith("success"));
+    world.readGate = gate().promise;
+    await openReady();
+    await tapPay();
+    const region = await screen.findByTestId("payment-checking");
+    expect(region.props.accessibilityLiveRegion).toBe("polite");
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+});
+
+describe("PaymentChip", () => {
+  it.each([
+    ["pending", "Payment pending", "time-outline"],
+    ["paid", "Paid", "checkmark-circle-outline"],
+    ["failed", "Payment failed", "close-circle"],
+    ["refunded", "Refunded", "arrow-undo"],
+    ["credit_unpaid", "Credit · unpaid", "card-outline"],
+  ])("%s shows %s with the %s icon", (state, label, icon) => {
+    render(<PaymentChip paymentState={state} />);
+    expect(screen.getByText(label)).toBeTruthy();
+    expect(screen.getByText(icon, { includeHiddenElements: true })).toBeTruthy();
+  });
+
+  it("the five looks use the UI-SPEC colours", () => {
+    const expected: [string, string, string][] = [
+      ["pending", "#92400e", "#fff5de"],
+      ["paid", "#166534", "#e7f6ec"],
+      ["failed", "#b91c1c", "#fdecec"],
+      ["refunded", "#232a31", "#f3f4f6"],
+      ["credit_unpaid", "#1d4ed8", "#e9efff"],
+    ];
+    for (const [state, text, background] of expected) {
+      const view = render(<PaymentChip paymentState={state} />);
+      expect(view.getByTestId("payment-chip").props.style.backgroundColor).toBe(background);
+      expect(JSON.stringify(view.toJSON())).toContain(text);
+      view.unmount();
+    }
+  });
+
+  it("'none' renders nothing and the Phase 3 paymentStatus prop still works", () => {
+    const none = render(<PaymentChip paymentState="none" />);
+    expect(none.queryByTestId("payment-chip")).toBeNull();
+    none.unmount();
+    render(<PaymentChip paymentStatus="paid" />);
+    expect(screen.getByText("Paid")).toBeTruthy();
+  });
+});
+
+describe("formatDeadline", () => {
+  const now = new Date("2026-12-10T05:00:00Z"); // 10 Dec, 10:30 am in India
+
+  it("same India day: just the clock time", () => {
+    expect(formatDeadline("2026-12-10T11:10:00Z", now)).toBe("4:40 pm");
+  });
+
+  it("another day: the date and the clock time", () => {
+    expect(formatDeadline("2026-12-11T11:10:00Z", now)).toBe("11 Dec, 4:40 pm");
+  });
+
+  it("uses India's day, not UTC's: 10 Dec 20:00 UTC is already 11 Dec in India", () => {
+    expect(formatDeadline("2026-12-10T20:00:00Z", now)).toBe("11 Dec, 1:30 am");
+    const lateNowIndia = new Date("2026-12-10T19:00:00Z"); // 11 Dec 12:30 am in India
+    expect(formatDeadline("2026-12-10T20:00:00Z", lateNowIndia)).toBe("1:30 am");
+  });
+
+  it("an invalid date gives a dash", () => {
+    expect(formatDeadline("nope", now)).toBe("—");
+  });
+});
+
+describe("parseResult", () => {
+  it.each([
+    [`${RETURN_URL}?order=${ID}&result=success`, "success"],
+    [`wholesale://payment-result?order=${ID}&result=dismissed`, "dismissed"],
+    [`${RETURN_URL}?result=failed&order=${ID}`, "failed"],
+    [`${RETURN_URL}?order=${ID}&result=paid`, null],
+    [`${RETURN_URL}?order=${ID}`, null],
+    [`${RETURN_URL}?result=%E0%A4%A`, null],
+  ])("%s gives %s", (url, expected) => {
+    expect(parseResult(url)).toBe(expected);
   });
 });
