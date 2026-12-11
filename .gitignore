@@ -6,6 +6,8 @@ __pycache__/
 # Node
 node_modules/
 dist/
+# TypeScript build cache (admin/tsconfig.tsbuildinfo)
+*.tsbuildinfo
 .expo/
 web-build/
 # Secrets
