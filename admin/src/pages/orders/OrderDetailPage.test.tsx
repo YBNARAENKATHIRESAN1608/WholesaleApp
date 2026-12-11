@@ -107,7 +107,7 @@ describe("Order detail: cards", () => {
     expect(within(retailer).getByRole("link", { name: "View retailer" })).toHaveAttribute("href", "/members/m1");
 
     const payment = screen.getByRole("heading", { level: 2, name: "Payment" }).closest("section") as HTMLElement;
-    expect(within(payment).getByText("Online")).toBeInTheDocument();
+    expect(within(payment).getByText("Online (Razorpay)")).toBeInTheDocument();
     expect(within(payment).getByText("Payment pending")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Back to orders" })).toHaveAttribute("href", "/orders");
   });
@@ -172,6 +172,235 @@ describe("Order detail: cards", () => {
       expect(within(dialog).getByRole("button", { name: /^Keep status as / })).toBeInTheDocument();
       view.unmount();
     }
+  });
+});
+
+function paymentOf(overrides: Partial<NonNullable<ReturnType<typeof order>["payment"]>> = {}) {
+  return {
+    id: "p1",
+    provider: "razorpay" as const,
+    status: "pending",
+    amount: "4914.00",
+    currency: "INR",
+    razorpay_payment_id: null,
+    failure_reason: null,
+    attempts: 1,
+    note: null,
+    paid_at: null,
+    refunded_at: null,
+    ...overrides,
+  };
+}
+
+function paymentSection() {
+  return screen.getByRole("heading", { level: 2, name: "Payment" }).closest("section") as HTMLElement;
+}
+
+describe("Order detail: payment card", () => {
+  it("shows On credit, the Credit · unpaid badge and no Razorpay row for an unpaid credit order", async () => {
+    serveOrder(order({ payment_method: "credit", payment_state: "credit_unpaid", payment: null }));
+    renderRoutes("/orders/o1");
+
+    await screen.findByRole("heading", { level: 2, name: "Payment" });
+    const payment = paymentSection();
+    expect(within(payment).getByText("On credit")).toBeInTheDocument();
+    expect(within(payment).getByText("Credit · unpaid")).toBeInTheDocument();
+    expect(within(payment).getByText("₹4,914.00")).toBeInTheDocument();
+    expect(within(payment).queryByText("Razorpay payment ID")).not.toBeInTheDocument();
+    expect(within(payment).queryByText("Paid on")).not.toBeInTheDocument();
+  });
+
+  it("shows the paid time and the selectable Razorpay payment ID for a paid online order", async () => {
+    serveOrder(
+      order({
+        payment_state: "paid",
+        payment_status: "paid",
+        paid_at: "2026-12-09T12:00:00Z",
+        payment: paymentOf({ status: "paid", razorpay_payment_id: "pay_Abc123", paid_at: "2026-12-09T12:00:00Z" }),
+      }),
+    );
+    renderRoutes("/orders/o1");
+
+    await screen.findByRole("heading", { level: 2, name: "Payment" });
+    const payment = paymentSection();
+    expect(within(payment).getByText("Online (Razorpay)")).toBeInTheDocument();
+    expect(within(payment).getByText("Paid")).toBeInTheDocument();
+    expect(within(payment).getByText("Paid on")).toBeInTheDocument();
+    expect(within(payment).getByText("9 Dec 2026, 5:30 pm")).toBeInTheDocument();
+    expect(within(payment).getByText("pay_Abc123")).toHaveClass("payment-id");
+    expect(within(payment).queryByText("Last failure")).not.toBeInTheDocument();
+  });
+
+  it("shows a failure as plain text, Attempts from two, and the failed help line", async () => {
+    serveOrder(
+      order({
+        payment_state: "failed",
+        payment: paymentOf({ status: "failed", failure_reason: "<b>x</b>", attempts: 3 }),
+      }),
+    );
+    renderRoutes("/orders/o1");
+
+    await screen.findByRole("heading", { level: 2, name: "Payment" });
+    const payment = paymentSection();
+    expect(within(payment).getByText("Payment failed")).toBeInTheDocument();
+    expect(within(payment).getByText("Last failure")).toBeInTheDocument();
+    // Markup in the saved text appears literally and creates no element.
+    expect(within(payment).getByText("<b>x</b>")).toBeInTheDocument();
+    expect(payment.querySelector("b")).toBeNull();
+    expect(within(payment).getByText("Attempts")).toBeInTheDocument();
+    expect(within(payment).getByText("3")).toBeInTheDocument();
+    expect(within(payment).getByText("The retailer's last payment failed.")).toBeInTheDocument();
+  });
+
+  it("hides Attempts for a single attempt and shows the note as plain text", async () => {
+    serveOrder(
+      order({
+        payment_state: "failed",
+        payment: paymentOf({ status: "failed", failure_reason: "The bank declined the payment.", attempts: 1, note: "<i>x</i>" }),
+      }),
+    );
+    renderRoutes("/orders/o1");
+
+    await screen.findByRole("heading", { level: 2, name: "Payment" });
+    const payment = paymentSection();
+    expect(within(payment).queryByText("Attempts")).not.toBeInTheDocument();
+    expect(within(payment).getByText("The bank declined the payment.")).toBeInTheDocument();
+    expect(within(payment).getByText("Note")).toBeInTheDocument();
+    expect(within(payment).getByText("<i>x</i>")).toBeInTheDocument();
+    expect(payment.querySelector("i")).toBeNull();
+  });
+
+  it("says it is waiting for the retailer when an online payment is pending", async () => {
+    serveOrder(order({ payment_state: "pending", payment: paymentOf() }));
+    renderRoutes("/orders/o1");
+
+    await screen.findByRole("heading", { level: 2, name: "Payment" });
+    expect(within(paymentSection()).getByText("Waiting for the retailer to pay.")).toBeInTheDocument();
+  });
+
+  it("shows Refunded on and the nothing-more-to-do line for a refunded order", async () => {
+    serveOrder(
+      order({
+        status: "cancelled",
+        payment_state: "refunded",
+        refunded_at: "2026-12-10T10:00:00Z",
+        payment: paymentOf({
+          status: "refunded",
+          razorpay_payment_id: "pay_Abc123",
+          paid_at: "2026-12-09T12:00:00Z",
+          refunded_at: "2026-12-10T10:00:00Z",
+        }),
+        allowed_next: [],
+      }),
+    );
+    renderRoutes("/orders/o1");
+
+    await screen.findByRole("heading", { level: 2, name: "Payment" });
+    const payment = paymentSection();
+    expect(within(payment).getByText("Refunded")).toBeInTheDocument();
+    expect(within(payment).getByText("Refunded on")).toBeInTheDocument();
+    expect(within(payment).getByText("10 Dec 2026, 3:30 pm")).toBeInTheDocument();
+    expect(within(payment).getByText("Nothing more to do here.")).toBeInTheDocument();
+  });
+
+  it("says nothing more to do for a settled credit order", async () => {
+    serveOrder(
+      order({
+        payment_method: "credit",
+        payment_state: "paid",
+        payment: paymentOf({ provider: "offline", status: "paid", paid_at: "2026-12-09T12:00:00Z" }),
+      }),
+    );
+    renderRoutes("/orders/o1");
+
+    await screen.findByRole("heading", { level: 2, name: "Payment" });
+    const payment = paymentSection();
+    expect(within(payment).getByText("On credit")).toBeInTheDocument();
+    expect(within(payment).getByText("Nothing more to do here.")).toBeInTheDocument();
+    expect(within(payment).queryByText("Razorpay payment ID")).not.toBeInTheDocument();
+  });
+});
+
+describe("Order detail: review banner and card order", () => {
+  const lateOrder = () =>
+    order({
+      status: "cancelled",
+      cancelled_at: "2026-12-09T11:30:00Z",
+      allowed_next: [],
+      cancel_reason: "expired",
+      payment_state: "paid",
+      needs_review: true,
+      needs_review_reason: "late_payment",
+      payment: paymentOf({ status: "paid", paid_at: "2026-12-09T12:00:00Z" }),
+    });
+
+  it("puts the late-payment warning above all cards with the business, amount and time", async () => {
+    serveOrder(lateOrder());
+    renderRoutes("/orders/o1");
+
+    const banner = (
+      await screen.findByText(/^Payment received after expiry\./)
+    ).closest(".callout") as HTMLElement;
+    expect(banner).toHaveClass("callout-warning");
+    expect(banner).toHaveTextContent(
+      "Payment received after expiry. Ramesh Traders paid ₹4,914.00 on 9 Dec 2026, 5:30 pm, after this order was cancelled. The stock was not reserved again. Refund the money in the Razorpay dashboard, then mark the order as refunded here, or contact Ramesh Traders.",
+    );
+    const firstCard = document.querySelector(".order-layout") as HTMLElement;
+    expect(banner.compareDocumentPosition(firstCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("uses the second wording when the order was cancelled after the payment", async () => {
+    serveOrder({ ...lateOrder(), needs_review_reason: "cancelled_after_payment" });
+    renderRoutes("/orders/o1");
+
+    const banner = (await screen.findByText(/^This order was cancelled after/)).closest(".callout") as HTMLElement;
+    expect(banner).toHaveClass("callout-warning");
+    expect(banner).toHaveTextContent(
+      "This order was cancelled after Ramesh Traders paid ₹4,914.00. Refund the money in the Razorpay dashboard, then mark the order as refunded here.",
+    );
+  });
+
+  it("turns into the info line once the payment is refunded", async () => {
+    serveOrder({
+      ...lateOrder(),
+      needs_review: false,
+      payment_state: "refunded",
+      refunded_at: "2026-12-10T10:00:00Z",
+      payment: paymentOf({ status: "refunded", paid_at: "2026-12-09T12:00:00Z", refunded_at: "2026-12-10T10:00:00Z" }),
+    });
+    renderRoutes("/orders/o1");
+
+    const banner = (await screen.findByText("This payment was refunded on 10 Dec 2026, 3:30 pm.")).closest(
+      ".callout",
+    ) as HTMLElement;
+    expect(banner).toHaveClass("callout-info");
+    expect(screen.queryByText(/^Payment received after expiry\./)).not.toBeInTheDocument();
+  });
+
+  it("shows no banner for an ordinary order", async () => {
+    serveOrder(order());
+    renderRoutes("/orders/o1");
+
+    await screen.findByRole("heading", { level: 2, name: "Payment" });
+    expect(document.querySelector(".callout-warning")).toBeNull();
+    expect(document.querySelector(".callout-info")).toBeNull();
+  });
+
+  it("keeps the right column order Status, Payment, Retailer and one primary button", async () => {
+    serveOrder(order());
+    renderRoutes("/orders/o1");
+
+    await screen.findByRole("heading", { level: 2, name: "Payment" });
+    const side = document.querySelector(".order-side") as HTMLElement;
+    expect(Array.from(side.querySelectorAll(":scope > section > h2")).map((h) => h.textContent)).toEqual([
+      "Status",
+      "Payment",
+      "Retailer",
+    ]);
+    // The page's only primary button lives in the Status card.
+    const primary = document.querySelectorAll(".button-primary");
+    expect(primary).toHaveLength(1);
+    expect(primary[0].closest("section")).toHaveClass("order-status");
   });
 });
 

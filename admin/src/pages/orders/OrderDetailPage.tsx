@@ -20,7 +20,8 @@ import {
   type OrderStatusValue,
 } from "./api";
 import { ORDER_STATUS_LABEL, OrderStatusBadge, OrderTimeline } from "./OrderStatus";
-import { PaymentBadge } from "./PaymentBadge";
+import { PaymentCard, ReviewCallout } from "./PaymentCard";
+import "./orders-payments.css";
 
 const CHANGED_ELSEWHERE = "This order was changed by someone else. Reload to see the latest status.";
 const NO_ALLOWED_NEXT = "Reload the page to update this order.";
@@ -206,25 +207,6 @@ function RetailerCard({ order }: { order: AdminOrderOut }) {
   );
 }
 
-function PaymentCard({ order }: { order: AdminOrderOut }) {
-  return (
-    <Card title="Payment" className="order-payment">
-      <dl className="order-facts">
-        <div>
-          <dt className="text-small text-muted">Method</dt>
-          <dd>{order.payment_method.toLowerCase() === "online" ? "Online" : order.payment_method}</dd>
-        </div>
-        <div>
-          <dt className="text-small text-muted">Status</dt>
-          <dd>
-            <PaymentBadge state={order.payment_state} />
-          </dd>
-        </div>
-      </dl>
-    </Card>
-  );
-}
-
 interface Asked {
   target: OrderStatusValue;
   open: boolean;
@@ -301,6 +283,8 @@ function OrderDetail({ order, onReload }: { order: AdminOrderOut; onReload: () =
         </div>
       </div>
 
+      <ReviewCallout order={order} />
+
       <div className="order-layout">
         <div className="order-main">
           <ItemsCard order={order} />
@@ -336,8 +320,8 @@ function OrderDetail({ order, onReload }: { order: AdminOrderOut; onReload: () =
               </div>
             )}
           </Card>
-          <RetailerCard order={order} />
           <PaymentCard order={order} />
+          <RetailerCard order={order} />
         </div>
       </div>
 
