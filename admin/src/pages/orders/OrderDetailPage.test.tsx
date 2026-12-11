@@ -630,3 +630,132 @@ describe("Order detail: mark paid and invoice download (tracer)", () => {
     await waitFor(() => expect(revoke).toHaveBeenCalledWith("blob:invoice"), { timeout: 2000 });
   });
 });
+
+const PAID_PAYMENT = {
+  id: "p1",
+  provider: "razorpay" as const,
+  status: "paid",
+  amount: "4914.00",
+  currency: "INR",
+  razorpay_payment_id: "pay_late1",
+  failure_reason: null,
+  attempts: 1,
+  note: null,
+  paid_at: "2026-12-12T07:00:00Z",
+  refunded_at: null,
+};
+
+describe("Order detail: refund record and stale payment", () => {
+  const latePaid = () =>
+    order({
+      status: "cancelled",
+      cancel_reason: "expired",
+      cancelled_at: "2026-12-11T11:00:00Z",
+      allowed_next: [],
+      payment_state: "paid",
+      payment_status: "paid",
+      paid_at: "2026-12-12T07:00:00Z",
+      needs_review: true,
+      needs_review_reason: "late_payment",
+      payment: PAID_PAYMENT,
+    });
+
+  it("records a refund on a late-paid order and turns the warning into the refunded info line", async () => {
+    const refunded = order({
+      ...latePaid(),
+      payment_state: "refunded",
+      payment_status: "refunded",
+      refunded_at: "2026-12-12T09:00:00Z",
+      needs_review: false,
+      payment: { ...PAID_PAYMENT, status: "refunded", refunded_at: "2026-12-12T09:00:00Z", note: "rfnd_77" },
+    });
+    let state: ReturnType<typeof serveOrder>;
+    state = serveOrder(latePaid(), {
+      "POST /admin/orders/o1/mark-refunded": (request: MockRequest) => {
+        state.posts.push(request);
+        state.set(refunded);
+        return refunded;
+      },
+    });
+    renderRoutes("/orders/o1");
+    const user = userEvent.setup();
+
+    expect(await screen.findByText(/^Payment received after expiry\./)).toBeInTheDocument();
+    expect(
+      within(paymentSection()).getByText("Refund the money in the Razorpay dashboard first. This only records it here."),
+    ).toBeInTheDocument();
+    expect(within(paymentSection()).queryByRole("button", { name: "Mark paid (offline)" })).not.toBeInTheDocument();
+
+    await user.click(within(paymentSection()).getByRole("button", { name: "Mark refunded" }));
+    const dialog = await screen.findByRole("dialog", { name: "Mark order ORD/26-27/00001 as refunded?" });
+    await user.type(within(dialog).getByLabelText("Refund note (optional)"), "rfnd_77");
+    await user.click(within(dialog).getByRole("button", { name: "Mark order refunded" }));
+
+    await waitFor(() => expect(state.posts).toHaveLength(1));
+    expect(state.posts[0].body).toEqual({ note: "rfnd_77", expected_payment_state: "paid" });
+    expect(await screen.findByText("Order ORD/26-27/00001 is marked as refunded.")).toBeInTheDocument();
+    expect(await screen.findByText(/^This payment was refunded on /)).toBeInTheDocument();
+    expect(screen.queryByText(/^Payment received after expiry\./)).not.toBeInTheDocument();
+    expect(within(paymentSection()).queryByRole("button", { name: "Mark refunded" })).not.toBeInTheDocument();
+  });
+
+  it("shows no payment buttons on a pending online order, only the waiting line", async () => {
+    serveOrder(order());
+    renderRoutes("/orders/o1");
+    await screen.findByRole("heading", { level: 2, name: "Payment" });
+    expect(within(paymentSection()).queryByRole("button")).not.toBeInTheDocument();
+    expect(within(paymentSection()).getByText("Waiting for the retailer to pay.")).toBeInTheDocument();
+  });
+
+  it("locks the payment buttons after payment_changed until the reload succeeds", async () => {
+    const credit = order({ payment_method: "credit", payment_state: "credit_unpaid", allowed_next: [] });
+    const settled = order({
+      payment_method: "credit",
+      payment_state: "paid",
+      allowed_next: [],
+      paid_at: "2026-12-12T07:00:00Z",
+    });
+    let reads = 0;
+    serveOrder(credit, {
+      "GET /admin/orders/o1": () => {
+        reads += 1;
+        return reads === 1 ? credit : settled;
+      },
+      "POST /admin/orders/o1/mark-paid": jsonResponse(409, { detail: "stale", code: "payment_changed" }),
+    });
+    renderRoutes("/orders/o1");
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Mark paid (offline)" }));
+    const dialog = await screen.findByRole("dialog", { name: "Mark order ORD/26-27/00001 as paid?" });
+    await user.click(within(dialog).getByRole("button", { name: "Mark order paid" }));
+
+    const warning = await screen.findByText("This payment was changed by someone else. Reload to see the latest.");
+    expect(warning.closest("[role='alert']")).not.toBeNull();
+    expect(screen.getByRole("button", { name: "Mark paid (offline)" })).toBeDisabled();
+    expect(screen.queryByRole("dialog", { name: /as paid\?/ })).not.toBeInTheDocument();
+
+    // A reload that works shows the latest payment and lifts the lock.
+    await user.click(screen.getByRole("button", { name: "Reload order" }));
+    await waitFor(() =>
+      expect(screen.queryByText("This payment was changed by someone else. Reload to see the latest.")).not.toBeInTheDocument(),
+    );
+    expect(within(paymentSection()).getByText("Nothing more to do here.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Mark paid (offline)" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the dialog open with a plain message when the save fails for another reason", async () => {
+    const credit = order({ payment_method: "credit", payment_state: "credit_unpaid", allowed_next: [] });
+    serveOrder(credit, { "POST /admin/orders/o1/mark-paid": jsonResponse(500, { detail: "boom" }) });
+    renderRoutes("/orders/o1");
+    const user = userEvent.setup();
+
+    await user.click(await screen.findByRole("button", { name: "Mark paid (offline)" }));
+    const dialog = await screen.findByRole("dialog", { name: "Mark order ORD/26-27/00001 as paid?" });
+    await user.click(within(dialog).getByRole("button", { name: "Mark order paid" }));
+
+    expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Mark order paid" })).toBeEnabled();
+    expect(screen.queryByText(/This payment was changed by someone else/)).not.toBeInTheDocument();
+  });
+});
