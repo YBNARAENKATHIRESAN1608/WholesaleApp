@@ -22,6 +22,8 @@ const HELP_WAITING = "Waiting for the retailer to pay.";
 const HELP_FAILED = "The retailer's last payment failed.";
 const HELP_DONE = "Nothing more to do here.";
 const HELP_CREDIT = "Use this when the retailer has paid you outside the app.";
+const HELP_STRANDED =
+  "This order was confirmed before it was paid, so the retailer can no longer pay it in the app. If they paid you another way, mark it paid.";
 const HELP_REFUND = "Refund the money in the Razorpay dashboard first. This only records it here.";
 const PAYMENT_CHANGED = "This payment was changed by someone else. Reload to see the latest.";
 const NOTE_TOO_LONG = `Use ${NOTE_MAX} characters or fewer.`;
@@ -30,9 +32,21 @@ function businessOf(order: AdminOrderOut): string {
   return order.member.business_name ?? order.member.username ?? "The retailer";
 }
 
+/** An online order confirmed (or further) while unpaid: the app can no longer take its payment. */
+function isStranded(order: AdminOrderOut): boolean {
+  return (
+    order.payment_method !== "credit" &&
+    (order.payment_state === "pending" || order.payment_state === "failed") &&
+    order.status !== "placed" &&
+    order.status !== "cancelled"
+  );
+}
+
 /** The action this order's payment allows now; the server checks it again (T-04-93). */
 function actionFor(order: AdminOrderOut): PaymentActionKind | null {
   if (order.payment_state === "credit_unpaid") return "paid";
+  // An online order that left Placed without being paid can only be settled by the shop (server rule).
+  if (isStranded(order)) return "paid";
   if (order.payment_state === "paid" && order.payment_method !== "credit") return "refunded";
   return null;
 }
@@ -76,7 +90,8 @@ export function PaymentCard({ order, onReload }: { order: AdminOrderOut; onReloa
 
   const act = useMutation({
     mutationFn: ({ kind, note }: { kind: PaymentActionKind; note: string | null }) => {
-      const expected: ExpectedPaymentState = kind === "paid" ? "credit_unpaid" : "paid";
+      const expected: ExpectedPaymentState =
+        kind === "paid" ? (order.payment_state as ExpectedPaymentState) : "paid";
       return kind === "paid"
         ? markOrderPaid(order.id, note, expected)
         : markOrderRefunded(order.id, note, expected);
@@ -167,7 +182,14 @@ export function PaymentCard({ order, onReload }: { order: AdminOrderOut; onReloa
   if (payment?.note) rows.push({ label: "Note", value: <span className="payment-text">{payment.note}</span> });
 
   const action = actionFor(order);
-  const help = action === "paid" ? HELP_CREDIT : action === "refunded" ? HELP_REFUND : stateHelp(order);
+  const help =
+    action === "paid"
+      ? isStranded(order)
+        ? HELP_STRANDED
+        : HELP_CREDIT
+      : action === "refunded"
+        ? HELP_REFUND
+        : stateHelp(order);
   return (
     <section className="card order-card order-payment">
       <h2 className="order-card-title">Payment</h2>

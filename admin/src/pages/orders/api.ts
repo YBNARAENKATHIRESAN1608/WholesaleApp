@@ -210,7 +210,7 @@ export async function exportOrdersCsv(params: OrderListParams): Promise<void> {
 }
 
 /** The payment state the page showed when the owner acted; the server refuses the action if it moved on (T-04-93). */
-export type ExpectedPaymentState = "credit_unpaid" | "paid";
+export type ExpectedPaymentState = "credit_unpaid" | "paid" | "pending" | "failed";
 
 function paymentAction(
   action: "mark-paid" | "mark-refunded",

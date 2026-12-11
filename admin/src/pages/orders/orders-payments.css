@@ -72,3 +72,8 @@
   flex-wrap: wrap;
   gap: var(--space-sm);
 }
+
+/* The order number never shrinks under the next column (browser test 2026-12-11: it overlapped the date). */
+.data-table .cell-order {
+  min-width: max-content;
+}

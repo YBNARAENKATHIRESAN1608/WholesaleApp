@@ -591,6 +591,30 @@ describe("Order detail: cancel, conflict, failure, final and missing", () => {
 const INVOICE = { number: "INV/26-27/0001", date: "2026-12-12T07:00:00Z", total: "4914.00", printable: true };
 
 describe("Order detail: mark paid and invoice download (tracer)", () => {
+  it("lets the owner mark an online order paid when it was confirmed before payment (browser test 2026-12-11)", async () => {
+    const stranded = order({ payment_method: "online", payment_state: "pending", status: "confirmed", allowed_next: ["packed"] });
+    const paid = order({ payment_method: "online", payment_state: "paid", status: "confirmed", allowed_next: ["packed"], paid_at: "2026-12-12T07:00:00Z" });
+    let state: ReturnType<typeof serveOrder>;
+    state = serveOrder(stranded, {
+      "POST /admin/orders/o1/mark-paid": (request: MockRequest) => {
+        state.posts.push(request);
+        state.set(paid);
+        return paid;
+      },
+    });
+    renderRoutes("/orders/o1");
+    const user = userEvent.setup();
+
+    await screen.findByRole("heading", { level: 2, name: "Payment" });
+    expect(within(paymentSection()).getByText(/confirmed before it was paid/)).toBeInTheDocument();
+    await user.click(within(paymentSection()).getByRole("button", { name: "Mark paid (offline)" }));
+    const dialog = await screen.findByRole("dialog", { name: "Mark order ORD/26-27/00001 as paid?" });
+    await user.click(within(dialog).getByRole("button", { name: "Mark order paid" }));
+
+    await waitFor(() => expect(state.posts).toHaveLength(1));
+    expect(state.posts[0].body).toMatchObject({ expected_payment_state: "pending" });
+  });
+
   it("marks a credit order paid with a note, shows the new invoice number and downloads INV-26-27-0001.pdf", async () => {
     const credit = order({ payment_method: "credit", payment_state: "credit_unpaid", status: "confirmed", allowed_next: ["packed"] });
     const paid = order({

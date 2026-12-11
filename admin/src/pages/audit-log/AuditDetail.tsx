@@ -26,9 +26,12 @@ export function AuditWho({ entry }: { entry: Pick<AuditEntry, "actor_username"> 
 
 /** What it was done to: "Order ORD/26-27/00001", a link only while the item still exists. */
 export function AuditItem({ entry }: { entry: AuditEntry }) {
-  const label = [entityTypeLabel(entry.entity_type), entry.entity_label ?? entry.entity_id ?? ""]
-    .filter((part) => part !== "")
-    .join(" ");
+  const type = entityTypeLabel(entry.entity_type);
+  const name = entry.entity_label ?? entry.entity_id ?? "";
+  // A one-of-a-kind item already names itself ("Business settings"): do not repeat its type.
+  const label = name.toLowerCase().includes(type.toLowerCase())
+    ? name
+    : [type, name].filter((part) => part !== "").join(" ");
   const href = itemHref(entry);
   if (href === null) return <span className="audit-item">{label}</span>;
   return (
