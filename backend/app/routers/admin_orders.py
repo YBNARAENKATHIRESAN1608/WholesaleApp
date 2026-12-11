@@ -25,6 +25,7 @@ from app.models import DeviceToken
 from app.routers.orders import OrderOut
 from app.services import orders, orders_csv
 from app.services.notifications import StatusEvent, run_safely
+from app.services.payments import PaymentState
 from app.services.profiles import Principal
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,13 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/admin", tags=["admin"])
 
 OrderStatus = Literal["placed", "confirmed", "packed", "dispatched", "delivered", "cancelled"]
+# The list and the export also accept "pending": placed or confirmed, still waiting for the owner.
+OrderStatusFilter = Literal[
+    "placed", "confirmed", "packed", "dispatched", "delivered", "cancelled", "pending"
+]
+PaymentFilter = Literal[
+    "pending", "paid", "failed", "refunded", "credit_unpaid", "needs_review"
+]
 
 
 class StatusIn(BaseModel):
@@ -49,9 +57,25 @@ class OrderMemberOut(BaseModel):
     gstin: str | None
 
 
+class AdminPaymentOut(BaseModel):
+    id: UUID
+    provider: str
+    status: str
+    amount: Decimal
+    currency: str
+    razorpay_payment_id: str | None
+    failure_reason: str | None
+    attempts: int
+    note: str | None
+    paid_at: datetime | None
+    refunded_at: datetime | None
+
+
 class AdminOrderOut(OrderOut):
     member: OrderMemberOut
     allowed_next: list[str]
+    needs_review_reason: str | None
+    payment: AdminPaymentOut | None
 
 
 class AdminOrderRow(BaseModel):
@@ -60,6 +84,9 @@ class AdminOrderRow(BaseModel):
     status: str
     payment_method: str
     payment_status: str
+    payment_state: PaymentState
+    needs_review: bool
+    invoice_number: str | None
     total: Decimal
     item_count: int
     placed_at: datetime
@@ -74,7 +101,8 @@ class CountersOut(BaseModel):
 
 
 def order_filters(
-    status: OrderStatus | None = None,
+    status: OrderStatusFilter | None = None,
+    payment: PaymentFilter | None = None,
     member_id: UUID | None = None,
     q: str | None = Query(None, max_length=64),
     placed_from: date | None = None,
@@ -84,6 +112,7 @@ def order_filters(
     """The filters of the list (and, later, the CSV export), read from the query string."""
     return orders.OrderFilters(
         status=status,
+        payment=payment,
         member_id=member_id,
         q=q,
         placed_from=placed_from,

@@ -24,6 +24,7 @@ from app.core.pagination import Page, PageParams, member_page_params
 from app.models import BusinessSettings, Order, Profile
 from app.services import orders, payments
 from app.services.notifications import NewOrderEvent, run_safely
+from app.services.payments import PaymentState
 from app.services.profiles import Principal
 
 logger = logging.getLogger(__name__)
@@ -56,12 +57,27 @@ class OrderItemOut(BaseModel):
     line_total: Decimal
 
 
+class OrderInvoiceOut(BaseModel):
+    number: str
+    date: datetime
+    total: Decimal
+    printable: bool
+
+
 class OrderOut(BaseModel):
     id: UUID
     order_no: str
     status: str
     payment_method: str
     payment_status: str
+    payment_state: PaymentState
+    payment_due_at: datetime | None
+    can_pay: bool
+    paid_at: datetime | None
+    refunded_at: datetime | None
+    cancel_reason: str | None
+    needs_review: bool
+    invoice: OrderInvoiceOut | None
     subtotal: Decimal
     gst_total: Decimal
     total: Decimal
@@ -94,7 +110,11 @@ class OrderSummaryOut(BaseModel):
     id: UUID
     order_no: str
     status: str
+    payment_method: str
     payment_status: str
+    payment_state: PaymentState
+    needs_review: bool
+    cancel_reason: str | None
     total: Decimal
     item_count: int
     placed_at: datetime

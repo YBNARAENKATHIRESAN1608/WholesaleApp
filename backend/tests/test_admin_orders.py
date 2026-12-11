@@ -254,8 +254,9 @@ def test_the_list_row_has_the_contract_fields(
     assert (page["page"], page["page_size"], page["total"]) == (1, 25, 1)
     row = page["items"][0]
     assert set(row) == {
-        "id", "order_no", "status", "payment_method", "payment_status", "total", "item_count",
-        "placed_at", "member_id", "username", "business_name",
+        "id", "order_no", "status", "payment_method", "payment_status", "payment_state",
+        "needs_review", "invoice_number", "total", "item_count", "placed_at", "member_id",
+        "username", "business_name",
     }
     assert row["id"] == str(order.id)
     assert row["username"] == "alpha"

@@ -20,7 +20,7 @@ from decimal import Decimal
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import ColumnElement, and_, exists, select
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
@@ -78,6 +78,135 @@ def payment_due_at(order: Order, minutes: int) -> datetime | None:
 def is_payable(order: Order, now: datetime, minutes: int) -> bool:
     due = payment_due_at(order, minutes)
     return due is not None and now < due
+
+
+# ---- payment state: the one rule every response, filter and export shares (PAY-03, D-06) --------
+
+PaymentState = Literal["pending", "paid", "failed", "refunded", "credit_unpaid", "none"]
+FAILURE_FALLBACK = "The bank declined the payment."
+MAX_FAILURE_REASON = 300
+MAX_FAILED_IDS = 50  # failed payment ids remembered per payment row, to count each attempt once
+_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+_SPACES_RE = re.compile(r"\s+")
+
+
+def payment_state(order: Order, has_paid_payment: bool) -> PaymentState:
+    """What the member and the owner are told about the money for ``order``.
+
+    Order of precedence: refunded, paid (the order is paid, or a verified payment sits on a
+    cancelled order), then, for orders that are not cancelled, credit unpaid, failed, pending.
+    A cancelled order that never took a payment has none.
+    """
+    if order.payment_status == "refunded":
+        return "refunded"
+    if order.payment_status == "paid" or (order.status == "cancelled" and has_paid_payment):
+        return "paid"
+    if order.status != "cancelled":
+        if order.payment_method == "credit" and order.payment_status == "pending":
+            return "credit_unpaid"
+        if order.payment_method == "online" and order.payment_status == "failed":
+            return "failed"
+        if order.payment_method == "online" and order.payment_status == "pending":
+            return "pending"
+    return "none"
+
+
+def paid_payment_exists() -> ColumnElement[bool]:
+    """SQL ``EXISTS``: the order has a paid (not refunded) payment row. Correlated to Order."""
+    return (
+        exists()
+        .where(Payment.order_id == Order.id, Payment.status == "paid")
+        .correlate(Order)
+    )
+
+
+def needs_review_clause() -> ColumnElement[bool]:
+    """A cancelled order that holds a paid payment: money to refund or to explain (UI-36)."""
+    return and_(Order.status == "cancelled", paid_payment_exists())
+
+
+def current_payment(db: Session, order_id: UUID) -> Payment | None:
+    """The payment row that tells the order's story: paid or refunded first, else the newest."""
+    newest = (Payment.updated_at.desc(), Payment.created_at.desc(), Payment.id)
+    settled = db.scalars(
+        select(Payment)
+        .where(Payment.order_id == order_id, Payment.status.in_(("paid", "refunded")))
+        .order_by(*newest)
+        .limit(1)
+    ).first()
+    if settled is not None:
+        return settled
+    return db.scalars(
+        select(Payment).where(Payment.order_id == order_id).order_by(*newest).limit(1)
+    ).first()
+
+
+def _invoice_out(db: Session, order_id: UUID) -> dict[str, Any] | None:
+    invoice = invoices.invoice_for_order(db, order_id)
+    if invoice is None:
+        return None
+    snapshot = invoice.snapshot if isinstance(invoice.snapshot, dict) else {}
+    printable = bool(snapshot.get("seller_complete"))
+    if not printable:
+        settings_row = db.scalars(select(BusinessSettings).limit(1)).first()
+        printable = not invoices.seller_details_missing(settings_row)
+    return {
+        "number": invoice.invoice_no,
+        "date": invoice.issued_at,
+        "total": invoice.total,
+        "printable": printable,
+    }
+
+
+def payment_fields(db: Session, order: Order, *, admin: bool) -> dict[str, Any]:
+    """The payment part of an order response. ``admin`` adds the review reason and the payment row.
+
+    Members never get the Razorpay ids, the attempts or the owner's note (T-04-31).
+    """
+    has_paid = bool(
+        db.scalar(select(paid_payment_exists()).select_from(Order).where(Order.id == order.id))
+    )
+    current = current_payment(db, order.id)
+    minutes = timeout_minutes(db)
+    needs_review = order.status == "cancelled" and has_paid
+    fields: dict[str, Any] = {
+        "payment_state": payment_state(order, has_paid),
+        "payment_due_at": payment_due_at(order, minutes),
+        "can_pay": is_payable(order, now_utc(), minutes),
+        "paid_at": current.paid_at if current is not None else None,
+        "refunded_at": current.refunded_at if current is not None else None,
+        "needs_review": needs_review,
+        "invoice": _invoice_out(db, order.id),
+    }
+    if admin:
+        reason = None
+        if needs_review:
+            paid_at = current.paid_at if current is not None else None
+            late = (
+                paid_at is not None
+                and order.cancelled_at is not None
+                and paid_at > order.cancelled_at
+            )
+            reason = "late_payment" if late else "cancelled_after_payment"
+        fields["needs_review_reason"] = reason
+        fields["payment"] = (
+            None
+            if current is None
+            else {
+                "id": current.id,
+                "provider": current.provider,
+                "status": current.status,
+                "amount": current.amount,
+                "currency": current.currency,
+                "razorpay_payment_id": current.razorpay_payment_id,
+                "failure_reason": current.failure_reason,
+                "attempts": current.attempts,
+                "note": current.note,
+                "paid_at": current.paid_at,
+                "refunded_at": current.refunded_at,
+            }
+        )
+    return fields
 
 
 def check_return_url(url: str, settings: Settings) -> str:
@@ -312,6 +441,94 @@ def _mark_paid(
     return "paid"
 
 
+MarkFailedResult = Literal["failed", "already_failed", "ignored"]
+
+
+def _failure_text(reason: str | None) -> str:
+    """Razorpay's failure text as plain, one-line text of at most 300 characters (T-04-32)."""
+    cleaned = _SPACES_RE.sub(" ", _CONTROL_RE.sub(" ", reason or "")).strip()
+    return cleaned[:MAX_FAILURE_REASON].rstrip() or FAILURE_FALLBACK
+
+
+def mark_failed(
+    db: Session,
+    *,
+    razorpay_order_id: str,
+    razorpay_payment_id: str,
+    reason: str | None,
+) -> MarkFailedResult:
+    """Record one failed attempt from a verified ``payment.failed`` event (PAY-02, D-03).
+
+    * ``failed``: the attempt was counted, the reason stored and the order marked failed;
+    * ``already_failed``: this Razorpay payment id was counted before; nothing changes;
+    * ``ignored``: unknown Razorpay order, or the payment is already paid or refunded (an
+      out-of-order failure never downgrades a captured payment, T-04-30).
+
+    The order stays payable until its deadline: only ``payment_status`` changes, not ``status``.
+    """
+    try:
+        return _mark_failed(
+            db,
+            razorpay_order_id=razorpay_order_id,
+            razorpay_payment_id=razorpay_payment_id,
+            reason=reason,
+        )
+    except OperationalError as exc:
+        if not _is_lock_timeout(exc):
+            raise
+        db.rollback()
+        raise _busy() from None
+
+
+def _mark_failed(
+    db: Session, *, razorpay_order_id: str, razorpay_payment_id: str, reason: str | None
+) -> MarkFailedResult:
+    _set_lock_timeout(db)
+    payment = db.execute(
+        select(Payment)
+        .where(Payment.razorpay_order_id == razorpay_order_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if payment is None:
+        return "ignored"
+    order = db.execute(
+        select(Order)
+        .where(Order.id == payment.order_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one()
+
+    if payment.status in ("paid", "refunded"):
+        return "ignored"
+    seen = list((payment.raw_event or {}).get("failed_payment_ids") or [])
+    if razorpay_payment_id in seen or (
+        payment.status == "failed" and payment.razorpay_payment_id == razorpay_payment_id
+    ):
+        return "already_failed"
+
+    payment.status = "failed"
+    payment.razorpay_payment_id = razorpay_payment_id
+    payment.failure_reason = _failure_text(reason)
+    payment.attempts = payment.attempts + 1
+    payment.raw_event = {
+        **(payment.raw_event or {}),
+        "failed_payment_ids": [*seen, razorpay_payment_id][-MAX_FAILED_IDS:],
+    }
+    if order.status != "cancelled" and order.payment_status == "pending":
+        order.payment_status = "failed"
+    audit.record(
+        db,
+        None,
+        "payment.failed",
+        "payment",
+        str(order.id),
+        {"order_no": order.order_no, "attempts": payment.attempts},
+    )
+    db.commit()
+    return "failed"
+
+
 # ---- the checkout page --------------------------------------------------------------------------
 
 
@@ -500,13 +717,26 @@ def _amount(value: Any) -> int | None:
 def apply_webhook_event(db: Session, event: dict) -> str:
     """Act on one verified Razorpay event; returns the outcome word (never raises on bad data).
 
-    Handled: ``payment.captured`` and ``order.paid``. Anything else, or a payload that is missing
-    a field, is ``ignored``. Both events end in ``mark_paid``, so a duplicate delivery or the same
-    payment arriving as both events changes nothing the second time.
+    Handled: ``payment.captured`` and ``order.paid`` (both end in ``mark_paid``, so a duplicate
+    delivery or the same payment arriving as both events changes nothing the second time) and
+    ``payment.failed`` (``mark_failed``). Anything else, or a payload that is missing a field, is
+    ``ignored``.
     """
     if not isinstance(event, dict):
         return "ignored"
     name = event.get("event")
+    if name == "payment.failed":
+        failed = _entity(event, "payment")
+        failed_id = _text(failed.get("id"))
+        failed_order_id = _text(failed.get("order_id"))
+        if failed_id is None or failed_order_id is None:
+            return "ignored"
+        return mark_failed(
+            db,
+            razorpay_order_id=failed_order_id,
+            razorpay_payment_id=failed_id,
+            reason=_text(failed.get("error_description")),
+        )
     if name == "payment.captured":
         payment = _entity(event, "payment")
         payment_id = _text(payment.get("id"))

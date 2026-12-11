@@ -16,13 +16,13 @@ from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Select, delete, func, or_, select, text
+from sqlalchemy import Select, and_, delete, func, or_, select, text
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.errors import ApiError
 from app.core.pagination import Page, PageParams, like_escape, paginate, parse_sort
-from app.models import Cart, CartItem, Order, OrderItem, Product, Profile, StockMovement
+from app.models import Cart, CartItem, Invoice, Order, OrderItem, Product, Profile, StockMovement
 from app.models.profile import AccountRequest
 from app.services import audit, cart, catalogue, money, numbering, order_states
 from app.services.catalogue import now_utc
@@ -278,6 +278,9 @@ def get_order(db: Session, order_id: UUID) -> Order:
 
 
 def list_member_orders(db: Session, member_id: UUID, params: PageParams) -> Page:
+    # payments imports this module for its lock helpers, so it is imported where it is used.
+    from app.services import payments
+
     item_count = (
         select(func.count())
         .where(OrderItem.order_id == Order.id)
@@ -285,18 +288,26 @@ def list_member_orders(db: Session, member_id: UUID, params: PageParams) -> Page
         .scalar_subquery()
     )
     stmt = (
-        select(Order, item_count.label("item_count"))
+        select(
+            Order,
+            item_count.label("item_count"),
+            payments.paid_payment_exists().label("paid_exists"),
+        )
         .where(Order.member_id == member_id)
         .order_by(Order.placed_at.desc(), Order.id.desc())
     )
 
     def summary(row: Any) -> dict[str, Any]:
-        order, count = row[0], row[1]
+        order, count, paid_exists = row[0], row[1], bool(row[2])
         return {
             "id": order.id,
             "order_no": order.order_no,
             "status": order.status,
+            "payment_method": order.payment_method,
             "payment_status": order.payment_status,
+            "payment_state": payments.payment_state(order, paid_exists),
+            "needs_review": order.status == "cancelled" and paid_exists,
+            "cancel_reason": order.cancel_reason,
             "total": order.total,
             "item_count": count,
             "placed_at": order.placed_at,
@@ -305,8 +316,13 @@ def list_member_orders(db: Session, member_id: UUID, params: PageParams) -> Page
     return paginate(db, stmt, params, summary)
 
 
-def order_out(db: Session, order: Order) -> dict[str, Any]:
-    """The order and its snapshot lines as one plain dict, for the response model."""
+def order_out(db: Session, order: Order, *, admin: bool = False) -> dict[str, Any]:
+    """The order and its snapshot lines as one plain dict, for the response model.
+
+    ``admin`` adds the admin-only payment details (see ``payments.payment_fields``).
+    """
+    from app.services import payments
+
     items = list(
         db.scalars(
             select(OrderItem)
@@ -334,6 +350,8 @@ def order_out(db: Session, order: Order) -> dict[str, Any]:
         "delivered_at": order.delivered_at,
         "cancelled_at": order.cancelled_at,
         "can_cancel": bool(order_states.allowed_next(order.status, as_admin=False)),
+        "cancel_reason": order.cancel_reason,
+        **payments.payment_fields(db, order, admin=admin),
         "items": [
             {
                 "product_id": item.product_id,
@@ -410,6 +428,7 @@ def _cancel_order(
 
     order.status = "cancelled"
     order.cancelled_at = now
+    order.cancel_reason = "member" if member_id is not None else "admin"
     audit.record(
         db,
         actor_id,
@@ -431,7 +450,7 @@ def admin_order_out(db: Session, order: Order) -> dict[str, Any]:
 
     ``allowed_next`` comes from the one transition table, so the admin panel keeps no copy (D-15).
     """
-    data = order_out(db, order)
+    data = order_out(db, order, admin=True)
     profile = db.get(Profile, order.member_id)
     data["member"] = {
         "id": order.member_id,
@@ -500,14 +519,39 @@ class OrderFilters:
     placed_from: date | None = None
     placed_to: date | None = None
     sort: str = "-placed_at"
+    payment: str | None = None
 
 
 def _ist_day_start(day: date) -> datetime:
     return datetime.combine(day, time.min, tzinfo=IST)
 
 
+def _payment_filter(value: str) -> Any:
+    """The WHERE clause for one ``payment`` filter value; it mirrors ``payments.payment_state``."""
+    from app.services import payments
+
+    live = Order.status != "cancelled"
+    if value == "needs_review":
+        return payments.needs_review_clause()
+    if value == "refunded":
+        return Order.payment_status == "refunded"
+    if value == "paid":
+        return and_(
+            Order.payment_status != "refunded",
+            or_(Order.payment_status == "paid", payments.needs_review_clause()),
+        )
+    if value == "credit_unpaid":
+        return and_(live, Order.payment_method == "credit", Order.payment_status == "pending")
+    if value in ("failed", "pending"):
+        return and_(live, Order.payment_method == "online", Order.payment_status == value)
+    raise ApiError(422, "Unknown payment filter", "validation_error")
+
+
 def admin_orders_statement(filters: OrderFilters) -> Select:
-    """Every order with its member's names and line count, filtered and sorted (no paging)."""
+    """Every order with its member's names, line count, invoice number and whether a verified
+    payment exists, filtered and sorted (no paging)."""
+    from app.services import payments
+
     if (
         filters.placed_from is not None
         and filters.placed_to is not None
@@ -521,12 +565,27 @@ def admin_orders_statement(filters: OrderFilters) -> Select:
         .correlate(Order)
         .scalar_subquery()
     )
+    invoice_no = (
+        select(Invoice.invoice_no)
+        .where(Invoice.order_id == Order.id)
+        .correlate(Order)
+        .scalar_subquery()
+    )
     stmt = select(
-        Order, Profile.username, Profile.business_name, item_count.label("item_count")
+        Order,
+        Profile.username,
+        Profile.business_name,
+        item_count.label("item_count"),
+        invoice_no.label("invoice_no"),
+        payments.paid_payment_exists().label("paid_exists"),
     ).join(Profile, Profile.id == Order.member_id)
 
-    if filters.status is not None:
+    if filters.status == "pending":  # waiting for the owner: placed or confirmed
+        stmt = stmt.where(Order.status.in_(("placed", "confirmed")))
+    elif filters.status is not None:
         stmt = stmt.where(Order.status == filters.status)
+    if filters.payment is not None:
+        stmt = stmt.where(_payment_filter(filters.payment))
     if filters.member_id is not None:
         stmt = stmt.where(Order.member_id == filters.member_id)
     term = (filters.q or "").strip()[:MAX_SEARCH_LENGTH]
@@ -550,13 +609,19 @@ def admin_orders_statement(filters: OrderFilters) -> Select:
 
 
 def _admin_row(row: Any) -> dict[str, Any]:
+    from app.services import payments
+
     order, username, business_name, count = row[0], row[1], row[2], row[3]
+    invoice_no, paid_exists = row[4], bool(row[5])
     return {
         "id": order.id,
         "order_no": order.order_no,
         "status": order.status,
         "payment_method": order.payment_method,
         "payment_status": order.payment_status,
+        "payment_state": payments.payment_state(order, paid_exists),
+        "needs_review": order.status == "cancelled" and paid_exists,
+        "invoice_number": invoice_no,
         "total": order.total,
         "item_count": count,
         "placed_at": order.placed_at,

@@ -43,7 +43,9 @@ def export_orders_csv(db: Session, filters: OrderFilters) -> bytes:
     buffer = io.StringIO(newline="")
     writer = csv.writer(buffer)
     writer.writerow(COLUMNS)
-    for order, username, business_name, item_count in db.execute(admin_orders_statement(filters)):
+    for order, username, business_name, item_count, *_ in db.execute(
+        admin_orders_statement(filters)
+    ):
         writer.writerow(
             [
                 safe(order.order_no),
