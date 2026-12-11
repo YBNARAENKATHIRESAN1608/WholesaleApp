@@ -2,13 +2,72 @@
 // circle, optional order summary, Heading, Body muted, optional Callout, then the buttons. The screen
 // keeps its own "Payment" header without a back button.
 import { Ionicons } from "@expo/vector-icons";
-import type { ComponentProps, ReactNode } from "react";
+import { useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { ActivityIndicator, Pressable, View } from "react-native";
 
+import { ApiError, errorMessage } from "../lib/api";
+import { downloadAndShareInvoice } from "../lib/invoice";
 import { colors, radius, space } from "../theme/tokens";
+import { useToast } from "./Toast";
 import { Button, Callout, type CalloutTone, Text } from "./ui";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
+
+export const INVOICE_COPY = {
+  notReady: "The invoice is not ready yet. Please call the shop.",
+  notFound: "We could not find that invoice.",
+  failed: "We could not download the invoice. Check your internet connection and try again.",
+} as const;
+
+/**
+ * The member's sentence for a failed invoice download (UI-SPEC A5). The server's own wording, which
+ * for 409 tells the owner to open Settings, is never shown to a member (UI-43, T-04-125).
+ */
+export function invoiceErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.code === "offline") return errorMessage(error);
+    if (error.status === 409) return INVOICE_COPY.notReady;
+    if (error.status === 404) return INVOICE_COPY.notFound;
+    if (error.status === 401) return errorMessage(error);
+  }
+  return INVOICE_COPY.failed;
+}
+
+/**
+ * "Download invoice" (UI-SPEC "InvoiceButton"): a secondary button with a download icon, "Preparing
+ * invoice…" while it works. On success the system share/open sheet shows the PDF; on failure a toast
+ * says why and the button is idle again. Render it only when the order has an invoice.
+ */
+export function InvoiceButton({ orderId, invoiceNo }: { orderId: string; invoiceNo: string }) {
+  const toast = useToast();
+  const [pending, setPending] = useState(false);
+  const busy = useRef(false);
+
+  const download = async () => {
+    if (busy.current) return;
+    busy.current = true;
+    setPending(true);
+    try {
+      await downloadAndShareInvoice(orderId, invoiceNo);
+    } catch (error) {
+      toast.show(invoiceErrorMessage(error), { tone: "error" });
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  };
+
+  return (
+    <Button
+      variant="secondary"
+      icon="download-outline"
+      label="Download invoice"
+      pendingLabel="Preparing invoice…"
+      pending={pending}
+      onPress={() => void download()}
+    />
+  );
+}
 
 export interface PaymentOptionRowProps {
   title: string;

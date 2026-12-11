@@ -48,10 +48,42 @@ jest.mock("expo-router", () => ({
 }));
 
 const mockApiJson = jest.fn();
+const mockApiFetch = jest.fn();
 jest.mock("../lib/api", () => {
   const actual = jest.requireActual("../lib/api");
-  return { ...actual, apiJson: (...args: unknown[]) => mockApiJson(...args) };
+  return {
+    ...actual,
+    apiJson: (...args: unknown[]) => mockApiJson(...args),
+    apiFetch: (...args: unknown[]) => mockApiFetch(...args),
+  };
 });
+
+// The invoice is saved in the app cache and handed to the share sheet; both are faked here.
+const mockWrite = jest.fn();
+const mockCreate = jest.fn();
+const mockFiles: { dir: string; name: string }[] = [];
+jest.mock("expo-file-system", () => ({
+  Paths: { cache: "file:///cache/" },
+  File: class {
+    uri: string;
+    constructor(dir: string, name: string) {
+      mockFiles.push({ dir, name });
+      this.uri = `${dir}${name}`;
+    }
+    create(...args: unknown[]) {
+      mockCreate(...args);
+    }
+    write(...args: unknown[]) {
+      mockWrite(...args);
+    }
+  },
+}));
+const mockShare = jest.fn();
+const mockShareAvailable = jest.fn();
+jest.mock("expo-sharing", () => ({
+  isAvailableAsync: () => mockShareAvailable(),
+  shareAsync: (...args: unknown[]) => mockShare(...args),
+}));
 
 // ---- server fakes ----------------------------------------------------------------------------
 
@@ -121,6 +153,7 @@ const NEWER = {
   status: "confirmed",
   placed_at: "2026-12-09T09:30:00+00:00",
   confirmed_at: "2026-12-09T11:00:00+00:00",
+  can_pay: false, // the shop confirmed it: only a Placed order can still be paid
   can_cancel: false,
 };
 
@@ -265,6 +298,13 @@ function renderWithApp(node: ReactNode, queryClient: QueryClient = newClient()) 
 beforeEach(() => {
   jest.clearAllMocks();
   mockParams = {};
+  mockFiles.length = 0;
+  mockShareAvailable.mockResolvedValue(true);
+  mockShare.mockResolvedValue(undefined);
+  mockApiFetch.mockImplementation(async (path: string) => {
+    world.calls.push({ method: "GET", path });
+    return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([37, 80, 68, 70]).buffer };
+  });
   resetWorld();
 });
 
@@ -334,6 +374,63 @@ describe("tracer: My orders and the order timeline", () => {
   });
 });
 
+const PAID_ID = "33333333-3333-4333-8333-333333333333";
+const PAID: OrderOut = {
+  ...OLDER,
+  id: PAID_ID,
+  order_no: "ORD/26-27/00003",
+  payment_status: "paid",
+  payment_state: "paid",
+  can_pay: false,
+  can_cancel: false,
+  paid_at: "2026-12-09T09:35:00+00:00",
+  invoice: { number: "INV/26-27/0001", date: "2026-12-09", total: "4914.00", printable: true },
+};
+
+describe("tracer: a paid order, its payment details and its invoice (PAY-03, INV-04)", () => {
+  it("shows Paid with the invoice number and opens the invoice PDF in the share sheet", async () => {
+    world.orders = [{ ...PAID }];
+    mockParams = { id: PAID_ID };
+    renderWithApp(<OrderDetailScreen />);
+    await screen.findByText("ORD/26-27/00003");
+
+    // The Payment card: method, status chip, paid time and invoice number.
+    const card = screen.getByTestId("payment-card");
+    expect(within(card).getByText("Online")).toBeTruthy();
+    expect(within(card).getByText("Paid")).toBeTruthy();
+    expect(within(card).getByText("9 Dec 2026, 3:05 pm")).toBeTruthy();
+    expect(within(card).getByText("INV/26-27/0001")).toBeTruthy();
+    // The "Status" heading no longer carries the payment chip.
+    expect(screen.getAllByTestId("payment-chip")).toHaveLength(1);
+
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Download invoice" }));
+    });
+    await waitFor(() => expect(mockShare).toHaveBeenCalledTimes(1));
+    expect(world.calls.filter((call) => call.path.endsWith("/invoice"))).toEqual([
+      { method: "GET", path: `/orders/${PAID_ID}/invoice` },
+    ]);
+    expect(mockFiles).toEqual([{ dir: "file:///cache/", name: "Invoice-INV-26-27-0001.pdf" }]);
+    expect(mockWrite).toHaveBeenCalledWith(new Uint8Array([37, 80, 68, 70]));
+    expect(mockShare).toHaveBeenCalledWith("file:///cache/Invoice-INV-26-27-0001.pdf", {
+      mimeType: "application/pdf",
+      UTI: "com.adobe.pdf",
+      dialogTitle: "INV/26-27/0001",
+    });
+    // Reorder items stays, and the button is idle again.
+    expect(screen.getByRole("button", { name: "Reorder items" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Download invoice" })).toBeTruthy();
+  });
+
+  it("shows the Paid chip on the paid order's row in My orders", async () => {
+    world.orders = [{ ...PAID }];
+    renderWithApp(<OrdersScreen />);
+    const card = (await screen.findAllByTestId("order-card"))[0];
+    expect(within(card).getByText("Paid")).toBeTruthy();
+    expect(within(card).getByText("Placed")).toBeTruthy();
+    expect(within(card).getByText("8 Dec 2026 · 2 items")).toBeTruthy();
+  });
+});
 
 // ---- Task 2: cancel, reorder, states ---------------------------------------------------------------
 

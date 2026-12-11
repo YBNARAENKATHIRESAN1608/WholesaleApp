@@ -1,18 +1,19 @@
 // Order detail (UI-SPEC A14): the status chip, the payment chip, the timeline and the saved lines,
 // totals, address and notes. Every value is the order's own snapshot, never today's prices (D-21).
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { isOrderId, useCancelOrder, useOrder, useReorder, type OrderItem } from "../../../src/api/orders";
+import { isOrderId, useCancelOrder, useOrder, useReorder, type OrderItem, type OrderOut } from "../../../src/api/orders";
 import { SummaryCard } from "../../../src/components/cart";
 import { ConfirmSheet } from "../../../src/components/ConfirmSheet";
+import { InvoiceButton } from "../../../src/components/payment";
 import { OrderTimeline, PaymentChip, StatusChip } from "../../../src/components/status";
 import { useToast } from "../../../src/components/Toast";
 import { Button, EmptyState, ErrorState, KeyValueRow, ScreenHeader, Skeleton, Text } from "../../../src/components/ui";
 import { ApiError, errorMessage } from "../../../src/lib/api";
-import { formatMoney, formatQty, plural } from "../../../src/lib/format";
+import { formatDateTime, formatMoney, formatQty, plural } from "../../../src/lib/format";
 import { colors, space } from "../../../src/theme/tokens";
 
 const ALREADY_CONFIRMED =
@@ -40,6 +41,52 @@ function ItemRow({ item }: { item: OrderItem }) {
       <Text role="bodyStrong" style={{ fontVariant: ["tabular-nums"], textAlign: "right" }}>
         {formatMoney(item.line_total)}
       </Text>
+    </View>
+  );
+}
+
+/** A KeyValueRow whose value is a chip (the payment status), in the same look as the text rows. */
+function ChipRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <View
+      style={{
+        flexDirection: "row",
+        justifyContent: "space-between",
+        alignItems: "center",
+        gap: space.md,
+        paddingVertical: space.sm,
+        borderBottomWidth: 1,
+        borderBottomColor: colors.hairline,
+      }}
+    >
+      <Text role="body" muted>
+        {label}
+      </Text>
+      {children}
+    </View>
+  );
+}
+
+/** The "Payment" card (UI-SPEC A5): method, status, paid or refunded date and the invoice number. */
+function PaymentCard({ order }: { order: OrderOut }) {
+  return (
+    <View testID="payment-card">
+      <Text role="heading" accessibilityRole="header" style={{ marginBottom: space.xs }}>
+        Payment
+      </Text>
+      <KeyValueRow label="Method" value={order.payment_method === "credit" ? "On credit" : "Online"} />
+      {order.payment_state === "none" ? null : (
+        <ChipRow label="Status">
+          <PaymentChip paymentState={order.payment_state} />
+        </ChipRow>
+      )}
+      {order.paid_at && order.payment_state === "paid" ? (
+        <KeyValueRow label="Paid on" value={formatDateTime(order.paid_at)} />
+      ) : null}
+      {order.refunded_at && order.payment_state === "refunded" ? (
+        <KeyValueRow label="Refunded on" value={formatDateTime(order.refunded_at)} />
+      ) : null}
+      {order.invoice ? <KeyValueRow label="Invoice" value={order.invoice.number} /> : null}
     </View>
   );
 }
@@ -112,13 +159,12 @@ export default function OrderDetailScreen() {
   } else {
     body = (
       <View style={{ gap: space.md }}>
-        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md }}>
-          <Text role="heading" accessibilityRole="header">
-            Status
-          </Text>
-          <PaymentChip paymentStatus={order.payment_status} />
-        </View>
+        <Text role="heading" accessibilityRole="header">
+          Status
+        </Text>
         <OrderTimeline order={order} />
+
+        <PaymentCard order={order} />
 
         <Text role="heading" accessibilityRole="header" style={{ marginTop: space.sm }}>
           Items
@@ -137,6 +183,7 @@ export default function OrderDetailScreen() {
 
         <View style={{ gap: space.sm, marginTop: space.sm }}>
           <Button label="Reorder items" pendingLabel="Adding to cart" pending={reorder.isPending} onPress={reorderItems} />
+          {order.invoice ? <InvoiceButton orderId={order.id} invoiceNo={order.invoice.number} /> : null}
           {order.can_cancel ? (
             <Button variant="destructiveOutline" label="Cancel order" onPress={() => setConfirming(true)} />
           ) : null}
