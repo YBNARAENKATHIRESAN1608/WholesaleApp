@@ -1,0 +1,140 @@
+# AGENTS.md — handover for any AI or developer picking up this project
+
+Read this file first. It explains what the project is, how work is organised, where things stand,
+and the rules that must not be broken. Keep it current: update the **Current status** section at the
+end of every working session (what was done, what is in progress, what is next).
+
+## 1. What this is
+
+A private, members-only **B2B wholesale ordering app** for one wholesaler in India and about 50
+retailer members.
+
+- Retailers log in with a username and password, browse category → sub-category → product, add bulk
+  quantities to a server-side cart, place orders, pay (Razorpay), and track orders.
+- The owner and staff run products, stock, members, account requests, orders, promotions and GST
+  invoices from a web admin panel.
+- **Core value:** approved retailers can place correct bulk orders from their phones; nobody without
+  a valid login can see or call anything.
+
+The owner is **non-technical**. Talk to them in plain English, ask questions as plain-text numbered
+lists, and explain what they need to do step by step.
+
+## 2. Stack and folders (fixed — do not change)
+
+| Folder | What | Tech |
+|---|---|---|
+| `backend/` | API | FastAPI + SQLAlchemy + Alembic + Pydantic, Python 3.12 (`backend/.venv`) |
+| `admin/` | Owner/staff web panel | React + Vite + TypeScript, built from scratch (no admin kit) |
+| `mobile/` | Member app | Expo (React Native) + Expo Router + TypeScript |
+| `docs/prototypes/` | Look of the app | `WholesaleApp_Prototype_v5.html` (orange-red header, round category icons, green cart bar) |
+| `.planning/` | **All plans, decisions and progress** (see §3) | GSD workflow files |
+
+- Database and login: **Supabase cloud** (Mumbai), Postgres + Supabase Auth. **No local Postgres.**
+- Payments: Razorpay (test mode until launch). Hosting later: one Contabo VPS (Phase 5).
+- Budget: tooling must be free (₹0). Only payment fees, app-store accounts and a domain may cost money.
+
+How to run things: see `backend/README.md`. Quick reference (Windows, Git Bash):
+
+```
+# backend tests (full suite ≈ 20 min; prefer targeted files)
+cd backend && .venv/Scripts/python.exe -m pytest -q tests/<file>.py
+# admin
+cd admin && npx vitest run && npx tsc --noEmit -p tsconfig.json && npm run lint
+# mobile
+cd mobile && npx jest && npx tsc --noEmit && npm run lint
+```
+
+## 3. How work is organised (GSD workflow)
+
+Work follows the **GSD** method; its files live in `.planning/`:
+
+- `.planning/PROJECT.md` — the project brief and constraints.
+- `.planning/REQUIREMENTS.md` — every requirement with an ID (AUTH-, CART-, ORD-, PAY-, INV-, …) and a tick when done.
+- `.planning/ROADMAP.md` — the 5 phases, each with goal and success criteria.
+- `.planning/STATE.md` — machine-maintained current position.
+- `.planning/phases/NN-name/` — per phase: `NN-CONTEXT.md` (decisions), `NN-UI-SPEC.md` (screen design),
+  `NN-PATTERNS.md` (code patterns to copy), `NN-MM-PLAN.md` (one buildable plan each),
+  `NN-MM-SUMMARY.md` (what was built), `NN-VERIFICATION.md`, `NN-UAT.md` (owner phone tests),
+  `NN-REVIEW*.md`, `NN-SECURITY.md`, `NN-APPROVALS.md` (approved packages).
+
+Order for each phase: decisions (CONTEXT) → screen design (UI-SPEC) → plans (PLAN) → build (one commit
+per task, SUMMARY per plan) → code review → security check → verification → owner tests on the phone
+→ phase complete → merge into `master`.
+
+If you do not use the GSD tools, follow the same files by hand: read the phase CONTEXT, UI-SPEC and
+PLAN files, build the next plan whose SUMMARY is missing, write its SUMMARY, keep STATE.md current.
+
+Git: each phase is built on a branch `gsd/phase-NN-<slug>` and merged into `master` only after the
+owner's phone tests. Remote: GitHub `origin`.
+
+## 4. Rules that must never be broken
+
+**Secrets**
+- Never read, print, log or commit `backend/.env`, `admin/.env.local`, `mobile/.env*` (except
+  `.env.example`), or anything in `%USERPROFILE%\.wholesale-app`. Generated passwords/tokens are never printed.
+- `backend/scripts/write_admin_env.py` and `write_mobile_env.py` are run **by the owner only**.
+- Do not change the seeded `ramesh` / `admin` passwords.
+
+**Database**
+- Migrations `0001`–`0004` are applied and must **never be edited or downgraded**. Schema changes are a
+  new forward-only migration (0005, 0006, …), tried on the test schema first, with
+  `backend/scripts/check_supabase.py` run before and after.
+
+**Security design (do not weaken)**
+- Deny by default: every route needs a login except the reviewed public list (pinned in
+  `backend/tests/test_deny_by_default.py`). A new public route must be added there deliberately with a rate limit.
+- Prices, totals, stock and payment status are decided **only by the server**. Money is `Decimal`.
+- Members can see only their own data; another member's cart/order returns 404.
+
+**Packages**
+- New packages only with exact version pins, published at least 14 days ago, audit-clean, and recorded
+  in the phase's `NN-APPROVALS.md` (and `backend/approved-packages.txt` / the `check:approved` scripts).
+
+**Working with the owner (autonomy rules)**
+- Decide technical things yourself. Ask the owner **only** for: anything that costs money, changing a
+  decision they already made, or anything a safety check blocks.
+- Send one clear report per phase, in plain English. Notify their phone when something is done or needs them.
+- Do not start a new phase until the owner says so. No file outside the project folder is changed without asking.
+
+## 5. Owner decisions so far (do not re-ask)
+
+Full list: `.planning/phases/*/NN-CONTEXT.md` (decisions sections). Highlights:
+- Prices exclude GST; GST added per line. No delivery charge. Stock reserved when the order is placed,
+  returned on cancel. Payment timeout 10 minutes. "Pay later on credit" built but off per member.
+- Account requests: the retailer chooses their own password in the request form; e-mail required;
+  GSTIN optional (GST registered Yes/No); owner accepts or rejects with a reason.
+- Request-form rules (2026-12-10/11): mobile exactly 10 digits starting 6–9; username 4–30, starts with a
+  letter, letters/numbers/./_, capitals allowed and saved small; split address with 6-digit PIN; privacy tick.
+- Answered **No** (2026-12-11): SMS OTP, paid GST-portal check, password-after-approval, longer password
+  minimum (stays 10), business-type field.
+- Open owner items: Razorpay test keys + webhook secret; business details for invoices (Settings);
+  SMTP (Gmail app password or Brevo) for e-mails; Expo account + dev build for push; app name/package id;
+  six small differences from prototype v5 to approve.
+
+## 6. Current status (update every session)
+
+**Last updated:** 2026-12-11
+
+| Phase | Name | State |
+|---|---|---|
+| 1 | Foundation & Secure API Core | ✓ complete, merged |
+| 2 | Catalogue, Stock & Admin Panel | ✓ complete, merged |
+| 3 | Member App, Cart, Checkout & Orders | ✓ complete, merged into `master` (2026-12-11) |
+| 4 | Payments, GST Invoices, Promotions & Dashboard | ◆ planning (branch `gsd/phase-04-payments-gst-invoices-promotions-dashboard`) |
+| 5 | Security Hardening & Deployment | ○ not started |
+
+**Phase 4 so far:** decisions written (`04-CONTEXT.md`), screen design approved (`04-UI-SPEC.md`),
+code patterns mapped (`04-PATTERNS.md`). **In progress:** writing the build plans (`04-NN-PLAN.md`).
+**Next:** check the plans → build them wave by wave → review → verify → owner phone test → merge.
+
+Key Phase 4 choices: Razorpay checkout runs on a backend-served web page opened inside the app (works
+in Expo Go, no paid build); invoice number given in the same database transaction as the payment
+(gap-free per financial year); PDF made with ReportLab from a stored snapshot; unpaid online orders
+expire after 10 minutes and return stock; refunds are manual (owner marks refunded).
+
+Test counts at the end of Phase 3: backend 1,215 passed; admin 522 passed; mobile 268 passed.
+
+Known follow-ups carried from Phase 3 (see `.planning/phases/03-*/03-UAT.md`): push on a dev build,
+real SMTP e-mail, re-run `check:secrets` after `write_mobile_env.py`, owner retest of the new request
+form, v5 deviations, app name. Small fix to do: after a first-login password change the app should go
+to Home, not Account (`mobile/app/.../change-password.tsx`, `router.replace("/account")`).
