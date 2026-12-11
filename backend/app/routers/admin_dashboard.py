@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from app.core.auth import require_admin
 from app.core.db import get_db
 from app.routers.admin_orders import AdminOrderRow
-from app.services import dashboard
+from app.services import dashboard, order_expiry
 from app.services.profiles import Principal
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -40,6 +40,7 @@ def read_dashboard(
     db: Session = Depends(get_db),
 ) -> DashboardOut:
     response.headers["Cache-Control"] = "no-store"
+    order_expiry.sweep_before_read(db)
     data = dashboard.build(
         db, request.app.state.settings, getattr(request.app.state, "razorpay", None)
     )

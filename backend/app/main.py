@@ -6,6 +6,11 @@ There is no module-level app instance, so importing this module never reads sett
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import APIRouter, Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi.errors import RateLimitExceeded
@@ -50,6 +55,7 @@ from app.routers import (
     pay,
     webhooks,
 )
+from app.services import order_expiry
 from app.services.auth_admin import AuthAdmin, build_auth_admin
 from app.services.notifications import Notifier, build_notifier
 from app.services.razorpay import RazorpayGateway, build_razorpay
@@ -70,6 +76,31 @@ PUBLIC_ROUTES = frozenset(
         ("POST", "/pay/{token}/confirm"),
     }
 )
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    """Start the expiry sweep (D-08) and stop it at shutdown.
+
+    The task starts only when the sweep is on (EXPIRY_SWEEP_SECONDS > 0), the app is not running
+    under ENV=test and a database is configured, so no test ever has a background writer.
+    """
+    settings: Settings = app.state.settings
+    task: asyncio.Task | None = None
+    if (
+        settings.EXPIRY_SWEEP_SECONDS > 0
+        and settings.ENV != "test"
+        and getattr(app.state, "sessionmaker", None) is not None
+    ):
+        task = asyncio.create_task(order_expiry.sweep_loop(app))
+        app.state.expiry_task = task
+    try:
+        yield
+    finally:
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
 
 
 def create_app(
@@ -93,9 +124,10 @@ def create_app(
             docs_url=None,
             redoc_url=None,
             openapi_url=None,
+            lifespan=lifespan,
         )
     else:
-        app = FastAPI(title="Wholesale API", debug=False)
+        app = FastAPI(title="Wholesale API", debug=False, lifespan=lifespan)
 
     app.state.settings = settings
     app.state.token_verifier = token_verifier or build_token_verifier(settings)

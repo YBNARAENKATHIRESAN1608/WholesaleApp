@@ -23,7 +23,7 @@ from app.core.db import get_db
 from app.core.errors import ApiError
 from app.core.pagination import Page, PageParams, member_page_params
 from app.models import BusinessSettings, Order, Profile
-from app.services import orders, payments
+from app.services import order_expiry, orders, payments
 from app.services.notifications import NewOrderEvent, run_safely
 from app.services.payments import PaymentState
 from app.services.profiles import Principal
@@ -185,6 +185,7 @@ def list_orders(
     principal: Principal = Depends(require_member),
     db: Session = Depends(get_db),
 ) -> Page[OrderSummaryOut]:
+    order_expiry.sweep_before_read(db)
     return orders.list_member_orders(db, principal.user_id, params)
 
 
@@ -194,6 +195,7 @@ def read_order(
     principal: Principal = Depends(require_member),
     db: Session = Depends(get_db),
 ) -> OrderOut:
+    order_expiry.sweep_before_read(db)
     order = orders.get_member_order(db, principal.user_id, order_id)
     return OrderOut(**orders.order_out(db, order))
 

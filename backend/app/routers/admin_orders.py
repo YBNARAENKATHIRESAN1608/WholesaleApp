@@ -23,7 +23,7 @@ from app.core.db import get_db
 from app.core.pagination import Page, PageParams, page_params
 from app.models import DeviceToken
 from app.routers.orders import OrderOut
-from app.services import orders, orders_csv, payments
+from app.services import order_expiry, orders, orders_csv, payments
 from app.services.notifications import StatusEvent, run_safely
 from app.services.payments import PaymentState
 from app.services.profiles import Principal
@@ -146,6 +146,7 @@ def list_orders(
     _principal: Principal = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> Page[AdminOrderRow]:
+    order_expiry.sweep_before_read(db)
     return orders.list_orders_admin(db, filters, params)
 
 
@@ -182,6 +183,7 @@ def read_order(
     _principal: Principal = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> AdminOrderOut:
+    order_expiry.sweep_before_read(db)
     order = orders.get_order(db, order_id)
     return AdminOrderOut(**orders.admin_order_out(db, order))
 

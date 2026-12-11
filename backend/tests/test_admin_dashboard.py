@@ -74,7 +74,10 @@ def test_the_dashboard_returns_todays_numbers_the_review_count_and_the_newest_or
     seller(db_session)  # no GSTIN
     member = make_member()
     just_before_midnight = start_of_today() - timedelta(minutes=1)  # 23:59 yesterday, India time
-    yesterday = make_order(member, [(tea, 12)], placed_at=just_before_midnight)
+    # A credit order, so the expiry sweep that every dashboard read runs first leaves it alone.
+    yesterday = make_order(
+        member, [(tea, 12)], placed_at=just_before_midnight, payment_method="credit"
+    )
     confirmed = make_order(member, [(tea, 12)], status="confirmed")
     placed = make_order(member, [(tea, 12)])
     cancelled = make_order(member, [(tea, 12)], status="cancelled", payment_status="paid")
