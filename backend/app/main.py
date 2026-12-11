@@ -29,17 +29,21 @@ from app.routers import (
     account_requests,
     admin,
     admin_account_requests,
+    admin_audit_log,
     admin_catalogue,
     admin_csv,
+    admin_dashboard,
     admin_images,
     admin_members,
     admin_orders,
+    admin_promotions,
     admin_settings,
     cart,
     catalogue,
     devices,
     health,
     home,
+    invoices,
     me,
     media,
     orders,
@@ -141,6 +145,10 @@ def create_app(
     admin_only.include_router(admin_catalogue.router)
     admin_only.include_router(admin_images.router)
     admin_only.include_router(admin_orders.router)
+    admin_only.include_router(admin_promotions.router)
+    admin_only.include_router(admin_dashboard.router)
+    admin_only.include_router(admin_audit_log.router)
+    admin_only.include_router(invoices.admin_router)
     app.include_router(admin_only)
 
     # Deny by default: every member router mounts under this parent.
@@ -152,6 +160,7 @@ def create_app(
     protected.include_router(media.router)  # any signed-in user; members see visible products only
     protected.include_router(cart.router, dependencies=[Depends(require_member)])  # members only
     protected.include_router(orders.router, dependencies=[Depends(require_member)])  # members only
+    protected.include_router(invoices.member_router, dependencies=[Depends(require_member)])
     app.include_router(protected)
 
     # Authenticated, but allowed while a temporary password is still in place.
