@@ -40,7 +40,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Foundation & Secure API Core** - Monorepo, backend core with Supabase JWT auth, deny-by-default routing, all database tables, seed data and the auth-matrix tests (completed 2026-12-09)
 - [x] **Phase 2: Catalogue, Stock & Admin Panel** - Admin panel foundation, member and catalogue management, stock, CSV, business settings, and the member catalogue API (completed 2026-12-10)
-- [ ] **Phase 3: Member App, Cart, Checkout & Orders** - The v5-style mobile app from login to placing orders, with stock reservation, admin order handling and notifications
+- [x] **Phase 3: Member App, Cart, Checkout & Orders** - The v5-style mobile app from login to placing orders, with stock reservation, admin order handling and notifications (completed 2026-12-11)
 - [ ] **Phase 4: Payments, GST Invoices, Promotions & Dashboard** - Razorpay payment, credit option, GST invoice PDFs, banners and product of the day, dashboard and audit log
 - [ ] **Phase 5: Security Hardening & Deployment** - Security testing and fixes, release-build hardening, Contabo deployment with backups and monitoring, EAS build profiles and README
 
@@ -106,7 +106,7 @@ Plans:
   4. A member confirms the delivery address (pre-filled, editable per order), adds notes and places the order. The server re-checks active status, price, MOQ, step and stock, and saves a snapshot. When two members order the last units at once, exactly one succeeds. A member can see their order history and details with status, cancel an order while it is still `placed` (which restores the stock), and reorder a past order into the cart. Another member's order ID returns 404.
   5. An admin can list orders, filter them by status, member and date, open details and export CSV. They can move an order only through valid transitions (placed, confirmed, packed, dispatched, delivered, or cancelled). The member gets a push notification on each status change, the admin gets an e-mail for each new order, and the admin panel shows a new-orders counter.
   6. A new retailer can request an account in the app (with their own username and password). They cannot sign in or see anything until an admin accepts the request on the admin panel's Requests screen. A rejected request shows the admin's reason and can be resent. Acceptance e-mails the retailer. Admins can still add members directly, and staff/admin accounts are created only by an admin.
-**Plans:** 17/17 plans executed
+**Plans:** 17/17 plans complete
 
 Plans:
 - [x] 03-01-PLAN.md — Server cart tracer (₹4,914 reference cart), migration 0004, autonomy-rule approval record, live upgrade to 0004 (wave 1)
@@ -165,6 +165,6 @@ Phases execute in numeric order: 1 → 2 → 3 → 4 → 5
 |-------|----------------|--------|-----------|
 | 1. Foundation & Secure API Core | 3/3 | Complete    | 2026-12-09 |
 | 2. Catalogue, Stock & Admin Panel | 14/14 | Complete    | 2026-12-10 |
-| 3. Member App, Cart, Checkout & Orders | 17/17 | In Progress | - |
+| 3. Member App, Cart, Checkout & Orders | 17/17 | Complete    | 2026-12-11 |
 | 4. Payments, GST Invoices, Promotions & Dashboard | 0/TBD | Not started | - |
 | 5. Security Hardening & Deployment | 0/TBD | Not started | - |
