@@ -91,7 +91,13 @@ export interface AdminOrderOut {
   refunded_at: string | null;
   cancel_reason: "member" | "admin" | "expired" | null;
   needs_review: boolean;
-  needs_review_reason: "late_payment" | "cancelled_after_payment" | null;
+  /** Why the order is flagged (the server's one rule): money after the order ended, a second payment, or a part refund. */
+  needs_review_reason:
+    | "late_payment"
+    | "cancelled_after_payment"
+    | "duplicate_payment"
+    | "partial_refund"
+    | null;
   invoice: AdminOrderInvoice | null;
   payment: AdminOrderPayment | null;
   subtotal: string;

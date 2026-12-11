@@ -233,6 +233,24 @@ export function ReviewCallout({ order }: { order: AdminOrderOut }) {
         </Callout>
       );
     }
+    if (order.needs_review_reason === "duplicate_payment") {
+      return (
+        <Callout tone="warning" role="note">
+          <p>
+            {`This order was paid twice. ${business} paid ${amount} more than once. Refund the extra payment in the Razorpay dashboard. This notice goes away when that refund is recorded. If you refund both payments, mark the order as refunded here.`}
+          </p>
+        </Callout>
+      );
+    }
+    if (order.needs_review_reason === "partial_refund") {
+      return (
+        <Callout tone="warning" role="note">
+          <p>
+            {`Only part of this payment was refunded. ${business} paid ${amount}. Check Razorpay before closing this order. When the full amount has been returned, mark the order as refunded here.`}
+          </p>
+        </Callout>
+      );
+    }
     const when = paidAt ? ` on ${formatDateTime(paidAt)}` : "";
     return (
       <Callout tone="warning" role="note">

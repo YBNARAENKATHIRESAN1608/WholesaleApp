@@ -360,6 +360,44 @@ describe("Order detail: review banner and card order", () => {
     );
   });
 
+  it("says a second payment was received, not 'received after expiry', for duplicate_payment", async () => {
+    serveOrder({
+      ...lateOrder(),
+      status: "placed",
+      cancel_reason: null,
+      cancelled_at: null,
+      needs_review_reason: "duplicate_payment",
+    });
+    renderRoutes("/orders/o1");
+
+    const banner = (await screen.findByText(/^This order was paid twice\./)).closest(".callout") as HTMLElement;
+    expect(banner).toHaveClass("callout-warning");
+    expect(banner).toHaveTextContent(
+      "This order was paid twice. Ramesh Traders paid ₹4,914.00 more than once. Refund the extra payment in the Razorpay dashboard. This notice goes away when that refund is recorded. If you refund both payments, mark the order as refunded here.",
+    );
+    expect(screen.queryByText(/Payment received after expiry/)).not.toBeInTheDocument();
+  });
+
+  it("says only part was refunded, not 'received after expiry', for partial_refund", async () => {
+    serveOrder({
+      ...lateOrder(),
+      status: "placed",
+      cancel_reason: null,
+      cancelled_at: null,
+      needs_review_reason: "partial_refund",
+    });
+    renderRoutes("/orders/o1");
+
+    const banner = (await screen.findByText(/^Only part of this payment was refunded\./)).closest(
+      ".callout",
+    ) as HTMLElement;
+    expect(banner).toHaveClass("callout-warning");
+    expect(banner).toHaveTextContent(
+      "Only part of this payment was refunded. Ramesh Traders paid ₹4,914.00. Check Razorpay before closing this order. When the full amount has been returned, mark the order as refunded here.",
+    );
+    expect(screen.queryByText(/Payment received after expiry/)).not.toBeInTheDocument();
+  });
+
   it("turns into the info line once the payment is refunded", async () => {
     serveOrder({
       ...lateOrder(),
