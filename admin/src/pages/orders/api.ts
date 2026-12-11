@@ -12,6 +12,31 @@ export type OrderStatusValue =
   | "delivered"
   | "cancelled";
 
+/** The one payment state the server works out for an order (Plan 04-04). "none" shows no badge. */
+export type PaymentState = "pending" | "paid" | "failed" | "refunded" | "credit_unpaid" | "none";
+
+/** The saved payment of an order, as the owner sees it. Text fields are shown as plain text only. */
+export interface AdminOrderPayment {
+  id: string;
+  provider: "razorpay" | "offline";
+  status: string;
+  amount: string;
+  currency: string;
+  razorpay_payment_id: string | null;
+  failure_reason: string | null;
+  attempts: number;
+  note: string | null;
+  paid_at: string | null;
+  refunded_at: string | null;
+}
+
+export interface AdminOrderInvoice {
+  number: string;
+  date: string;
+  total: string;
+  printable: boolean;
+}
+
 /** One row of the admin orders list (Plan 03-03). Money arrives as strings. */
 export interface AdminOrderRow {
   id: string;
@@ -19,6 +44,9 @@ export interface AdminOrderRow {
   status: OrderStatusValue;
   payment_method: string;
   payment_status: string;
+  payment_state: PaymentState;
+  needs_review: boolean;
+  invoice_number: string | null;
   total: string;
   item_count: number;
   placed_at: string;
@@ -55,6 +83,16 @@ export interface AdminOrderOut {
   status: OrderStatusValue;
   payment_method: string;
   payment_status: string;
+  payment_state: PaymentState;
+  payment_due_at: string | null;
+  can_pay: boolean;
+  paid_at: string | null;
+  refunded_at: string | null;
+  cancel_reason: "member" | "admin" | "expired" | null;
+  needs_review: boolean;
+  needs_review_reason: "late_payment" | "cancelled_after_payment" | null;
+  invoice: AdminOrderInvoice | null;
+  payment: AdminOrderPayment | null;
   subtotal: string;
   gst_total: string;
   total: string;
@@ -81,8 +119,23 @@ export type OrderSort =
   | "order_no"
   | "-order_no";
 
+/** The Payment filter choices: the server's `payment=` values, in the order the select lists them. */
+export type PaymentFilter = "pending" | "paid" | "failed" | "refunded" | "credit_unpaid" | "needs_review";
+
+export const PAYMENT_FILTERS: { value: "" | PaymentFilter; label: string }[] = [
+  { value: "", label: "All payments" },
+  { value: "pending", label: "Payment pending" },
+  { value: "paid", label: "Paid" },
+  { value: "failed", label: "Payment failed" },
+  { value: "refunded", label: "Refunded" },
+  { value: "credit_unpaid", label: "Credit · unpaid" },
+  { value: "needs_review", label: "Paid after the order ended" },
+];
+
 export interface OrderListParams {
-  status?: OrderStatusValue;
+  /** "pending" means Placed or Confirmed (the server expands it). */
+  status?: OrderStatusValue | "pending";
+  payment?: PaymentFilter;
   member_id?: string;
   q?: string;
   placed_from?: string;
@@ -96,6 +149,7 @@ export interface OrderListParams {
 function filterQuery(params: OrderListParams, paged: boolean): string {
   const search = new URLSearchParams();
   if (params.status) search.set("status", params.status);
+  if (params.payment) search.set("payment", params.payment);
   if (params.member_id) search.set("member_id", params.member_id);
   if (params.q) search.set("q", params.q);
   if (params.placed_from) search.set("placed_from", params.placed_from);

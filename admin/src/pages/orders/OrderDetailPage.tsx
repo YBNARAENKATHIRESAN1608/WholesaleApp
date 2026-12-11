@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
-import { Badge } from "../../components/Badge";
 import { Button, type ButtonVariant } from "../../components/Button";
 import { Callout } from "../../components/Callout";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -21,7 +20,7 @@ import {
   type OrderStatusValue,
 } from "./api";
 import { ORDER_STATUS_LABEL, OrderStatusBadge, OrderTimeline } from "./OrderStatus";
-import { paymentLabel } from "./OrdersListPage";
+import { PaymentBadge } from "./PaymentBadge";
 
 const CHANGED_ELSEWHERE = "This order was changed by someone else. Reload to see the latest status.";
 const NO_ALLOWED_NEXT = "Reload the page to update this order.";
@@ -218,7 +217,7 @@ function PaymentCard({ order }: { order: AdminOrderOut }) {
         <div>
           <dt className="text-small text-muted">Status</dt>
           <dd>
-            <Badge tone="neutral">{paymentLabel(order.payment_status)}</Badge>
+            <PaymentBadge state={order.payment_state} />
           </dd>
         </div>
       </dl>

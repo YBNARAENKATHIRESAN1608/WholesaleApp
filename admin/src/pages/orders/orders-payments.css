@@ -1,0 +1,57 @@
+/* Phase 4 payment display on Orders. Uses only the existing theme variables and badge tones. */
+
+/* Two badges stack and wrap inside the Payment column instead of clipping. */
+.payment-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-xs);
+  min-width: 0;
+}
+
+.payment-badges .badge {
+  max-width: 100%;
+  white-space: normal;
+}
+
+/* The Razorpay payment id can be copied with one click. */
+.payment-id {
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+
+/* Saved text from the payment provider or the owner is shown as plain text and wraps inside the card. */
+.payment-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/*
+ * Card order. Below 1024px the cards stack as Status, Items, Payment, Invoice, Delivery, Retailer.
+ * From 1024px the main and side columns are separate grids, so the same numbers give the right
+ * column Status, Payment, Invoice, Retailer. The extra class beats the Phase 3 rules in theme.css
+ * whatever order the style sheets load in.
+ */
+.order-layout .order-status {
+  order: 1;
+}
+
+.order-layout .order-items {
+  order: 2;
+}
+
+.order-layout .order-payment {
+  order: 3;
+}
+
+.order-layout .order-invoice {
+  order: 4;
+}
+
+.order-layout .order-delivery {
+  order: 5;
+}
+
+.order-layout .order-retailer {
+  order: 6;
+}
