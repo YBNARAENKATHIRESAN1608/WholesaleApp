@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
 import type { ReactNode } from "react";
-import { FlatList } from "react-native";
+import { Dimensions, FlatList, RefreshControl, StyleSheet } from "react-native";
 
 import BrowseScreen from "../../app/(app)/(tabs)/categories";
 import HomeScreen from "../../app/(app)/(tabs)/index";
@@ -125,6 +125,10 @@ function cartWith(product: typeof TEA, quantity: number) {
 
 interface World {
   home: unknown;
+  /** Thrown by GET /home when set. */
+  homeError: unknown;
+  /** How many times GET /home was called. */
+  homeCalls: number;
   products: unknown;
   cart: unknown;
   puts: { path: string; body: unknown }[];
@@ -144,6 +148,8 @@ let world: World;
 function resetWorld() {
   world = {
     home: { banners: [], product_of_the_day: null, featured: [], categories: [] },
+    homeError: null,
+    homeCalls: 0,
     products: { items: [TEA], page: 1, page_size: 8, total: 1 },
     cart: EMPTY_CART,
     puts: [],
@@ -165,7 +171,11 @@ mockApiJson.mockImplementation(async (path: string, init?: RequestInit) => {
     return world.cart;
   }
   if (world.failing.has(path)) throw new ApiError(0, "network_error", "Cannot reach the server.");
-  if (path === "/home") return world.home;
+  if (path === "/home") {
+    world.homeCalls += 1;
+    if (world.homeError) throw world.homeError;
+    return world.home;
+  }
   if (path.startsWith("/products?page_size=8")) return world.products;
   if (path === "/categories") return world.categories;
   if (path.startsWith("/products/")) {
@@ -375,6 +385,290 @@ describe("tracer: a live banner opens its product", () => {
     expect(screen.queryByTestId("banner-slot")).toBeNull();
     expect(screen.queryByTestId("banner-card")).toBeNull();
     expect(screen.queryByTestId("banner-dot")).toBeNull();
+  });
+});
+
+const DOT_ACTIVE = "#c2410c";
+const DOT_IDLE = "#dfe6f1";
+
+function dotColors() {
+  return screen.getAllByTestId("banner-dot", HIDDEN).map((dot) => StyleSheet.flatten(dot.props.style).backgroundColor);
+}
+
+describe("Banners (A6)", () => {
+  it("snaps card by card, shows dots only for 2 or more, and announces Banner 2 of 2", async () => {
+    world.home = { banners: [banner(1), banner(2)], product_of_the_day: null, featured: [], categories: [] };
+    renderWithApp(<HomeScreen />);
+    await screen.findByTestId("banner-slot");
+    const list = screen.UNSAFE_getByType(FlatList);
+    const cardWidth = Math.round(Dimensions.get("window").width * 0.88);
+    expect(list.props.snapToInterval).toBe(cardWidth + 12);
+    expect(list.props.decelerationRate).toBe("fast");
+    expect(list.props.horizontal).toBe(true);
+    expect(dotColors()).toEqual([DOT_ACTIVE, DOT_IDLE]);
+    expect(list.props.accessibilityValue).toEqual({ text: "Banner 1 of 2" });
+
+    await act(async () => {
+      fireEvent(list, "momentumScrollEnd", { nativeEvent: { contentOffset: { x: cardWidth + 12 } } });
+    });
+    expect(dotColors()).toEqual([DOT_IDLE, DOT_ACTIVE]);
+    expect(screen.UNSAFE_getByType(FlatList).props.accessibilityValue).toEqual({ text: "Banner 2 of 2" });
+  });
+
+  it("draws no dots for a single banner", async () => {
+    world.home = { banners: [banner(1)], product_of_the_day: null, featured: [], categories: [] };
+    renderWithApp(<HomeScreen />);
+    await screen.findByTestId("banner-slot");
+    expect(screen.queryAllByTestId("banner-dot", HIDDEN)).toHaveLength(0);
+  });
+
+  it("puts the title and subtitle (2 lines each) on the dark strip", async () => {
+    world.home = {
+      banners: [banner(1, { title: "Big Diwali sale on every tea pack", subtitle: "Until Sunday" })],
+      product_of_the_day: null,
+      featured: [],
+      categories: [],
+    };
+    renderWithApp(<HomeScreen />);
+    const strip = await screen.findByTestId("banner-strip");
+    expect(StyleSheet.flatten(strip.props.style).backgroundColor).toBe("rgba(20,32,51,0.72)");
+    const title = within(strip).getByText("Big Diwali sale on every tea pack");
+    expect(title.props.numberOfLines).toBe(2);
+    expect(within(strip).getByText("Until Sunday").props.numberOfLines).toBe(2);
+  });
+
+  it("has no strip and the label Offer from the shop when there is no title or subtitle", async () => {
+    world.home = {
+      banners: [banner(1, { title: "", subtitle: null })],
+      product_of_the_day: null,
+      featured: [],
+      categories: [],
+    };
+    renderWithApp(<HomeScreen />);
+    expect(await screen.findByRole("image", { name: "Offer from the shop" })).toBeTruthy();
+    expect(screen.queryByTestId("banner-strip")).toBeNull();
+  });
+
+  it("is an image, not a button, when the banner has no link", async () => {
+    world.home = { banners: [banner(1, { title: "Spring sale" })], product_of_the_day: null, featured: [], categories: [] };
+    renderWithApp(<HomeScreen />);
+    const card = await screen.findByRole("image", { name: "Spring sale" });
+    expect(card).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Spring sale/ })).toBeNull();
+    fireEvent.press(card);
+    expect(mockRouter.push).not.toHaveBeenCalled();
+  });
+
+  it("shows the peach card with ink text when the photo fails", async () => {
+    world.home = {
+      banners: [banner(1, { title: "Diwali offer", subtitle: "Big savings" })],
+      product_of_the_day: null,
+      featured: [],
+      categories: [],
+    };
+    renderWithApp(<HomeScreen />);
+    fireEvent(await screen.findByTestId("banner-photo"), "error");
+    expect(screen.queryByTestId("banner-photo")).toBeNull();
+    expect(screen.queryByTestId("banner-strip")).toBeNull();
+    const fallback = await screen.findByTestId("banner-fallback-text");
+    expect(StyleSheet.flatten(within(fallback).getByText("Diwali offer").props.style).color).toBe("#232a31");
+    expect(StyleSheet.flatten(within(fallback).getByText("Big savings").props.style).color).toBe("#232a31");
+  });
+
+  it("opens a parent category banner on Category and a sub-category banner on Products", async () => {
+    world.home = {
+      banners: [
+        banner(1, { title: "Rice deals", link_type: "category", link_id: "c2", link_name: "Rice" }),
+        banner(2, { title: "Basmati deals", link_type: "category", link_id: "c3", link_name: "Basmati" }),
+      ],
+      product_of_the_day: null,
+      featured: [],
+      categories: [
+        { id: "c2", name: "Rice", slug: "rice", icon: "🍚", sort_order: 2, children: [{ id: "c3", name: "Basmati", slug: "b", icon: null, sort_order: 1 }] },
+      ],
+    };
+    renderWithApp(<HomeScreen />);
+    fireEvent.press(await screen.findByRole("button", { name: "Rice deals. Opens Rice" }));
+    expect(mockRouter.push).toHaveBeenLastCalledWith("/category/c2");
+    fireEvent.press(screen.getByRole("button", { name: "Basmati deals. Opens Basmati" }));
+    expect(mockRouter.push).toHaveBeenLastCalledWith({ pathname: "/products", params: { categoryId: "c3", title: "Basmati" } });
+  });
+
+  it("opens Product detail for a banner link to a product that is hidden now, which shows the not-found state", async () => {
+    world.home = {
+      banners: [banner(1, { title: "Old offer", link_type: "product", link_id: "gone", link_name: "Old tea" })],
+      product_of_the_day: null,
+      featured: [],
+      categories: [],
+    };
+    renderWithApp(<HomeScreen />);
+    fireEvent.press(await screen.findByRole("button", { name: "Old offer. Opens Old tea" }));
+    expect(mockRouter.push).toHaveBeenLastCalledWith("/product/gone");
+
+    mockParams = { id: "gone" };
+    world.detail = new ApiError(404, "not_found", "Not found");
+    renderWithApp(<ProductScreen />);
+    expect(await screen.findByText("We could not find that product")).toBeTruthy();
+  });
+});
+
+describe("Product of the day (A6)", () => {
+  const POTD = { ...TEA, discount_label: "10% OFF" };
+
+  it("shows its section, the real price with GST, the discount tag and a full spoken label", async () => {
+    world.home = { banners: [], product_of_the_day: POTD, featured: [], categories: [] };
+    renderWithApp(<HomeScreen />);
+    expect(await screen.findByText("Product of the day")).toBeTruthy();
+    const card = screen.getByLabelText("Product of the day: Premium Tea 250 g, ₹100.00, 10% OFF");
+    expect(card.props.accessibilityRole).toBe("button");
+    expect(within(card).getByText("Premium Tea 250 g").props.numberOfLines).toBe(2);
+    expect(within(card).getByText("₹100.00")).toBeTruthy();
+    expect(within(card).getByText("+ 5% GST")).toBeTruthy();
+    expect(within(card).getByText("10% OFF")).toBeTruthy();
+    expect(within(card).queryByText("In stock")).toBeNull();
+    // The tag is a pill: accent fill, white text.
+    const pill = within(card).getByTestId("discount-tag");
+    expect(StyleSheet.flatten(pill.props.style)).toMatchObject({ backgroundColor: "#c2410c", borderRadius: 8 });
+    expect(StyleSheet.flatten(within(pill).getByText("10% OFF").props.style).color).toBe("#ffffff");
+
+    fireEvent.press(card);
+    expect(mockRouter.push).toHaveBeenLastCalledWith("/product/tea-id");
+  });
+
+  it("keeps the price when there is no label and leaves the label out of the spoken text", async () => {
+    world.home = { banners: [], product_of_the_day: { ...TEA, discount_label: null }, featured: [], categories: [] };
+    renderWithApp(<HomeScreen />);
+    expect(await screen.findByLabelText("Product of the day: Premium Tea 250 g, ₹100.00")).toBeTruthy();
+    expect(screen.queryByTestId("discount-tag")).toBeNull();
+  });
+
+  it("shows the stock chip when the product of the day is not in stock", async () => {
+    world.home = {
+      banners: [],
+      product_of_the_day: { ...POTD, stock_status: "out_of_stock" },
+      featured: [],
+      categories: [],
+    };
+    renderWithApp(<HomeScreen />);
+    const card = await screen.findByLabelText(/^Product of the day: Premium Tea 250 g/);
+    expect(within(card).getByText("Out of stock")).toBeTruthy();
+  });
+
+  it("keeps a 20-character label on one line beside the price", async () => {
+    world.home = {
+      banners: [],
+      product_of_the_day: { ...TEA, discount_label: "Special price 20 off" },
+      featured: [],
+      categories: [],
+    };
+    renderWithApp(<HomeScreen />);
+    const card = await screen.findByLabelText(/^Product of the day: Premium Tea 250 g/);
+    const label = within(card).getByText("Special price 20 off");
+    expect(label.props.numberOfLines).toBe(1);
+    // A long label sits in the text column on the price line, so it never squeezes the name.
+    expect(within(within(card).getByTestId("potd-price-row")).getByText("Special price 20 off")).toBeTruthy();
+  });
+
+  it("renders nothing when there is no product of the day", async () => {
+    renderWithApp(<HomeScreen />);
+    await screen.findByText("Products");
+    expect(screen.queryByText("Product of the day")).toBeNull();
+    expect(screen.queryByLabelText(/^Product of the day:/)).toBeNull();
+  });
+
+  it("shows a product that is both the product of the day and featured in both places", async () => {
+    const both = { ...product(1), discount_label: "5% OFF" };
+    world.home = { banners: [], product_of_the_day: both, featured: [both, product(2)], categories: [] };
+    renderWithApp(<HomeScreen />);
+    expect(await screen.findByText("Featured products")).toBeTruthy();
+    expect(screen.getAllByText("Product 1")).toHaveLength(2);
+  });
+});
+
+describe("Featured products (A6, D-16)", () => {
+  it("shows a 2-column grid in the admin's order with the tag on the labelled card only", async () => {
+    world.home = {
+      banners: [],
+      product_of_the_day: null,
+      featured: [product(3), { ...product(1), discount_label: "10% OFF" }, product(2)],
+      categories: [],
+    };
+    renderWithApp(<HomeScreen />);
+    expect(await screen.findByText("Featured products")).toBeTruthy();
+    expect(screen.queryByText("Products")).toBeNull();
+
+    const cards = screen.getAllByTestId("product-card");
+    expect(cards).toHaveLength(3);
+    expect(cards.map((card) => within(card).getAllByText(/^Product \d$/)[0].props.children)).toEqual([
+      "Product 3",
+      "Product 1",
+      "Product 2",
+    ]);
+
+    // The tag is on the labelled card, hidden from TalkBack because the label is in the card's spoken label.
+    expect(within(cards[1]).getByText("10% OFF", HIDDEN)).toBeTruthy();
+    expect(within(cards[0]).queryByText("10% OFF", HIDDEN)).toBeNull();
+    expect(screen.getByLabelText("Product 1, ₹100.00 plus 5% GST, 10% OFF")).toBeTruthy();
+    expect(screen.getByLabelText("Product 3, ₹100.00 plus 5% GST")).toBeTruthy();
+
+    // D-16: the label never changes or strikes through the real price.
+    const price = within(cards[1]).getByText("₹100.00");
+    expect(StyleSheet.flatten(price.props.style).textDecorationLine).toBeUndefined();
+    expect(within(cards[1]).queryByText(/₹/, HIDDEN)).toBe(price);
+  });
+
+  it("keeps the last words of the spoken label as the discount label after a stock note", async () => {
+    world.home = {
+      banners: [],
+      product_of_the_day: null,
+      featured: [{ ...product(1, { stock_status: "out_of_stock" }), discount_label: "10% OFF" }],
+      categories: [],
+    };
+    renderWithApp(<HomeScreen />);
+    expect(await screen.findByLabelText("Product 1, ₹100.00 plus 5% GST, out of stock, 10% OFF")).toBeTruthy();
+  });
+
+  it("falls back to the Products grid of the first 8 when nothing is featured", async () => {
+    world.products = { items: Array.from({ length: 9 }, (_, i) => product(i + 1)), page: 1, page_size: 8, total: 9 };
+    renderWithApp(<HomeScreen />);
+    expect(await screen.findByText("Products")).toBeTruthy();
+    expect(screen.queryByText("Featured products")).toBeNull();
+    expect(screen.getAllByTestId("product-card")).toHaveLength(8);
+    expect(screen.getByText("See all products")).toBeTruthy();
+  });
+
+  it("keeps See all products under the featured grid", async () => {
+    world.home = { banners: [], product_of_the_day: null, featured: [product(1)], categories: [] };
+    renderWithApp(<HomeScreen />);
+    fireEvent.press(await screen.findByText("See all products"));
+    expect(mockRouter.push).toHaveBeenLastCalledWith({ pathname: "/products", params: { title: "All products" } });
+  });
+});
+
+describe("Home loading, refresh and error (A6)", () => {
+  it("adds one 144-high banner skeleton block on the first load", async () => {
+    mockApiJson.mockImplementationOnce(() => new Promise(() => undefined)); // /home never answers
+    renderWithApp(<HomeScreen />);
+    const block = screen.getByTestId("skeleton-banner");
+    expect(StyleSheet.flatten(block.props.style).height).toBe(144);
+    expect(screen.getAllByTestId("skeleton-banner")).toHaveLength(1);
+  });
+
+  it("refetches /home on pull to refresh", async () => {
+    renderWithApp(<HomeScreen />);
+    await screen.findByText("Products");
+    const before = world.homeCalls;
+    await act(async () => {
+      await screen.UNSAFE_getByType(RefreshControl).props.onRefresh();
+    });
+    expect(world.homeCalls).toBe(before + 1);
+  });
+
+  it("keeps the shop error copy when /home answers 500", async () => {
+    world.homeError = new ApiError(500, "internal_error", "boom");
+    renderWithApp(<HomeScreen />);
+    expect(await screen.findByText("We could not load the shop")).toBeTruthy();
+    expect(screen.queryByTestId("banner-slot")).toBeNull();
   });
 });
 
