@@ -55,7 +55,14 @@ describe("Promotions: add a banner (tracer)", () => {
       "PUT /admin/promotions/banners/b1/image": (request: MockRequest) => {
         calls.push("PUT");
         requests.push(request);
-        rows[0] = banner({ id: "b1", title: rows[0].title, updated_at: "2026-12-09T10:05:00Z" });
+        rows[0] = banner({ id: "b1", title: rows[0].title, updated_at: "2026-12-09T10:05:00Z", is_active: false, status: "off" });
+        return rows[0];
+      },
+      // FE-WR-05: the banner is created switched off and switched on only after its picture is in.
+      "PATCH /admin/promotions/banners/b1": (request: MockRequest) => {
+        calls.push("PATCH");
+        requests.push(request);
+        rows[0] = banner({ id: "b1", title: rows[0].title, updated_at: "2026-12-09T10:06:00Z", status: "live" });
         return rows[0];
       },
     });
@@ -81,9 +88,10 @@ describe("Promotions: add a banner (tracer)", () => {
     await user.click(screen.getByRole("button", { name: "Save banner" }));
 
     await waitFor(() => expect(router.state.location.pathname).toBe("/promotions"));
-    expect(calls).toEqual(["POST", "PUT"]);
-    expect(requests[0].body).toMatchObject({ title: "Diwali offer", link_type: "none", is_active: true });
+    expect(calls).toEqual(["POST", "PUT", "PATCH"]);
+    expect(requests[0].body).toMatchObject({ title: "Diwali offer", link_type: "none", is_active: false });
     expect(requests[1].headers.get("Content-Type")).toBe("image/png");
+    expect(requests[2].body).toMatchObject({ is_active: true });
     expect(await screen.findByText("Banner saved.")).toBeInTheDocument();
 
     const table = await screen.findByRole("region", { name: "Banners table" });
