@@ -1,5 +1,5 @@
-// Orders for the member app (ORD-01, D-08). Placing an order sends ONLY the delivery address and the
-// notes, plus one Idempotency-Key per checkout visit: the server prices everything itself and, when
+// Orders for the member app (ORD-01, D-08). Placing an order sends ONLY the delivery address, the
+// notes and the payment method, plus one Idempotency-Key per checkout visit: the server prices everything itself and, when
 // the same key arrives again, answers with the order it already made (SEC-04, T-03-72, T-03-73).
 // Money arrives as strings and is shown as it is.
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -104,9 +104,13 @@ export const EMPTY_CART: CartOut = {
   has_issues: false,
 };
 
+export type PaymentMethod = "online" | "credit";
+
 export interface PlaceOrderInput {
   deliveryAddress: string;
   notes: string;
+  /** "credit" is accepted by the server only for members the owner has allowed (403 credit_not_allowed). */
+  paymentMethod: PaymentMethod;
   /** Created once when Checkout opens and reused for every retry of the same order. */
   idempotencyKey: string;
 }
@@ -115,13 +119,14 @@ export interface PlaceOrderInput {
 export function usePlaceOrder() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ deliveryAddress, notes, idempotencyKey }: PlaceOrderInput) =>
+    mutationFn: ({ deliveryAddress, notes, paymentMethod, idempotencyKey }: PlaceOrderInput) =>
       apiJson<OrderOut>("/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
         body: JSON.stringify({
           delivery_address: deliveryAddress.trim(),
           notes: notes.trim() === "" ? null : notes.trim(),
+          payment_method: paymentMethod,
         }),
       }),
     onSuccess: (order) => {

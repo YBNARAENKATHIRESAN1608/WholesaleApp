@@ -3,12 +3,75 @@
 // keeps its own "Payment" header without a back button.
 import { Ionicons } from "@expo/vector-icons";
 import type { ComponentProps, ReactNode } from "react";
-import { ActivityIndicator, View } from "react-native";
+import { ActivityIndicator, Pressable, View } from "react-native";
 
 import { colors, radius, space } from "../theme/tokens";
 import { Button, Callout, type CalloutTone, Text } from "./ui";
 
 type IconName = ComponentProps<typeof Ionicons>["name"];
+
+export interface PaymentOptionRowProps {
+  title: string;
+  hint: string;
+  selected: boolean;
+  onPress?: () => void;
+  /** One fixed, selected row with no choice (a member without credit): no radio role, no press. */
+  readOnly?: boolean;
+}
+
+/**
+ * A payment option on Checkout (UI-SPEC "PaymentOptionRow"): 72+ high, radius 16, 1.5 border; selected
+ * is an accent border on the peach tint. A radio with a checked state, or a plain row when read-only.
+ * The selected state is carried by the filled dot icon as well as colour.
+ */
+export function PaymentOptionRow({ title, hint, selected, onPress, readOnly = false }: PaymentOptionRowProps) {
+  const frame = {
+    minHeight: 72,
+    flexDirection: "row" as const,
+    alignItems: "center" as const,
+    gap: space.md,
+    borderRadius: radius.md,
+    borderWidth: 1.5,
+    borderColor: selected ? colors.accent : colors.fieldBorder,
+    backgroundColor: selected ? colors.accentTint : colors.card,
+    paddingVertical: space.sm,
+    paddingHorizontal: space.md,
+  };
+  const content = (
+    <>
+      <Ionicons
+        name={selected ? "radio-button-on" : "radio-button-off"}
+        size={24}
+        color={selected ? colors.accent : colors.fieldBorder}
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+      />
+      <View style={{ flex: 1 }}>
+        <Text role="bodyStrong">{title}</Text>
+        <Text role="small" muted>
+          {hint}
+        </Text>
+      </View>
+    </>
+  );
+  if (readOnly) {
+    return (
+      <View testID="payment-option-readonly" accessible style={frame}>
+        {content}
+      </View>
+    );
+  }
+  return (
+    <Pressable
+      accessibilityRole="radio"
+      accessibilityState={{ checked: selected }}
+      onPress={onPress}
+      style={frame}
+    >
+      {content}
+    </Pressable>
+  );
+}
 
 export type ResultTone = "accent" | "danger" | "warning";
 

@@ -102,11 +102,6 @@ export function PaymentChip({ paymentState, paymentStatus }: PaymentChipProps) {
   return <Chip look={look} testID="payment-chip" />;
 }
 
-/** The neutral "Coming soon" chip beside Pay online. */
-export function ComingSoonChip() {
-  return <Chip look={{ label: "Coming soon", icon: "time-outline", ...chip.neutral }} testID="coming-soon-chip" />;
-}
-
 // ---------------------------------------------------------------------------------------------
 // Order timeline (UI-SPEC "OrderTimeline"): Placed, Confirmed, Packed, Dispatched, Delivered.
 
