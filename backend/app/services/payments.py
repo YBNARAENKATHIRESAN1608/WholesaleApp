@@ -435,7 +435,7 @@ def _mark_paid(
         return "late"
 
     order.payment_status = "paid"
-    invoices.issue_for_order(db, order, None, now=paid_at)
+    invoices.issue_for_order(db, order, None, now=paid_at, provider="razorpay")
     audit.record(db, None, "payment.paid", "payment", str(order.id), details)
     db.commit()
     return "paid"
@@ -543,7 +543,7 @@ def _mark_paid_offline(
         )
     )
     order.payment_status = "paid"
-    invoices.issue_for_order(db, order, actor_id, now=paid_at)
+    invoices.issue_for_order(db, order, actor_id, now=paid_at, provider="offline")
     audit.record(
         db,
         actor_id,

@@ -159,6 +159,20 @@ def test_an_unpaid_online_order_the_admin_moved_past_placed_can_be_marked_paid_o
     assert db_session.scalar(select(func.count()).select_from(Payment)) == 1
 
 
+def test_an_online_order_settled_by_hand_gets_an_invoice_that_says_so(
+    db_client, db_session, admin_headers, member, tea, make_order
+):
+    """BE-WR-01: the invoice's payment line follows the real settlement, not the checkout method."""
+    order = make_order(member, [(tea, 24)], status="confirmed")
+    assert order.payment_method == "online"
+
+    response = mark_paid(db_client, admin_headers, order, "pending")
+
+    assert response.status_code == 200, response.text
+    snapshot = db_session.scalars(select(Invoice)).one().snapshot
+    assert snapshot["payment"] == {"method": "online", "label": "Paid (settled by the shop)"}
+
+
 def test_a_cancelled_order_with_no_payment_cannot_be_marked_paid(
     db_client, admin_headers, member, tea, make_order
 ):

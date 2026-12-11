@@ -74,16 +74,29 @@ def _state_name(code: str | None) -> str | None:
     return gst_states.state_name(code) if code else None
 
 
-def _payment_label(order: Order) -> str:
-    if order.payment_method == "online":
+def _payment_label(order: Order, provider: str | None) -> str:
+    """The payment line follows how the money was really settled, not the method chosen at checkout.
+
+    ``provider`` is the payment row that triggered the invoice: ``razorpay`` (paid online),
+    ``offline`` (the owner marked it paid) or ``None`` (a credit order invoiced at confirmation).
+    """
+    if provider == "razorpay":
         return LABEL_PAID_ONLINE
     return LABEL_PAID_SHOP if order.payment_status == "paid" else LABEL_ON_CREDIT
 
 
 def issue_for_order(
-    db: Session, order: Order, actor_id: UUID | None, *, now: datetime | None = None
+    db: Session,
+    order: Order,
+    actor_id: UUID | None,
+    *,
+    now: datetime | None = None,
+    provider: str | None = None,
 ) -> Invoice:
-    """The order's invoice: the existing one, or a new one with the next number. Never commits."""
+    """The order's invoice: the existing one, or a new one with the next number. Never commits.
+
+    ``provider`` is the settlement that issues the invoice (see ``_payment_label``).
+    """
     existing = invoice_for_order(db, order.id)
     if existing is not None:
         return existing
@@ -166,7 +179,7 @@ def issue_for_order(
         "tax_type": tax_type,
         "lines": lines,
         "totals": {key: _money(value) for key, value in totals.items()},
-        "payment": {"method": order.payment_method, "label": _payment_label(order)},
+        "payment": {"method": order.payment_method, "label": _payment_label(order, provider)},
     }
 
     invoice = Invoice(
