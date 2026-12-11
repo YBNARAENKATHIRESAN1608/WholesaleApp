@@ -113,6 +113,7 @@ describe("admin sign-in", () => {
       "Requests",
       "Promotions",
       "Import / Export",
+      "Audit log",
       "Settings",
     ]);
   });
