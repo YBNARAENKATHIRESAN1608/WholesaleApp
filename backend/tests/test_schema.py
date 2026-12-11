@@ -1,4 +1,4 @@
-"""The full 19-table schema: lock-down, column types, trigram search and migration round trip."""
+"""The full 20-table schema: lock-down, column types, trigram search and migration round trip."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from app.core.dbsecurity import LOCKDOWN_ROLES, RELATION_KINDS, lockdown_violations
-from app.models import Base, Order
+from app.models import Base, Invoice, Order, Payment, PaymentSession
 from app.models.profile import AccountRequest
 from tests import dbutil
 
@@ -35,10 +35,14 @@ EXPECTED_TABLES = {
     "stock_movements",
     "account_requests",
     "number_counters",
+    "payment_sessions",
 }
 
 MIGRATION_0004_TABLES = {"account_requests", "number_counters"}
-MIGRATION_0002_TABLES = EXPECTED_TABLES - {"profiles"} - MIGRATION_0004_TABLES
+MIGRATION_0005_TABLES = {"payment_sessions"}
+MIGRATION_0002_TABLES = (
+    EXPECTED_TABLES - {"profiles"} - MIGRATION_0004_TABLES - MIGRATION_0005_TABLES
+)
 
 MONEY_COLUMNS = [
     ("products", "price"),
@@ -86,7 +90,7 @@ def _trgm_schema(conn) -> str:
 # ---- (a) tables and revision -------------------------------------------------------------
 
 
-def test_all_19_tables_exist_and_revision_is_head(db_engine, db_schema):
+def test_all_20_tables_exist_and_revision_is_head(db_engine, db_schema):
     with db_engine.connect() as conn:
         assert EXPECTED_TABLES <= _tables(conn, db_schema)
         current = conn.execute(
@@ -337,7 +341,9 @@ def test_downgrade_to_0001_and_upgrade_again(test_database_url):
 
             dbutil.downgrade(conn, schema, "0001")
             after = _tables(conn, schema)
-            assert not (after & (MIGRATION_0002_TABLES | MIGRATION_0004_TABLES))
+            assert not (
+                after & (MIGRATION_0002_TABLES | MIGRATION_0004_TABLES | MIGRATION_0005_TABLES)
+            )
             assert "profiles" in after
             conn.rollback()
 
@@ -354,7 +360,7 @@ def test_downgrade_to_0001_and_upgrade_again(test_database_url):
 # ---- (i) models and migrations agree ----------------------------------------------------
 
 
-def test_models_match_the_19_tables():
+def test_models_match_the_20_tables():
     assert set(Base.metadata.tables) == EXPECTED_TABLES
 
 
@@ -435,7 +441,7 @@ def test_settings_defaults_and_ranges(db_session):
 
 def test_every_stock_reason_is_accepted_and_bogus_is_refused(db_session):
     _insert_product(db_session)
-    for reason in REASONS_0003:
+    for reason in [*REASONS_0003, "order_expired"]:
         with db_session.begin_nested():
             _insert_movement(db_session, reason)
     with pytest.raises(IntegrityError), db_session.begin_nested():
@@ -490,11 +496,10 @@ def test_downgrade_to_0002_and_upgrade_again(test_database_url):
 # ---- (k) migration 0004 ------------------------------------------------------------------
 
 
-def test_revision_0004_follows_0003_and_is_head():
+def test_revision_0004_follows_0003():
     revision = _script().get_revision("0004")
     assert revision is not None
     assert revision.down_revision == "0003"
-    assert _script().get_current_head() == "0004"
 
 
 def test_0004_columns_exist_and_are_nullable(db_engine, db_schema):
@@ -632,6 +637,232 @@ def test_downgrade_to_0003_and_upgrade_again(test_database_url):
                 assert ("orders", gone) not in columns, gone
             assert ("profiles", "email") not in columns
             assert ("orders", "cancelled_at") in columns  # from 0002, untouched
+            conn.rollback()
+
+            dbutil.migrate(conn, schema)
+            assert _tables(conn, schema) >= EXPECTED_TABLES
+            assert lockdown_violations(conn, schema) == []
+            conn.rollback()
+    finally:
+        with engine.connect() as conn:
+            dbutil.drop_schema(conn, schema)
+        engine.dispose()
+
+
+# ---- (l) migration 0005 ------------------------------------------------------------------
+
+
+def test_revision_0005_follows_0004_and_is_head():
+    revision = _script().get_revision("0005")
+    assert revision is not None
+    assert revision.down_revision == "0004"
+    assert _script().get_current_head() == "0005"
+
+
+def test_0005_columns_exist_with_the_right_nullability(db_engine, db_schema):
+    with db_engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                "SELECT table_name, column_name, data_type, is_nullable, column_default "
+                "FROM information_schema.columns WHERE table_schema = :s AND ("
+                "(table_name = 'orders' AND column_name = 'cancel_reason') OR "
+                "(table_name = 'payments' AND column_name IN ('paid_at', 'refunded_at', "
+                "'failure_reason', 'attempts', 'note')) OR "
+                "(table_name = 'invoices' AND column_name = 'snapshot') OR "
+                "(table_name = 'account_requests' AND column_name IN ('privacy_accepted_at', "
+                "'privacy_notice_version')))"
+            ),
+            {"s": db_schema},
+        ).all()
+        conn.rollback()
+    columns = {(t, c): (dt, nullable, default) for t, c, dt, nullable, default in rows}
+    assert columns[("orders", "cancel_reason")][:2] == ("text", "YES")
+    assert columns[("payments", "paid_at")][:2] == ("timestamp with time zone", "YES")
+    assert columns[("payments", "refunded_at")][:2] == ("timestamp with time zone", "YES")
+    assert columns[("payments", "failure_reason")][:2] == ("text", "YES")
+    assert columns[("payments", "note")][:2] == ("text", "YES")
+    assert columns[("payments", "attempts")][:2] == ("integer", "NO")
+    assert columns[("payments", "attempts")][2] == "0"
+    assert columns[("invoices", "snapshot")][:2] == ("jsonb", "NO")
+    assert "'{}'::jsonb" in columns[("invoices", "snapshot")][2]
+    assert columns[("account_requests", "privacy_accepted_at")][:2] == (
+        "timestamp with time zone",
+        "YES",
+    )
+    assert columns[("account_requests", "privacy_notice_version")][:2] == ("text", "YES")
+    assert len(columns) == 9
+
+
+def _payment(order_id, **fields) -> Payment:
+    return Payment(order_id=order_id, provider="razorpay", amount=10, **fields)
+
+
+def test_new_payment_and_invoice_columns_have_their_defaults(db_session, make_member):
+    member = make_member()
+    order = _order(member.id, "ORD-D-1")
+    db_session.add(order)
+    db_session.flush()
+    payment = _payment(order.id)
+    invoice = Invoice(
+        invoice_no="INV/26-27/9001",
+        order_id=order.id,
+        financial_year="2026-27",
+        seq=9001,
+        tax_type="cgst_sgst",
+    )
+    db_session.add_all([payment, invoice])
+    db_session.flush()
+    db_session.refresh(payment)
+    db_session.refresh(invoice)
+    assert payment.attempts == 0
+    assert payment.paid_at is None and payment.refunded_at is None
+    assert invoice.snapshot == {}
+
+
+def test_payment_detail_checks(db_session, make_member):
+    member = make_member()
+    order = _order(member.id, "ORD-D-2")
+    db_session.add(order)
+    db_session.flush()
+    for fields in (
+        {"attempts": -1},
+        {"failure_reason": "x" * 301},
+        {"note": "x" * 201},
+    ):
+        with pytest.raises(IntegrityError), db_session.begin_nested():
+            db_session.add(_payment(order.id, **fields))
+            db_session.flush()
+    with db_session.begin_nested():
+        db_session.add(_payment(order.id, failure_reason="x" * 300, note="y" * 200, attempts=3))
+        db_session.flush()
+
+
+def test_cancel_reason_accepts_the_three_reasons_and_refuses_others(db_session, make_member):
+    member = make_member()
+    for index, reason in enumerate(("member", "admin", "expired", None)):
+        with db_session.begin_nested():
+            order = _order(member.id, f"ORD-C-{index}")
+            order.cancel_reason = reason
+            db_session.add(order)
+            db_session.flush()
+    with pytest.raises(IntegrityError), db_session.begin_nested():
+        order = _order(member.id, "ORD-C-other")
+        order.cancel_reason = "other"
+        db_session.add(order)
+        db_session.flush()
+
+
+def _session_row(order_id, member_id, token_hash="a" * 64, return_url="wholesale://x"):
+    from datetime import UTC, datetime
+
+    return PaymentSession(
+        order_id=order_id,
+        member_id=member_id,
+        token_hash=token_hash,
+        razorpay_order_id="order_X",
+        return_url=return_url,
+        expires_at=datetime.now(UTC),
+    )
+
+
+def test_payment_session_token_hash_is_unique_and_checked(db_session, make_member):
+    member = make_member()
+    order = _order(member.id, "ORD-S-1")
+    db_session.add(order)
+    db_session.flush()
+    db_session.add(_session_row(order.id, member.id))
+    db_session.flush()
+
+    with pytest.raises(IntegrityError), db_session.begin_nested():  # same hash twice
+        db_session.add(_session_row(order.id, member.id))
+        db_session.flush()
+    with pytest.raises(IntegrityError), db_session.begin_nested():  # not a sha256 hex digest
+        db_session.add(_session_row(order.id, member.id, token_hash="b" * 63))
+        db_session.flush()
+    with pytest.raises(IntegrityError), db_session.begin_nested():  # return URL over 300
+        db_session.add(
+            _session_row(order.id, member.id, token_hash="c" * 64, return_url="x" * 301)
+        )
+        db_session.flush()
+    with db_session.begin_nested():
+        db_session.add(_session_row(order.id, member.id, token_hash="d" * 64))
+        db_session.flush()
+
+
+def test_invoice_prefix_must_be_one_to_five_capitals_or_digits(db_session):
+    db_session.execute(text("INSERT INTO business_settings (singleton) VALUES (true)"))
+    for bad in ("inv", "INV-1", "ABCDEF", "", "IN V", "Inv"):
+        with pytest.raises(IntegrityError), db_session.begin_nested():
+            db_session.execute(
+                text("UPDATE business_settings SET invoice_prefix = :p"), {"p": bad}
+            )
+    for good in ("INV", "GST26", "A", "12345"):
+        with db_session.begin_nested():
+            db_session.execute(
+                text("UPDATE business_settings SET invoice_prefix = :p"), {"p": good}
+            )
+
+
+def test_account_request_privacy_notice_version_length(db_session):
+    # The model mirror of these two columns arrives in plan 04-08, so plain SQL is used here.
+    db_session.add(_request("privacyok"))
+    db_session.flush()
+    with pytest.raises(IntegrityError), db_session.begin_nested():
+        db_session.execute(
+            text("UPDATE account_requests SET privacy_notice_version = :v"), {"v": "x" * 21}
+        )
+    with db_session.begin_nested():
+        db_session.execute(
+            text(
+                "UPDATE account_requests SET privacy_notice_version = :v, "
+                "privacy_accepted_at = now()"
+            ),
+            {"v": "x" * 20},
+        )
+
+
+def test_downgrade_to_0004_and_upgrade_again(test_database_url):
+    from app.core.db import make_engine
+
+    schema = dbutil.new_schema_name()
+    engine = make_engine(test_database_url, schema, pool_size=1, max_overflow=0)
+    try:
+        with engine.connect() as conn:
+            dbutil.create_schema(conn, schema)
+            dbutil.migrate(conn, schema)
+            assert _tables(conn, schema) >= EXPECTED_TABLES
+
+            dbutil.downgrade(conn, schema, "0004")
+            assert not (_tables(conn, schema) & MIGRATION_0005_TABLES)
+            columns = {
+                (row[0], row[1])
+                for row in conn.execute(
+                    text(
+                        "SELECT table_name, column_name FROM information_schema.columns "
+                        "WHERE table_schema = :s"
+                    ),
+                    {"s": schema},
+                )
+            }
+            for gone in (
+                ("orders", "cancel_reason"),
+                ("payments", "paid_at"),
+                ("payments", "refunded_at"),
+                ("payments", "failure_reason"),
+                ("payments", "attempts"),
+                ("payments", "note"),
+                ("invoices", "snapshot"),
+                ("account_requests", "privacy_accepted_at"),
+                ("account_requests", "privacy_notice_version"),
+            ):
+                assert gone not in columns, gone
+            conn.rollback()
+
+            # The old reason list is back: order_expired is refused again.
+            _insert_product(conn)
+            _insert_movement(conn, "new_delivery")
+            with pytest.raises(IntegrityError):
+                _insert_movement(conn, "order_expired")
             conn.rollback()
 
             dbutil.migrate(conn, schema)
