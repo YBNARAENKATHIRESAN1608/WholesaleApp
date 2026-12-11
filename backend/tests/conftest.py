@@ -25,7 +25,11 @@ from app.services import money, numbering, order_states
 from app.services.auth_admin import LocalAuthAdmin
 from app.services.catalogue import now_utc
 from tests import dbutil
-from tests.fakes import RecordingNotifier
+from tests.fakes import FakeRazorpay, RecordingNotifier
+
+TEST_RAZORPAY_KEY_ID = "rzp_test_fake123"
+TEST_RAZORPAY_KEY_SECRET = "razorpay-test-key-secret"  # noqa: S105 - a test value, not a secret
+TEST_WEBHOOK_SECRET = "whsec_test_payments"  # noqa: S105 - a test value, not a secret
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
@@ -159,15 +163,22 @@ def make_app(make_settings, token_verifier, local_auth_admin):
     """Build an app on local auth. DATABASE_URL defaults to None so no engine is created."""
 
     def _make(
-        *, token_verifier=token_verifier, auth_admin=local_auth_admin, notifier=None, **overrides
+        *,
+        token_verifier=token_verifier,
+        auth_admin=local_auth_admin,
+        notifier=None,
+        razorpay=None,
+        **overrides,
     ):
         overrides.setdefault("DATABASE_URL", None)
-        # Always a recording notifier, so no test can reach an SMTP server or the Expo service.
+        # Always a recording notifier and a fake gateway, so no test can reach an SMTP server,
+        # the Expo service or Razorpay.
         return create_app(
             make_settings(**overrides),
             token_verifier=token_verifier,
             auth_admin=auth_admin,
             notifier=notifier or RecordingNotifier(),
+            razorpay=razorpay or FakeRazorpay(),
         )
 
     return _make
@@ -175,7 +186,12 @@ def make_app(make_settings, token_verifier, local_auth_admin):
 
 @pytest.fixture
 def db_app(make_app, db_session):
-    app = make_app(DATABASE_URL=None)
+    app = make_app(
+        DATABASE_URL=None,
+        RAZORPAY_KEY_ID=TEST_RAZORPAY_KEY_ID,
+        RAZORPAY_KEY_SECRET=TEST_RAZORPAY_KEY_SECRET,
+        RAZORPAY_WEBHOOK_SECRET=TEST_WEBHOOK_SECRET,
+    )
     app.dependency_overrides[get_db] = lambda: db_session
     return app
 
@@ -282,12 +298,12 @@ def make_order(db_session):
         zero = Decimal("0.00")
         fields.setdefault("delivery_address", member.address or "1 Test Street, Chennai")
         fields.setdefault("buyer_state_code", member.state_code)
+        fields.setdefault("payment_method", "online")
+        fields.setdefault("payment_status", "pending")
         order = Order(
             order_no=numbering.format_order_no(start_year, seq),
             member_id=member.id,
             status=status,
-            payment_method="online",
-            payment_status="pending",
             subtotal=sum((a[0] for a in amounts), zero),
             gst_total=sum((a[1] for a in amounts), zero),
             total=sum((a[2] for a in amounts), zero),

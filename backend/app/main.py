@@ -47,6 +47,7 @@ from app.routers import (
 )
 from app.services.auth_admin import AuthAdmin, build_auth_admin
 from app.services.notifications import Notifier, build_notifier
+from app.services.razorpay import RazorpayGateway, build_razorpay
 
 # The only routes that answer without a login. A test pins this set; adding to it is a
 # deliberate, reviewed decision. The two account-request routes are reviewed public routes (D-13):
@@ -67,6 +68,7 @@ def create_app(
     token_verifier: TokenVerifier | None = None,
     auth_admin: AuthAdmin | None = None,
     notifier: Notifier | None = None,
+    razorpay: RazorpayGateway | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
 
@@ -91,6 +93,7 @@ def create_app(
     if settings.DATABASE_URL:
         app.state.engine = make_engine(settings.DATABASE_URL, settings.DB_SCHEMA)
         app.state.sessionmaker = sessionmaker(app.state.engine, expire_on_commit=False)
+    app.state.razorpay = razorpay or build_razorpay(settings)  # None until keys are configured
     app.state.notifier = notifier or build_notifier(
         settings, getattr(app.state, "sessionmaker", None)
     )

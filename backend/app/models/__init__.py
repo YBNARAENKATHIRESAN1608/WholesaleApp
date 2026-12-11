@@ -7,6 +7,7 @@ from app.models.commerce import (
     Order,
     OrderItem,
     Payment,
+    PaymentSession,
     StockMovement,
 )
 from app.models.engagement import (
@@ -32,6 +33,7 @@ __all__ = [
     "Order",
     "OrderItem",
     "Payment",
+    "PaymentSession",
     "Product",
     "ProductImage",
     "Profile",

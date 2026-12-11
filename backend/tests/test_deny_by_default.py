@@ -619,13 +619,15 @@ def test_webhook_secret_unset_fails_closed_even_with_a_signature(make_app, repo)
         assert response.status_code == 401
 
 
-def test_webhook_with_the_correct_signature_is_accepted(build):
+def test_webhook_with_the_correct_signature_needs_the_database(build):
+    # A verified delivery that cannot be stored must make Razorpay retry (D-03): with no database
+    # the answer is 503 db_unavailable, never 401 (signature fine) and never a silent 200.
     body = b'{"event":"payment.captured","payload":{}}'
     response = TestClient(build(ENV="development")).post(
         "/webhooks/razorpay", content=body, headers={"X-Razorpay-Signature": _sign(body)}
     )
-    assert response.status_code == 200
-    assert response.json() == {"status": "accepted"}
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Database not configured", "code": "db_unavailable"}
 
 
 def test_webhook_content_length_above_1_mib_is_413(build):
@@ -642,7 +644,9 @@ def test_webhook_body_of_exactly_1_mib_is_read(build):
     response = TestClient(build(ENV="development")).post(
         "/webhooks/razorpay", content=body, headers={"X-Razorpay-Signature": _sign(body)}
     )
-    assert response.status_code == 200
+    # Read in full and verified (not 413, not 401); it then reaches the database dependency.
+    assert response.status_code == 503
+    assert response.json()["code"] == "db_unavailable"
 
 
 def test_webhook_chunked_body_above_1_mib_is_413(build):

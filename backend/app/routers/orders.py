@@ -22,7 +22,7 @@ from app.core.db import get_db
 from app.core.errors import ApiError
 from app.core.pagination import Page, PageParams, member_page_params
 from app.models import BusinessSettings, Order, Profile
-from app.services import orders
+from app.services import orders, payments
 from app.services.notifications import NewOrderEvent, run_safely
 from app.services.profiles import Principal
 
@@ -77,6 +77,17 @@ class OrderOut(BaseModel):
     cancelled_at: datetime | None
     can_cancel: bool
     items: list[OrderItemOut]
+
+
+class PaymentSessionIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    return_url: str = Field(max_length=payments.MAX_RETURN_URL)
+
+
+class PaymentSessionOut(BaseModel):
+    path: str
+    expires_at: datetime
 
 
 class OrderSummaryOut(BaseModel):
@@ -171,3 +182,29 @@ def cancel_order(
 ) -> OrderOut:
     order = orders.cancel_order(db, principal.user_id, order_id, member_id=principal.user_id)
     return OrderOut(**orders.order_out(db, order))
+
+
+@router.post("/{order_id}/payment-session", response_model=PaymentSessionOut, status_code=201)
+def create_payment_session(
+    order_id: UUID,
+    body: PaymentSessionIn,
+    request: Request,
+    response: Response,
+    principal: Principal = Depends(require_member),
+    db: Session = Depends(get_db),
+) -> PaymentSessionOut:
+    """Open the payment page for the caller's own online order (PAY-01).
+
+    ``path`` is relative: the app joins it to its own API base URL, the server never builds an
+    absolute URL from the Host header. The token inside is shown once and stored only as a hash.
+    """
+    token, expires_at = payments.start_payment_session(
+        db,
+        request.app.state.razorpay,
+        request.app.state.settings,
+        principal.user_id,
+        order_id,
+        body.return_url,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return PaymentSessionOut(path=f"/pay/{token}", expires_at=expires_at)
