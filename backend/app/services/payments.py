@@ -293,21 +293,13 @@ def start_payment_session(
         raise _busy() from None
 
 
-def _start_payment_session(
-    db: Session,
-    gateway: RazorpayGateway | None,
-    settings: Settings,
-    member_id: UUID,
-    order_id: UUID,
-    return_url: str,
-) -> tuple[str, datetime]:
-    if gateway is None or not settings.payments_configured:
-        raise ApiError(503, "Online payment is not available yet", "payments_not_configured")
-    return_url = check_return_url(return_url, settings)
-
+def _lock_payable_order(
+    db: Session, member_id: UUID, order_id: UUID
+) -> tuple[Order, Payment | None, datetime, datetime]:
+    """Lock the member's own order, check it can still be paid online and find its open Razorpay
+    payment. Returns ``(order, payment_or_None, due, now)``. The order row lock serialises two
+    taps on "pay now": once one has saved its Razorpay order, the other finds it."""
     _set_lock_timeout(db)
-    # The order row lock serialises two taps on "pay now": the second finds the first one's
-    # Razorpay order instead of creating another.
     order = db.execute(
         select(Order)
         .where(Order.id == order_id, Order.member_id == member_id)
@@ -334,29 +326,59 @@ def _start_payment_session(
         .order_by(Payment.created_at.desc(), Payment.id)
         .limit(1)
     ).scalar_one_or_none()
+    return order, payment, due, now
+
+
+def _start_payment_session(
+    db: Session,
+    gateway: RazorpayGateway | None,
+    settings: Settings,
+    member_id: UUID,
+    order_id: UUID,
+    return_url: str,
+) -> tuple[str, datetime]:
+    if gateway is None or not settings.payments_configured:
+        raise ApiError(503, "Online payment is not available yet", "payments_not_configured")
+    return_url = check_return_url(return_url, settings)
+
+    order, payment, due, now = _lock_payable_order(db, member_id, order_id)
     if payment is None:
+        # The Razorpay call can take seconds. It runs with NO lock and no transaction open (the
+        # first commit ends the read), so a slow gateway never blocks a cancel, a status change or
+        # a "mark paid" on this order (BE-WR-05). Only plain values are read before the commit.
+        amount_paise = to_paise(order.total)
+        order_no = order.order_no
+        db.commit()
         try:
             created = gateway.create_order(
-                amount_paise=to_paise(order.total),
+                amount_paise=amount_paise,
                 currency=CURRENCY,
-                receipt=order.order_no,
-                notes={"order_id": str(order.id)},
+                receipt=order_no,
+                notes={"order_id": str(order_id)},
             )
             razorpay_order_id = created["id"]
         except (RazorpayError, KeyError, TypeError):
-            # Nothing was written yet; the session is closed (and the lock freed) by the request.
+            # Nothing was written; no lock is held.
             raise ApiError(
                 502, "The payment service did not answer, try again", "payment_gateway_error"
             ) from None
-        payment = Payment(
-            order_id=order.id,
-            provider="razorpay",
-            razorpay_order_id=razorpay_order_id,
-            amount=order.total,
-            currency=CURRENCY,
-            status="created",
-        )
-        db.add(payment)
+
+        # Lock again and re-check everything: the order may have been paid, cancelled or expired
+        # meanwhile, and a second tap may have saved its own Razorpay order first (the first one
+        # saved wins; ours is left unused at Razorpay, where an unpaid order costs nothing).
+        order, payment, due, now = _lock_payable_order(db, member_id, order_id)
+        if payment is None:
+            if to_paise(order.total) != amount_paise:  # never: a placed order's total is fixed
+                raise ApiError(409, "This order can no longer be paid online", "not_payable")
+            payment = Payment(
+                order_id=order.id,
+                provider="razorpay",
+                razorpay_order_id=razorpay_order_id,
+                amount=order.total,
+                currency=CURRENCY,
+                status="created",
+            )
+            db.add(payment)
 
     token = secrets.token_urlsafe(32)
     expires_at = min(now + timedelta(minutes=settings.PAYMENT_SESSION_MINUTES), due)
@@ -731,35 +753,6 @@ def _refund_from_webhook(
         .execution_options(populate_existing=True)
     ).scalar_one()
 
-    payment.status = "refunded"
-    payment.refunded_at = now_utc()
-    # An order settled by another payment too stays paid: only this payment's money went back.
-    still_paid = db.scalar(
-        select(func.count())
-        .select_from(Payment)
-        .where(Payment.order_id == order.id, Payment.status == "paid", Payment.id != payment.id)
-    )
-    if not still_paid:
-        order.payment_status = "refunded"
-    audit.record(
-        db,
-        None,
-        "payment.refunded",
-        "payment",
-        str(order.id),
-        {"order_no": order.order_no, "refund_id": refund_id, "amount": amount_paise},
-    )
-    db.commit()
-    return "refunded"
-
-
-MarkFailedResult = Literal["failed", "already_failed", "ignored"]
-
-
-def _failure_text(reason: str | None) -> str:
-    """Razorpay's failure text as plain, one-line text of at most 300 characters (T-04-32)."""
-    cleaned = _SPACES_RE.sub(" ", _CONTROL_RE.sub(" ", reason or "")).strip()
-    return cleaned[:MAX_FAILURE_REASON].rstrip() or FAILURE_FALLBACK
     # Each distinct refund id is counted once, so a repeat delivery never double counts. The
     # payment is "refunded" only when the refunds add up to the whole amount (BE-WR-03); a refund
     # without a readable amount can never prove that.
@@ -790,6 +783,35 @@ def _failure_text(reason: str | None) -> str:
         db.commit()
         return "partial"
 
+    payment.status = "refunded"
+    payment.refunded_at = now_utc()
+    # An order settled by another payment too stays paid: only this payment's money went back.
+    still_paid = db.scalar(
+        select(func.count())
+        .select_from(Payment)
+        .where(Payment.order_id == order.id, Payment.status == "paid", Payment.id != payment.id)
+    )
+    if not still_paid:
+        order.payment_status = "refunded"
+    audit.record(
+        db,
+        None,
+        "payment.refunded",
+        "payment",
+        str(order.id),
+        {"order_no": order.order_no, "refund_id": refund_id, "amount": amount_paise},
+    )
+    db.commit()
+    return "refunded"
+
+
+MarkFailedResult = Literal["failed", "already_failed", "ignored"]
+
+
+def _failure_text(reason: str | None) -> str:
+    """Razorpay's failure text as plain, one-line text of at most 300 characters (T-04-32)."""
+    cleaned = _SPACES_RE.sub(" ", _CONTROL_RE.sub(" ", reason or "")).strip()
+    return cleaned[:MAX_FAILURE_REASON].rstrip() or FAILURE_FALLBACK
 
 
 def mark_failed(

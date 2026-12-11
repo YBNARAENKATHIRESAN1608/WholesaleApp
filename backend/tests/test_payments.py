@@ -18,6 +18,7 @@ from decimal import Decimal
 
 import pytest
 from sqlalchemy import func, select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from app.core.db import make_engine
@@ -38,7 +39,7 @@ from app.services import numbering, payments
 from app.services.catalogue import now_utc
 from app.services.invoices import format_invoice_no
 from tests import dbutil
-from tests.conftest import TEST_WEBHOOK_SECRET
+from tests.conftest import TEST_RAZORPAY_KEY_ID, TEST_RAZORPAY_KEY_SECRET, TEST_WEBHOOK_SECRET
 from tests.fakes import FakeRazorpay
 
 pytestmark = pytest.mark.db
@@ -896,3 +897,124 @@ def test_a_rolled_back_payment_leaves_no_gap_in_the_invoice_numbers(race_engine,
     assert invoices_of(race_engine, second) == [format_invoice_no("INV", 2061, 1)]
     assert invoices_of(race_engine, third) == [format_invoice_no("INV", 2061, 2)]
     assert format_invoice_no("INV", 2061, 1) == "INV/61-62/0001"
+
+
+# ---- the Razorpay call runs without the order lock (BE-WR-05) -----------------------------------
+
+
+def seed_unpaid_order(engine) -> tuple[uuid.UUID, uuid.UUID]:
+    """A committed placed online order with no payment yet: ``(order_id, member_id)``."""
+    razorpay_order_id = seed_payable_order(engine)
+    with Session(engine) as db:
+        payment = db.scalars(
+            select(Payment).where(Payment.razorpay_order_id == razorpay_order_id)
+        ).one()
+        ids = (payment.order_id, db.get(Order, payment.order_id).member_id)
+        db.delete(payment)
+        db.commit()
+    return ids
+
+
+class ProbingGateway(FakeRazorpay):
+    """A gateway that, while ``create_order`` runs, tries to lock the order row from another
+    connection (``NOWAIT``) and then runs ``during`` (a competing write on that connection)."""
+
+    def __init__(self, engine, order_id, during=None) -> None:
+        super().__init__()
+        self.engine = engine
+        self.order_id = order_id
+        self.during = during
+        self.lock_was_free: list[bool] = []
+
+    def create_order(self, **kwargs):
+        with Session(self.engine) as other:
+            try:
+                other.execute(
+                    select(Order.id).where(Order.id == self.order_id).with_for_update(nowait=True)
+                ).scalar_one()
+                self.lock_was_free.append(True)
+            except OperationalError:
+                self.lock_was_free.append(False)
+        if self.during is not None:
+            self.during()
+        return super().create_order(**kwargs)
+
+
+def start_session(engine, gateway, make_settings, member_id, order_id):
+    settings = make_settings(
+        RAZORPAY_KEY_ID=TEST_RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET=TEST_RAZORPAY_KEY_SECRET
+    )
+    with Session(engine) as db:
+        return payments.start_payment_session(
+            db, gateway, settings, member_id, order_id, RETURN_URL
+        )
+
+
+def test_the_order_is_not_locked_while_razorpay_is_called(race_engine, make_settings):
+    order_id, member_id = seed_unpaid_order(race_engine)
+    gateway = ProbingGateway(race_engine, order_id)
+
+    token, _ = start_session(race_engine, gateway, make_settings, member_id, order_id)
+
+    assert token
+    assert gateway.lock_was_free == [True]
+    with Session(race_engine) as db:
+        payment = db.scalars(select(Payment).where(Payment.order_id == order_id)).one()
+        assert payment.razorpay_order_id == "order_FAKE0001"
+        assert payment.status == "created"
+        assert db.scalars(select(PaymentSession).where(PaymentSession.order_id == order_id)).one()
+
+
+def test_a_tap_that_saved_its_razorpay_order_first_wins_the_race(race_engine, make_settings):
+    order_id, member_id = seed_unpaid_order(race_engine)
+
+    def other_tap_saves_first():
+        with Session(race_engine) as db:
+            db.add(
+                Payment(
+                    order_id=order_id,
+                    provider="razorpay",
+                    razorpay_order_id="order_OTHERTAP",
+                    amount=Decimal("105.00"),
+                    currency="INR",
+                    status="created",
+                )
+            )
+            db.commit()
+
+    gateway = ProbingGateway(race_engine, order_id, during=other_tap_saves_first)
+
+    start_session(race_engine, gateway, make_settings, member_id, order_id)
+
+    with Session(race_engine) as db:
+        payment = db.scalars(select(Payment).where(Payment.order_id == order_id)).one()
+        assert payment.razorpay_order_id == "order_OTHERTAP"  # ours was not saved twice
+        session = db.scalars(
+            select(PaymentSession).where(PaymentSession.order_id == order_id)
+        ).one()
+        assert session.razorpay_order_id == "order_OTHERTAP"
+
+
+def test_an_order_cancelled_during_the_razorpay_call_is_not_given_a_payment(
+    race_engine, make_settings
+):
+    order_id, member_id = seed_unpaid_order(race_engine)
+
+    def cancelled_meanwhile():
+        with Session(race_engine) as db:
+            order = db.get(Order, order_id)
+            order.status = "cancelled"
+            order.cancel_reason = "admin"
+            db.commit()  # works only because no lock is held across the Razorpay call
+
+    gateway = ProbingGateway(race_engine, order_id, during=cancelled_meanwhile)
+
+    with pytest.raises(ApiError) as caught:
+        start_session(race_engine, gateway, make_settings, member_id, order_id)
+
+    assert caught.value.code == "not_payable"
+    with Session(race_engine) as db:
+        assert db.scalars(select(Payment).where(Payment.order_id == order_id)).all() == []
+        assert db.scalars(
+            select(PaymentSession).where(PaymentSession.order_id == order_id)
+        ).all() == []
