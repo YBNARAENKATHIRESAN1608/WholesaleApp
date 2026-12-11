@@ -26,6 +26,8 @@ export function requestOut(overrides: Partial<AccountRequestOut> = {}): AccountR
     reject_reason: null,
     decided_by_username: null,
     possible_duplicates: [],
+    privacy_accepted_at: "2026-12-09T11:00:00Z",
+    privacy_notice_version: "2026-12-10",
     ...overrides,
   };
 }

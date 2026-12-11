@@ -43,6 +43,14 @@ function Card({ title, className, children }: { title: string; className: string
   );
 }
 
+const PRIVACY_NOT_RECORDED = "Not recorded. This request was sent before consent was saved.";
+
+/** The consent the retailer gave (D-20). An old request has none: say so, never a guessed date. */
+function privacyLine(request: AccountRequestOut): string {
+  if (!request.privacy_accepted_at || !request.privacy_notice_version) return PRIVACY_NOT_RECORDED;
+  return `Accepted on ${formatDateTime(request.privacy_accepted_at)} (version ${request.privacy_notice_version})`;
+}
+
 function RequestCard({ request }: { request: AccountRequestOut }) {
   const tel = telHref(request.phone);
   const rows: Array<[string, ReactNode, boolean]> = [
@@ -59,6 +67,7 @@ function RequestCard({ request }: { request: AccountRequestOut }) {
     ["Address", request.address, true],
     ["State", request.state, false],
     ["Requested", formatDateTime(request.requested_at), false],
+    ["Privacy notice", privacyLine(request), false],
   ];
   return (
     <Card title="Request" className="order-delivery">
