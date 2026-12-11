@@ -429,6 +429,7 @@ def test_counters_are_admin_only(db_client, member_headers, two_members):
 CSV_COLUMNS = [
     "order_no", "placed_at", "status", "payment_method", "payment_status", "business_name",
     "username", "item_count", "subtotal", "gst_total", "total", "delivery_address", "notes",
+    "Payment method", "Payment", "Invoice number",
 ]
 
 
