@@ -50,6 +50,8 @@ const COPY = {
   category: "Choose a category.",
   dates: "The end date is before the start date.",
   order: "Enter a whole number from 0 to 999.",
+  notShown:
+    "The banner and its picture are saved, but it is still switched off. Press Save banner again to show it in the app.",
 } as const;
 
 const schema = z
@@ -215,6 +217,13 @@ function BannerForm({ banner: existing, onReload }: BannerFormProps) {
   const target = useRef<{ id: string; version: string } | null>(
     existing ? { id: existing.id, version: existing.updated_at } : null,
   );
+  /**
+   * A new banner is created switched off and only switched on after its picture is saved, so a failed
+   * upload never leaves a live banner with no picture. True while this page owes that switch-on.
+   */
+  const awaitingSwitchOn = useRef(false);
+  /** The chosen picture is on the server already (a retry after the switch-on failed must not send it again). */
+  const pictureSent = useRef(false);
 
   const categories = useQuery({ queryKey: categoriesKey, queryFn: listCategories });
 
@@ -295,6 +304,7 @@ function BannerForm({ banner: existing, onReload }: BannerFormProps) {
     setProblems(chosen.refused);
     const next = chosen.accepted[0];
     if (next) {
+      pictureSent.current = false;
       setFile(next);
       setImageError(null);
     }
@@ -311,31 +321,59 @@ function BannerForm({ banner: existing, onReload }: BannerFormProps) {
     let result: BannerAdminOut | null = null;
     try {
       if (target.current === null) {
-        result = await createBanner(fieldsFrom(values));
+        // Created switched off: it goes live only after the picture is saved (below).
+        awaitingSwitchOn.current = values.is_active;
+        result = await createBanner({ ...fieldsFrom(values), is_active: false });
         target.current = { id: result.id, version: result.updated_at };
         reset(values);
       } else if (Object.keys(dirtyFields).length > 0) {
         result = await updateBanner(target.current.id, {
           ...fieldsFrom(values),
+          // Still waiting for the picture: stay off, whatever the switch says.
+          ...(awaitingSwitchOn.current ? { is_active: false } : {}),
           expected_updated_at: target.current.version,
         });
         target.current = { id: result.id, version: result.updated_at };
         reset(values);
       }
     } catch (error) {
+      if (target.current === null) awaitingSwitchOn.current = false; // nothing was created
       showFailure(error);
       return;
     }
     const id = target.current.id;
-    if (file) {
+    if (file && !pictureSent.current) {
       try {
         result = await uploadBannerImage(id, file);
       } catch (error) {
         void queryClient.invalidateQueries({ queryKey: promotionKeys.banners });
-        setProblems([uploadMessage(error, file.name)]);
+        const messages = [uploadMessage(error, file.name)];
+        if (awaitingSwitchOn.current) {
+          messages.push("The banner is saved but switched off. Add the picture and save again to show it.");
+        }
+        setProblems(messages);
         return;
       }
+      pictureSent.current = true;
+      target.current = { id: result.id, version: result.updated_at };
       setHasSavedImage(true);
+    }
+    if (awaitingSwitchOn.current) {
+      if (values.is_active) {
+        try {
+          result = await updateBanner(id, { is_active: true, expected_updated_at: target.current.version });
+        } catch (error) {
+          void queryClient.invalidateQueries({ queryKey: promotionKeys.banners });
+          if (error instanceof ApiError && error.status === 409 && error.code === "changed_elsewhere") {
+            showFailure(error);
+          } else {
+            setFormError(COPY.notShown);
+          }
+          return;
+        }
+        target.current = { id: result.id, version: result.updated_at };
+      }
+      awaitingSwitchOn.current = false;
     }
     if (result) queryClient.setQueryData(promotionKeys.banner(id), result);
     void queryClient.invalidateQueries({ queryKey: promotionKeys.banners });

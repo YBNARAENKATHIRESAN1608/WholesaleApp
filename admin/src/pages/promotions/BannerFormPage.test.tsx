@@ -116,7 +116,9 @@ function serve(extra: Handlers = {}, results: ProductAdminOut[] = RESULTS): Serv
         jsonResponse(201, banner({ id: "b9", title: (request.body as { title: string }).title })),
       ),
     "PUT /admin/promotions/banners/b9/image": (request: MockRequest) =>
-      record(request, banner({ id: "b9", title: "x" })),
+      record(request, banner({ id: "b9", title: "x", updated_at: "2026-12-09T10:05:00Z" })),
+    "PATCH /admin/promotions/banners/b9": (request: MockRequest) =>
+      record(request, banner({ id: "b9", title: "x", updated_at: "2026-12-09T10:06:00Z" })),
     ...extra,
   });
   return { fetchMock, writes, searches };
@@ -394,6 +396,119 @@ describe("Banner form: links, dates and validation", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/promotions"));
     expect(posts(server)).toHaveLength(1);
     expect(server.writes.filter((write) => write.method === "PUT")).toHaveLength(2);
+  });
+});
+
+describe("Banner form: a new banner goes live only with its picture (FE-WR-05)", () => {
+  const writesOf = (server: Server, method: string) => server.writes.filter((write) => write.method === method);
+
+  async function fillAndSave(user: ReturnType<typeof userEvent.setup>) {
+    await user.upload(screen.getByLabelText("Add photo"), png());
+    await user.type(screen.getByLabelText(/^Title/), "Tea sale");
+    await user.click(screen.getByRole("button", { name: "Save banner" }));
+  }
+
+  it("creates it switched off, uploads the picture, then switches it on with the version the upload returned", async () => {
+    const server = serve();
+    const user = userEvent.setup();
+    const { router } = await openNew();
+    await fillAndSave(user);
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/promotions"));
+    expect(server.writes.map((write) => write.method)).toEqual(["POST", "PUT", "PATCH"]);
+    expect(server.writes[0].body).toMatchObject({ title: "Tea sale", is_active: false });
+    expect(server.writes[2].body).toEqual({ is_active: true, expected_updated_at: "2026-12-09T10:05:00Z" });
+  });
+
+  it("leaves it off, with no switch-on call, when the owner chose to keep it hidden", async () => {
+    const server = serve();
+    const user = userEvent.setup();
+    const { router } = await openNew();
+    await user.click(screen.getByRole("switch", { name: "Show this banner" }));
+    await fillAndSave(user);
+
+    await waitFor(() => expect(router.state.location.pathname).toBe("/promotions"));
+    expect(server.writes.map((write) => write.method)).toEqual(["POST", "PUT"]);
+    expect(server.writes[0].body).toMatchObject({ is_active: false });
+  });
+
+  it("keeps it off and says so when the picture upload fails, then switches it on after a good retry", async () => {
+    let attempt = 0;
+    const server = serve({
+      "PUT /admin/promotions/banners/b9/image": (request: MockRequest) => {
+        server.writes.push(request);
+        attempt += 1;
+        return attempt === 1
+          ? jsonResponse(413, { detail: "big", code: "image_too_large" })
+          : banner({ id: "b9", title: "x", updated_at: "2026-12-09T10:05:00Z" });
+      },
+    });
+    const user = userEvent.setup();
+    const { router } = await openNew();
+    await fillAndSave(user);
+
+    expect(await screen.findByText("diwali.png is larger than 8 MB. Choose a smaller photo.")).toBeInTheDocument();
+    expect(
+      screen.getByText("The banner is saved but switched off. Add the picture and save again to show it."),
+    ).toBeInTheDocument();
+    expect(server.writes.map((write) => write.method)).toEqual(["POST", "PUT"]);
+    expect(server.writes[0].body).toMatchObject({ is_active: false });
+    expect(router.state.location.pathname).toBe("/promotions/banners/new");
+
+    await user.click(screen.getByRole("button", { name: "Save banner" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/promotions"));
+    expect(server.writes.map((write) => write.method)).toEqual(["POST", "PUT", "PUT", "PATCH"]);
+    expect(server.writes[3].body).toMatchObject({ is_active: true });
+  });
+
+  it("does not switch it on while the picture is still missing, even if other fields are edited on a retry", async () => {
+    let attempt = 0;
+    const server = serve({
+      "PUT /admin/promotions/banners/b9/image": (request: MockRequest) => {
+        server.writes.push(request);
+        attempt += 1;
+        return attempt === 1 ? jsonResponse(415, { detail: "no", code: "unsupported_media_type" }) : banner({ id: "b9", title: "x" });
+      },
+    });
+    const user = userEvent.setup();
+    await openNew();
+    await fillAndSave(user);
+    await screen.findByText("diwali.png is not a JPEG, PNG or WebP photo.");
+
+    await user.type(screen.getByLabelText("Subtitle"), "Fresh");
+    await user.click(screen.getByRole("button", { name: "Save banner" }));
+    await waitFor(() => expect(writesOf(server, "PUT")).toHaveLength(2));
+
+    const patches = writesOf(server, "PATCH");
+    expect(patches).toHaveLength(2);
+    // The edit made before the picture was in is still sent with is_active false.
+    expect(patches[0].body).toMatchObject({ subtitle: "Fresh", is_active: false });
+    expect(patches[1].body).toMatchObject({ is_active: true });
+  });
+
+  it("tells the owner it is still off when the switch-on call fails, and does not send the picture again on retry", async () => {
+    let patches = 0;
+    const server = serve({
+      "PATCH /admin/promotions/banners/b9": (request: MockRequest) => {
+        server.writes.push(request);
+        patches += 1;
+        return patches === 1
+          ? jsonResponse(500, { detail: "boom", code: "server_error" })
+          : banner({ id: "b9", title: "x", updated_at: "2026-12-09T10:06:00Z" });
+      },
+    });
+    const user = userEvent.setup();
+    const { router } = await openNew();
+    await fillAndSave(user);
+
+    expect(
+      await screen.findByText(/The banner and its picture are saved, but it is still switched off/),
+    ).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/promotions/banners/new");
+
+    await user.click(screen.getByRole("button", { name: "Save banner" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/promotions"));
+    expect(server.writes.map((write) => write.method)).toEqual(["POST", "PUT", "PATCH", "PATCH"]);
   });
 });
 
