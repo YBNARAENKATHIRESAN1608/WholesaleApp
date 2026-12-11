@@ -77,6 +77,21 @@ export function formatDateTime(iso: string): string {
   return `${p.day} ${MONTHS[p.month]} ${p.year}, ${hour12}:${String(p.minute).padStart(2, "0")} ${period}`;
 }
 
+/**
+ * The payment deadline as a clock time in India: "4:40 pm" when it falls on today's India date,
+ * "10 Dec, 4:40 pm" on any other day. `now` is only for tests. An invalid date gives "—".
+ */
+export function formatDeadline(iso: string, now: Date = new Date()): string {
+  const p = indiaParts(iso);
+  if (!p) return "—";
+  const today = indiaParts(now.toISOString());
+  const period = p.hour >= 12 ? "pm" : "am";
+  const hour12 = p.hour % 12 === 0 ? 12 : p.hour % 12;
+  const clock = `${hour12}:${String(p.minute).padStart(2, "0")} ${period}`;
+  const sameDay = today !== null && today.day === p.day && today.month === p.month && today.year === p.year;
+  return sameDay ? clock : `${p.day} ${MONTHS[p.month]}, ${clock}`;
+}
+
 /** plural(1, "item") is "1 item", plural(3, "item") is "3 items", plural(3, "sub-category", "sub-categories") is "3 sub-categories". */
 export function plural(n: number, one: string, many: string = `${one}s`): string {
   return `${formatQty(n)} ${n === 1 ? one : many}`;

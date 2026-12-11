@@ -140,6 +140,15 @@ const ORDER = {
   status: "placed",
   payment_method: "online",
   payment_status: "pending",
+  payment_state: "pending",
+  // A fixed far-future deadline: 11:10 UTC is 4:40 pm in India, shown as "10 Jan, 4:40 pm".
+  payment_due_at: "2099-01-10T11:10:00+00:00",
+  can_pay: true,
+  paid_at: null,
+  refunded_at: null,
+  cancel_reason: null,
+  needs_review: false,
+  invoice: null,
   subtotal: "4680.00",
   gst_total: "234.00",
   total: "4914.00",
@@ -294,15 +303,18 @@ describe("tracer: cart, checkout, payment placeholder, confirmation", () => {
     expect(post?.body).toEqual({ delivery_address: "12 Market Road, Chennai 600001", notes: null });
   });
 
-  it("Payment shows the order number, the total, the pending chip and the placeholder sentence", async () => {
+  it("Payment shows the order number, the total, the pending chip, the deadline and the Pay button", async () => {
     mockParams = { orderId: ORDER.id };
     renderWithApp(<PaymentScreen />);
     expect(await screen.findByText("Order ORD/26-27/00001")).toBeTruthy();
     expect(screen.getByText("₹4,914.00")).toBeTruthy();
     expect(screen.getByText("Payment pending")).toBeTruthy();
-    expect(screen.getByText("Online payment will be enabled soon. Your order is saved and the shop can see it.")).toBeTruthy();
-    fireEvent.press(screen.getByRole("button", { name: "See order confirmation" }));
-    expect(mockRouter.replace).toHaveBeenCalledWith(`/confirmation/${ORDER.id}`);
+    expect(
+      screen.getByText("Pay before 10 Jan, 4:40 pm. After that the order is cancelled and the items go back on the shelf."),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Pay ₹4,914.00 now" })).toBeTruthy();
+    fireEvent.press(screen.getByRole("button", { name: "Go to my orders" }));
+    expect(mockRouter.replace).toHaveBeenCalledWith("/orders");
   });
 
   it("Confirmation says Order placed and offers View order and Continue shopping", async () => {
