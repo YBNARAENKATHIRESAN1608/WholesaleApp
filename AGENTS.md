@@ -125,7 +125,7 @@ Full list: `.planning/phases/*/NN-CONTEXT.md` (decisions sections). Highlights:
 
 **Phase 4 so far:** decisions written (`04-CONTEXT.md`), screen design approved (`04-UI-SPEC.md`),
 code patterns mapped (`04-PATTERNS.md`), **21 build plans written** (`04-01-PLAN.md` … `04-21-PLAN.md`,
-8 waves; wave 1 = 04-01 tracer + migration 0005). **Plan check passed** (2 rounds; decision coverage 20/20). **In progress:** building wave 1 (04-01).
+8 waves; wave 1 = 04-01 tracer + migration 0005). **Plan check passed** (2 rounds; decision coverage 20/20). **Done:** wave 1 (04-01 tracer: signed webhook pays an order + gap-free invoice number; migration 0005 written and tested on test schemas, not yet live). **In progress:** wave 2 (04-02 packages + live migration, then 04-03 checkout page).
 **Next:** fix any plan-check findings → build wave by wave (`/gsd-execute-phase 4`) → review → verify →
 owner phone test → merge. Migration 0005 (all Phase 4 schema, incl. the invoice-prefix CHECK) is applied
 live in plan 04-02 with check_supabase before/after.
