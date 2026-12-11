@@ -262,3 +262,29 @@
   padding: 0 var(--space-sm);
   color: var(--muted);
 }
+
+/* ---------- Featured products (tab and dialog) ---------- */
+
+.featured-note {
+  margin: 0;
+}
+
+.featured-dialog {
+  width: 480px;
+}
+
+.featured-body {
+  display: grid;
+  gap: var(--space-md);
+  align-content: start;
+}
+
+/* One column in a 480 wide dialog: the two cards stack. */
+.radio-cards.featured-kinds {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* "Remove from featured" sits on the left of the footer, apart from the two save buttons. */
+.featured-remove {
+  margin-right: auto;
+}

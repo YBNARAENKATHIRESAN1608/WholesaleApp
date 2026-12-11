@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { apiFetch, apiJson } from "../../lib/api";
+import { ApiError, apiFetch, apiJson } from "../../lib/api";
 import type { Page } from "../members/api";
 
 /*
@@ -182,6 +182,29 @@ export function putBannerInLists(client: QueryClient, saved: BannerAdminOut): vo
   client.setQueriesData<Page<BannerAdminOut>>({ queryKey: promotionKeys.banners }, (old) =>
     old ? { ...old, items: old.items.map((row) => (row.id === saved.id ? saved : row)) } : old,
   );
+}
+
+/** Show a saved featured entry in every cached list at once, so a switch does not wait for a refetch. */
+export function putFeaturedInLists(client: QueryClient, saved: FeaturedAdminOut): void {
+  client.setQueriesData<Page<FeaturedAdminOut>>({ queryKey: promotionKeys.featured }, (old) =>
+    old ? { ...old, items: old.items.map((row) => (row.id === saved.id ? saved : row)) } : old,
+  );
+}
+
+/**
+ * The 409 `overlap` answer to a second product of the day in the same dates. The server names the
+ * other product in `product_name`; null when the error is anything else.
+ */
+export function overlapProductName(error: unknown): string | null {
+  if (!(error instanceof ApiError) || error.status !== 409 || error.code !== "overlap") return null;
+  const body = error.body as { product_name?: unknown; extra?: { product_name?: unknown } } | null | undefined;
+  const name = body?.product_name ?? body?.extra?.product_name;
+  return typeof name === "string" && name.trim() !== "" ? name : "another product";
+}
+
+/** The Callout text for an overlap refusal (UI-SPEC copywriting). */
+export function overlapMessage(product: string): string {
+  return `Another product of the day is already set for these dates (${product}). Change the dates or switch that one off.`;
 }
 
 // ---------- Dates ----------
