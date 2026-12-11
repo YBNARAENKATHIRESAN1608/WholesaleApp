@@ -32,6 +32,8 @@ _KEYED_VALUE = re.compile(
     ("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s,;&}}\]]+)   # quoted or bare value
     """
 )
+# The payment page's session token is the path segment after /pay/ (access lines, error traces).
+_PAY_TOKEN = re.compile(r"(/pay/)[A-Za-z0-9_-]{8,}")
 _SB_KEY = re.compile(r"\bsb_(?:secret|publishable)_[A-Za-z0-9_-]+")
 _DB_URL = re.compile(r"(?i)\b(postgres(?:ql)?(?:\+\w+)?://[^:/@\s]*:)(\S*)@")
 
@@ -42,7 +44,8 @@ def redact(text: str) -> str:
     text = _BEARER.sub(r"\1 [REDACTED]", text)
     text = _KEYED_VALUE.sub(r"\1[REDACTED]", text)
     text = _SB_KEY.sub("[REDACTED]", text)
-    return _DB_URL.sub(r"\1[REDACTED]@", text)
+    text = _DB_URL.sub(r"\1[REDACTED]@", text)
+    return _PAY_TOKEN.sub(r"\1[REDACTED]", text)
 
 
 class RedactingFormatter(logging.Formatter):
