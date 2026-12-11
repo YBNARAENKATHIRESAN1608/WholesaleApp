@@ -215,6 +215,7 @@ describe("Request an account: the tracer", () => {
         "phone",
         "pincode",
         "privacy_accepted",
+        "privacy_notice_version",
         "state_code",
         "username",
         "website",
@@ -230,6 +231,7 @@ describe("Request an account: the tracer", () => {
       address_line2: null,
       pincode: "600017",
       privacy_accepted: true,
+      privacy_notice_version: "2026-12-10",
       username: "newshop",
       password: PASSWORD,
       website: "",
@@ -621,6 +623,26 @@ describe("Request status", () => {
     expect(screen.getByRole("button", { name: "State, required" }).props.accessibilityValue.text).toBe("Tamil Nadu");
     expect(screen.getByLabelText(FIELDS.password).props.value).toBe("");
     expect(screen.getByLabelText(FIELDS.confirm).props.value).toBe("");
+  });
+
+  it("after Apply again the box is ticked by hand and the privacy notice version is sent with it (D-20)", async () => {
+    await saveRequest();
+    mockParams = { prefill: "1" };
+    mockFetch.mockImplementation(() => reply(201, { status: "pending", token: TOKEN }));
+    renderWithToasts(<RequestAccountScreen />);
+    await waitFor(() => expect(screen.getByLabelText(FIELDS.business_name).props.value).toBe("Sri Lakshmi Stores"));
+    expect(screen.getByRole("checkbox", { name: PRIVACY_BOX }).props.accessibilityState.checked).toBe(false);
+
+    // Sending with the box still blank sends nothing.
+    fireEvent.changeText(screen.getByLabelText(FIELDS.password), PASSWORD);
+    fireEvent.changeText(screen.getByLabelText(FIELDS.confirm), PASSWORD);
+    await send();
+    expect(postCalls()).toHaveLength(0);
+
+    fireEvent.press(screen.getByRole("checkbox", { name: PRIVACY_BOX }));
+    await send();
+    expect(postCalls()).toHaveLength(1);
+    expect(sentBody()).toMatchObject({ privacy_accepted: true, privacy_notice_version: "2026-12-10" });
   });
 
   it("without Apply again the form starts empty", async () => {
