@@ -24,7 +24,7 @@ from app.core.errors import ApiError
 from app.core.pagination import Page, PageParams, like_escape, paginate, parse_sort
 from app.models import Cart, CartItem, Invoice, Order, OrderItem, Product, Profile, StockMovement
 from app.models.profile import AccountRequest
-from app.services import audit, cart, catalogue, money, numbering, order_states
+from app.services import audit, cart, catalogue, invoices, money, numbering, order_states
 from app.services.catalogue import now_utc
 from app.services.profiles import Principal
 
@@ -74,11 +74,13 @@ def place_order(
     delivery_address: str | None,
     notes: str | None,
     idempotency_key: str | None,
+    payment_method: str = "online",
 ) -> tuple[Order, bool]:
     """Turn the member's cart into an order. Returns ``(order, created)``.
 
     ``created`` is False when ``idempotency_key`` already placed an order for this member: that
-    order is returned unchanged (a retry after a lost response).
+    order is returned unchanged (a retry after a lost response), whatever method the retry names.
+    ``payment_method`` "credit" needs ``profile.credit_allowed`` (403 ``credit_not_allowed``).
     """
     try:
         return _place_order(
@@ -87,6 +89,7 @@ def place_order(
             delivery_address=delivery_address,
             notes=notes,
             idempotency_key=idempotency_key,
+            payment_method=payment_method,
         )
     except OperationalError as exc:
         if not _is_lock_timeout(exc):
@@ -102,6 +105,7 @@ def _place_order(
     delivery_address: str | None,
     notes: str | None,
     idempotency_key: str | None,
+    payment_method: str,
 ) -> tuple[Order, bool]:
     member_id = principal.user_id
     _set_lock_timeout(db)
@@ -134,7 +138,13 @@ def _place_order(
     if not lines:
         raise ApiError(409, "Your cart is empty", "cart_empty")
 
-    profile = db.get(Profile, member_id)
+    # Re-read under this transaction so a credit switch an admin just committed is seen. The
+    # check comes before any stock is locked or moved (T-04-60).
+    profile = db.get(Profile, member_id, populate_existing=True)
+    if payment_method == "credit" and not (profile is not None and profile.credit_allowed):
+        raise ApiError(
+            403, "Pay later on credit is not available for your account", "credit_not_allowed"
+        )
     profile_address = (profile.address if profile else None) or ""
     address = (delivery_address or "").strip() or profile_address.strip()
     if not address:
@@ -180,7 +190,7 @@ def _place_order(
         order_no=numbering.format_order_no(start_year, seq),
         member_id=member_id,
         status="placed",
-        payment_method="online",
+        payment_method=payment_method,
         payment_status="pending",
         subtotal=sum((a[0] for a in amounts.values()), zero),
         gst_total=sum((a[1] for a in amounts.values()), zero),
@@ -235,7 +245,12 @@ def _place_order(
         "order.place",
         "order",
         str(order.id),
-        {"order_no": order.order_no, "total": order.total, "items": len(quantities)},
+        {
+            "order_no": order.order_no,
+            "total": order.total,
+            "items": len(quantities),
+            "payment_method": payment_method,
+        },
     )
     db.commit()
     db.refresh(order)
@@ -501,6 +516,9 @@ def _transition_order(db: Session, actor_id: UUID, order_id: UUID, target: str) 
         str(order.id),
         {"order_no": order.order_no, "from": previous, "to": target},
     )
+    if target == "confirmed" and order.payment_method == "credit":
+        # A credit order is invoiced when the owner confirms it, in the same commit (D-10).
+        invoices.issue_for_order(db, order, actor_id)
     db.commit()
     db.refresh(order)
     return order

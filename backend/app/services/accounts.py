@@ -426,6 +426,29 @@ def activate_account(
     return target, previous_updated_at
 
 
+def set_credit_allowed(db: Session, actor: Principal, member_id: UUID, allowed: bool) -> Profile:
+    """Switch "pay later on credit" on or off for one member (PAY-04, D-07).
+
+    Off by default. Only a member profile can have it (an admin or staff account gets 409
+    ``not_a_member``). The row is locked, the change and its audit row are one commit, and a
+    request that leaves the value as it is writes nothing. Orders already placed on credit are
+    never touched.
+    """
+    target = _lock_target(db, member_id)
+    if target.role != "member":
+        raise ApiError(409, "Only member accounts can have credit", "not_a_member")
+    if target.credit_allowed != allowed:
+        target.credit_allowed = allowed
+        audit.record(
+            db, actor.user_id, "member.credit_on" if allowed else "member.credit_off",
+            "profile", str(target.id),
+            {"username": target.username, "business_name": target.business_name},
+        )
+    db.commit()
+    db.refresh(target)
+    return target
+
+
 def update_account(db: Session, actor: Principal, member_id: UUID, data: Any) -> Profile:
     """Edit details or role. The username is immutable: it is the sign-in e-mail."""
     fields = set(data.model_fields_set) - {"expected_updated_at"}

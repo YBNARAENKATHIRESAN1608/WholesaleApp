@@ -14,7 +14,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -23,7 +23,7 @@ from app.core.db import get_db
 from app.core.pagination import Page, PageParams, page_params
 from app.models import DeviceToken
 from app.routers.orders import OrderOut
-from app.services import orders, orders_csv
+from app.services import orders, orders_csv, payments
 from app.services.notifications import StatusEvent, run_safely
 from app.services.payments import PaymentState
 from app.services.profiles import Principal
@@ -31,6 +31,8 @@ from app.services.profiles import Principal
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/admin", tags=["admin"])
+
+MAX_NOTE = 200
 
 OrderStatus = Literal["placed", "confirmed", "packed", "dispatched", "delivered", "cancelled"]
 # The list and the export also accept "pending": placed or confirmed, still waiting for the owner.
@@ -46,6 +48,22 @@ class StatusIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     status: OrderStatus
+
+
+class MarkPaymentIn(BaseModel):
+    """An owner's record of money: a note for the books and the payment state the admin saw."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    note: str | None = Field(default=None, max_length=MAX_NOTE)
+    expected_payment_state: PaymentState
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def _strip_note(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
 
 
 class OrderMemberOut(BaseModel):
@@ -197,3 +215,21 @@ def set_order_status(
     except Exception as exc:  # noqa: BLE001 - the status change is already saved
         logger.warning("status push not queued: %s", type(exc).__name__)
     return out
+
+
+@router.post("/orders/{order_id}/mark-paid", response_model=AdminOrderOut)
+def mark_order_paid(
+    order_id: UUID,
+    body: MarkPaymentIn,
+    principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> AdminOrderOut:
+    """Record a payment taken outside Razorpay (credit settled, cash, bank transfer)."""
+    order = payments.mark_paid_offline(
+        db,
+        principal.user_id,
+        order_id,
+        note=body.note,
+        expected_state=body.expected_payment_state,
+    )
+    return AdminOrderOut(**orders.admin_order_out(db, order))

@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Header, Request, Response
@@ -41,6 +42,8 @@ class PlaceOrderIn(BaseModel):
 
     delivery_address: str | None = Field(default=None, max_length=MAX_TEXT)
     notes: str | None = Field(default=None, max_length=MAX_TEXT)
+    # "credit" needs the owner's permission for this member; the server checks it (D-07).
+    payment_method: Literal["online", "credit"] = "online"
 
 
 class OrderItemOut(BaseModel):
@@ -166,6 +169,7 @@ def place_order(
         delivery_address=body.delivery_address,
         notes=body.notes,
         idempotency_key=idempotency_key,
+        payment_method=body.payment_method,
     )
     out = OrderOut(**orders.order_out(db, order))
     if created:

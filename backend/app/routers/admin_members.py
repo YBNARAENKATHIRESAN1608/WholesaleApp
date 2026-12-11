@@ -145,6 +145,12 @@ class MemberUpdateIn(_AccountFields):
         return accounts.normalise_gstin(value, info.data.get("state_code"), check_digit=False)
 
 
+class CreditIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    credit_allowed: bool
+
+
 class MemberCreatedOut(BaseModel):
     member: MemberOut
     temporary_password: str
@@ -235,6 +241,18 @@ def update_member(
     db: Session = Depends(get_db),
 ) -> MemberOut:
     return MemberOut.model_validate(accounts.update_account(db, principal, member_id, body))
+
+
+@router.patch("/{member_id}/credit", response_model=MemberOut)
+def set_member_credit(
+    member_id: UUID,
+    body: CreditIn,
+    principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> MemberOut:
+    return MemberOut.model_validate(
+        accounts.set_credit_allowed(db, principal, member_id, body.credit_allowed)
+    )
 
 
 @router.post("/{member_id}/deactivate", response_model=MemberChangedOut)

@@ -441,6 +441,119 @@ def _mark_paid(
     return "paid"
 
 
+# ---- the owner's records: paid at the shop, refunded (PAY-03, PAY-04, D-05, D-07) ----------------
+
+def _payment_changed() -> ApiError:
+    return ApiError(
+        409,
+        "This payment was changed by someone else. Reload to see the latest.",
+        "payment_changed",
+    )
+
+
+def _not_allowed() -> ApiError:
+    return ApiError(
+        409, "That payment action is not available for this order", "payment_action_not_allowed"
+    )
+
+
+def _lock_order_payments(db: Session, order_id: UUID) -> tuple[Order, list[Payment]]:
+    """The order's payment rows, then the order row, both ``FOR UPDATE``.
+
+    The same order every proof path uses (payment row first, then the order), so a webhook and an
+    admin click on the same order cannot deadlock. Fresh rows, whatever the session already held.
+    """
+    _set_lock_timeout(db)
+    rows = list(
+        db.scalars(
+            select(Payment)
+            .where(Payment.order_id == order_id)
+            .order_by(Payment.id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    )
+    order = db.execute(
+        select(Order)
+        .where(Order.id == order_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    ).scalar_one_or_none()
+    if order is None:
+        raise ApiError(404, "Not found", "not_found")
+    return order, rows
+
+
+def mark_paid_offline(
+    db: Session,
+    actor_id: UUID,
+    order_id: UUID,
+    *,
+    note: str | None,
+    expected_state: PaymentState,
+) -> Order:
+    """Record that the member paid the owner outside Razorpay (cash, transfer, UPI).
+
+    Allowed for a credit order that is unpaid, and for an online order that is unpaid but that the
+    admin already moved past Placed. An online order still Placed stays payable by the member, so
+    a hand-made "paid" there could end in a double payment (T-04-63). ``expected_state`` is what the
+    admin saw: any other current state is a stale screen (409 ``payment_changed``, T-04-61).
+    """
+    try:
+        return _mark_paid_offline(db, actor_id, order_id, note=note, expected_state=expected_state)
+    except OperationalError as exc:
+        if not _is_lock_timeout(exc):
+            raise
+        db.rollback()
+        raise _busy() from None
+
+
+def _mark_paid_offline(
+    db: Session,
+    actor_id: UUID,
+    order_id: UUID,
+    *,
+    note: str | None,
+    expected_state: PaymentState,
+) -> Order:
+    order, rows = _lock_order_payments(db, order_id)
+    state = payment_state(order, any(row.status == "paid" for row in rows))
+    # A refusal writes nothing; the request's session is closed (locks freed) by get_db.
+    if state != expected_state:
+        raise _payment_changed()
+    settleable = state == "credit_unpaid" or (
+        state in ("pending", "failed") and order.status != "placed"
+    )
+    if not settleable:
+        raise _not_allowed()
+
+    paid_at = now_utc()
+    db.add(
+        Payment(
+            order_id=order.id,
+            provider="offline",
+            amount=order.total,
+            currency=CURRENCY,
+            status="paid",
+            paid_at=paid_at,
+            note=note,
+        )
+    )
+    order.payment_status = "paid"
+    invoices.issue_for_order(db, order, actor_id, now=paid_at)
+    audit.record(
+        db,
+        actor_id,
+        "payment.mark_paid",
+        "payment",
+        str(order.id),
+        {"order_no": order.order_no, "amount": order.total, "note": note},
+    )
+    db.commit()
+    db.refresh(order)
+    return order
+
+
 MarkFailedResult = Literal["failed", "already_failed", "ignored"]
 
 
@@ -719,7 +832,8 @@ def apply_webhook_event(db: Session, event: dict) -> str:
 
     Handled: ``payment.captured`` and ``order.paid`` (both end in ``mark_paid``, so a duplicate
     delivery or the same payment arriving as both events changes nothing the second time) and
-    ``payment.failed`` (``mark_failed``). Anything else, or a payload that is missing a field, is
+    ``payment.failed`` (``mark_failed``), and ``refund.processed`` (``refund_from_webhook``: a
+    refund is recorded, never sent). Anything else, or a payload that is missing a field, is
     ``ignored``.
     """
     if not isinstance(event, dict):
