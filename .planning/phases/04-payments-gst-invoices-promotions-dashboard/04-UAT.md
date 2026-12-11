@@ -1,0 +1,52 @@
+---
+status: testing
+phase: 04-payments-gst-invoices-promotions-dashboard
+source: [04-VERIFICATION.md]
+started: 2026-12-11T16:24:35Z
+updated: 2026-12-11T16:24:35Z
+---
+
+## Current Test
+
+number: 1
+name: Real Razorpay test-mode payment on a phone
+expected: |
+  Card, UPI and a failed card all end in the right state; closing the checkout without paying leaves the order payable
+awaiting: user response
+
+## Tests
+
+### 1. Real Razorpay test-mode payment on a phone (card, UPI, closing the checkout, failed card)
+expected: Paid orders show Paid with an invoice; a closed checkout or failed card leaves the order payable; no double charge
+result: [pending]
+
+### 2. Invoice PDF visual and print check (rupee sign, layout, intra-state and inter-state)
+expected: Correct GST tax invoice, readable in black and white
+result: [pending]
+
+### 3. Admin screens in a real browser at 375, 1024 and 1280 px
+expected: Dashboard, Orders, Promotions, Audit log, Members credit switch and Requests consent row lay out without clipping
+result: [pending]
+
+### 4. App Home banners, product of the day and featured products
+expected: Look matches prototype v5; tapping a banner or card opens the right screen
+result: [pending]
+
+### 5. Owner sanity check of the review-fix money logic (duplicate payment, partial refund)
+expected: A second payment or a partial refund is flagged under Payments to review and never closes the order by itself
+result: [pending]
+
+### 6. Approval of the duplicate-payment and late-payment wording
+expected: Owner agrees with the admin messages
+result: [pending]
+
+## Summary
+
+total: 6
+passed: 0
+issues: 0
+pending: 6
+skipped: 0
+blocked: 0
+
+## Gaps
