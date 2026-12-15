@@ -16,3 +16,6 @@ pytest
 ruff
 # Phase 2: pillow 13.0.0 approved by the owner on 2026-12-09 (see .planning/phases/02-catalogue-stock-admin-panel/02-APPROVALS.md).
 pillow
+# Phase 4: reportlab 5.1.2 (invoice PDFs) and pypdf 7.2.0 (tests only) approved under the autonomy rules (see .planning/phases/04-payments-gst-invoices-promotions-dashboard/04-APPROVALS.md).
+reportlab
+pypdf

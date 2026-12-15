@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { Navigate, useLocation } from "react-router";
-import { ApiError, apiJson, onSessionExpired } from "../lib/api";
+import { ApiError, apiJson, onAccessRefused, onSessionExpired } from "../lib/api";
 import { supabase, toEmail } from "../lib/supabase";
 import { SessionExpiredDialog } from "./SessionExpiredDialog";
 
@@ -34,7 +34,8 @@ interface AuthState {
 interface AuthContextValue extends AuthState {
   signIn: (username: string, password: string) => Promise<SignInResult>;
   signOut: () => Promise<void>;
-  recheck: () => Promise<void>;
+  /** Ask the server again who this session is. True only when the answer is "an admin"; otherwise the session has already moved (sign-in screen or Change password). */
+  recheck: () => Promise<boolean>;
   /** A form with unsaved edits is open. Returns the function that says it is closed or saved. */
   registerDirty: () => () => void;
   /**
@@ -159,6 +160,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => data.subscription.unsubscribe();
   }, [endSession]);
 
+  // A request answered 403 about the account mid-session (password reset by another admin, account
+  // deactivated, admin rights removed): ask the server again. checkAdminSession turns that into the
+  // Change password screen or the sign-in screen with a notice, never a generic error on the page.
+  const accessRecheck = useRef(false);
+  const statusNow = useRef<AuthStatus>(state.status);
+  useEffect(() => {
+    statusNow.current = state.status;
+  }, [state.status]);
+  useEffect(
+    () =>
+      onAccessRefused(() => {
+        // Only from a working session, and never while a check runs (its own 403 would loop).
+        if (statusNow.current !== "admin" || accessRecheck.current) return;
+        accessRecheck.current = true;
+        void checkAdminSession()
+          .then(applyOutcome)
+          .finally(() => {
+            accessRecheck.current = false;
+          });
+      }),
+    [applyOutcome],
+  );
+
   const dirtyCount = useRef(0);
   const pendingReauth = useRef<PendingReauth[]>([]);
   const [reauthOpen, setReauthOpen] = useState(false);
@@ -214,6 +238,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const batch = pendingReauth.current;
       pendingReauth.current = [];
       setReauthOpen(false);
+      // Signing in again proves the password, not the rights: ask the server whether this is still
+      // an admin before repeating any save. If not, the saves are refused and the session moves on.
+      const outcome = await checkAdminSession();
+      if (outcome.result !== "admin") {
+        for (const pending of batch) {
+          pending.reject(new ApiError(403, "access_changed", outcome.state.notice ?? MESSAGES.refused));
+        }
+        applyOutcome(outcome);
+        return null;
+      }
+      setState(outcome.state);
       await Promise.all(
         batch.map(async (pending) => {
           try {
@@ -226,7 +261,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       );
       return null;
     },
-    [state.username],
+    [state.username, applyOutcome],
   );
 
   const reauthLogout = useCallback(async () => {
@@ -270,6 +305,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const recheck = useCallback(async () => {
     const outcome = await checkAdminSession();
     applyOutcome(outcome);
+    return outcome.result === "admin";
   }, [applyOutcome]);
 
   const value = useMemo<AuthContextValue>(

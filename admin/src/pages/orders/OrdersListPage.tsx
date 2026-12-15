@@ -1,7 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { Badge } from "../../components/Badge";
 import { Button } from "../../components/Button";
 import { CellText, DataTable, type Column } from "../../components/DataTable";
 import { EmptyState } from "../../components/EmptyState";
@@ -17,12 +16,15 @@ import {
   exportOrdersCsv,
   listOrders,
   orderKeys,
+  PAYMENT_FILTERS,
   type AdminOrderRow,
   type OrderListParams,
   type OrderSort,
   type OrderStatusValue,
+  type PaymentFilter,
 } from "./api";
 import { OrderStatusBadge } from "./OrderStatus";
+import { PaymentBadge, ReviewBadge } from "./PaymentBadge";
 
 const PAGE_SIZE = 25;
 const DEFAULT_SORT: OrderSort = "-placed_at";
@@ -37,6 +39,7 @@ const SORTS: readonly OrderSort[] = [
 
 const STATUS_OPTIONS = [
   { value: "", label: "All" },
+  { value: "pending", label: "Pending (Placed or Confirmed)" },
   { value: "placed", label: "Placed" },
   { value: "confirmed", label: "Confirmed" },
   { value: "packed", label: "Packed" },
@@ -66,9 +69,11 @@ function readParams(search: URLSearchParams): OrderListParams {
   const page = Number.parseInt(search.get("page") ?? "", 10);
   const sort = search.get("sort");
   const status = known(search.get("status"), STATUS_OPTIONS);
+  const payment = known(search.get("payment"), PAYMENT_FILTERS);
   const member = search.get("member");
   return {
-    status: status === "" ? undefined : (status as OrderStatusValue),
+    status: status === "" ? undefined : (status as OrderStatusValue | "pending"),
+    payment: payment === "" ? undefined : (payment as PaymentFilter),
     member_id: member !== null && MEMBER_ID.test(member) ? member : undefined,
     q: search.get("q")?.trim() || undefined,
     placed_from: isoDate(search.get("from")),
@@ -77,10 +82,6 @@ function readParams(search: URLSearchParams): OrderListParams {
     page: Number.isInteger(page) && page >= 1 ? page : 1,
     page_size: PAGE_SIZE,
   };
-}
-
-export function paymentLabel(status: string): string {
-  return status === "pending" ? "Payment pending" : status.charAt(0).toUpperCase() + status.slice(1);
 }
 
 export function OrdersListPage() {
@@ -128,13 +129,18 @@ export function OrdersListPage() {
   const filterValues = {
     search: searchParams.get("q") ?? "",
     status: params.status ?? "",
+    payment: params.payment ?? "",
     member: params.member_id ?? "",
   };
-  const barActive = filterValues.search !== "" || filterValues.status !== "" || filterValues.member !== "";
+  const barActive =
+    filterValues.search !== "" ||
+    filterValues.status !== "" ||
+    filterValues.payment !== "" ||
+    filterValues.member !== "";
   const datesActive = params.placed_from !== undefined || params.placed_to !== undefined;
   const filtersActive = params.q !== undefined || barActive || datesActive;
   const clearFilters = () =>
-    update({ q: null, status: null, member: null, from: null, to: null, page: null });
+    update({ q: null, status: null, payment: null, member: null, from: null, to: null, page: null });
 
   async function onExport() {
     if (exporting || datesReversed) return;
@@ -211,10 +217,26 @@ export function OrdersListPage() {
       render: (row) => formatMoney(row.total),
     },
     {
-      key: "payment_status",
+      key: "payment_state",
       header: "Payment",
       hideBelow: 1024,
-      render: (row) => <Badge tone="neutral">{paymentLabel(row.payment_status)}</Badge>,
+      render: (row) => (
+        <span className="payment-badges">
+          <PaymentBadge state={row.payment_state} />
+          {row.needs_review ? <ReviewBadge /> : null}
+        </span>
+      ),
+    },
+    {
+      key: "invoice_number",
+      header: "Invoice",
+      hideBelow: 1024,
+      render: (row) =>
+        row.invoice_number ? (
+          <span className="text-small">{row.invoice_number}</span>
+        ) : (
+          <span className="text-small text-muted">None</span>
+        ),
     },
     {
       key: "status",
@@ -251,6 +273,7 @@ export function OrdersListPage() {
         placeholder="Search by order number or business"
         selects={[
           { name: "status", label: "Status", options: STATUS_OPTIONS, value: filterValues.status },
+          { name: "payment", label: "Payment", options: PAYMENT_FILTERS, value: filterValues.payment },
           { name: "member", label: "Member", options: memberOptions, value: filterValues.member },
         ]}
         onChange={(name, value) =>

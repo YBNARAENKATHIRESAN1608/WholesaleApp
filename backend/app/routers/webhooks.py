@@ -1,19 +1,20 @@
-"""Razorpay webhook (stub). Public by design: only a valid HMAC signature proves the sender.
+"""Razorpay webhook. Public by design: only a valid HMAC signature proves the sender.
 
-Phase 4 fills in the event handling. For now a correctly signed request is acknowledged and
-nothing else happens.
+A correctly signed ``payment.captured`` or ``order.paid`` event turns the order paid (and issues
+its invoice) through ``payments.apply_webhook_event``; duplicates change nothing.
 """
 
 from __future__ import annotations
 
-import hashlib
-import hmac
 import json
 import logging
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
+from sqlalchemy.orm import Session
 
+from app.core.db import get_db
 from app.core.errors import ApiError
+from app.services import payments, razorpay
 
 logger = logging.getLogger(__name__)
 
@@ -44,25 +45,30 @@ async def _read_capped_body(request: Request) -> bytes:
     return bytes(body)
 
 
-@router.post("/razorpay")
-async def razorpay_webhook(request: Request) -> dict[str, str]:
+async def verified_razorpay_body(request: Request) -> bytes:
+    """The capped raw body, once its Razorpay signature checks out. Runs before any database work,
+    so an unsigned request is 401 whether or not a database is configured."""
     body = await _read_capped_body(request)
-
-    secret = request.app.state.settings.RAZORPAY_WEBHOOK_SECRET
     signature = request.headers.get("x-razorpay-signature")
-    secret_value = secret.get_secret_value() if secret is not None else ""
-    # Starlette decodes header values as latin-1; a non-ASCII value can never be a hex digest,
-    # and compare_digest raises TypeError on non-ASCII str, so refuse it first (WR-04) and
-    # compare bytes.
-    if not secret_value or not signature or not signature.isascii():
-        raise ApiError(401, "Invalid signature", "invalid_signature")  # fail closed
-    expected = hmac.new(secret_value.encode("utf-8"), body, hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(expected.encode("ascii"), signature.encode("ascii")):
+    secret = request.app.state.settings.RAZORPAY_WEBHOOK_SECRET
+    if not razorpay.webhook_signature_ok(body, signature, secret):  # fails closed, WR-04
         raise ApiError(401, "Invalid signature", "invalid_signature")
+    return body
 
+
+@router.post("/razorpay")
+def razorpay_webhook(
+    body: bytes = Depends(verified_razorpay_body), db: Session = Depends(get_db)
+) -> dict[str, str]:
+    """Every verified delivery is answered 200 whatever the outcome, so Razorpay stops retrying;
+    only a delivery that could not be stored (no database, busy) is a 5xx, so it retries."""
     try:
-        event = json.loads(body).get("event")
-    except (ValueError, AttributeError):
+        event = json.loads(body)
+    except (ValueError, RecursionError):
         event = None
-    logger.info("Razorpay webhook accepted: event=%s", event if isinstance(event, str) else "?")
+    name = event.get("event") if isinstance(event, dict) else None
+    outcome = payments.apply_webhook_event(db, event) if isinstance(event, dict) else "ignored"
+    logger.info(
+        "Razorpay webhook: event=%s outcome=%s", name if isinstance(name, str) else "?", outcome
+    )
     return {"status": "accepted"}

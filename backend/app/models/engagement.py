@@ -123,6 +123,9 @@ class BusinessSettings(TimestampMixin, Base):
             "payment_timeout_minutes BETWEEN 10 AND 1440",
             name="ck_business_settings_payment_timeout_minutes_range",
         ),
+        CheckConstraint(
+            "invoice_prefix ~ '^[A-Z0-9]{1,5}$'", name="ck_business_settings_invoice_prefix"
+        ),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()

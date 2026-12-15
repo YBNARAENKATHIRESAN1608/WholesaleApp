@@ -1,16 +1,31 @@
 // Catalogue building blocks of the member app (UI-SPEC "In-House Component Contract"):
 // GradientHeader, SearchField, CategoryTile, ProductRow, ProductCard, AddButton, StockChip,
-// ProductImage and BannerSlot. They show data they are given; screens own the queries.
+// ProductImage, DiscountTag, ProductOfTheDay and BannerSlot. They show data they are given; screens own the queries.
 import { Ionicons } from "@expo/vector-icons";
 import { Image } from "expo-image";
 import { LinearGradient } from "expo-linear-gradient";
 import { StatusBar } from "expo-status-bar";
 import { memo, useCallback, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
-import { Pressable, TextInput, View, type StyleProp, type ViewStyle } from "react-native";
+import {
+  FlatList,
+  Pressable,
+  TextInput,
+  useWindowDimensions,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { cartErrorMessage, useSetQuantity } from "../api/cart";
-import { displayName, type BannerData, type CategoryChild, type ProductCardData, type StockStatus } from "../api/catalogue";
+import {
+  displayName,
+  type BannerData,
+  type CategoryChild,
+  type FeaturedCardData,
+  type ProductCardData,
+  type StockStatus,
+} from "../api/catalogue";
 import { apiBaseUrl } from "../lib/api";
 import { formatGst, formatMoney } from "../lib/format";
 import { supabase } from "../lib/supabase";
@@ -514,6 +529,49 @@ export function useQuickAdd() {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Discount tag
+
+export interface DiscountTagProps {
+  /** The owner's words, shown exactly as typed (for example "10% OFF"). Display text only. */
+  label: string;
+  /** True on a ProductCard: the label is already part of the card's spoken label (UI-SPEC). */
+  hidden?: boolean;
+  numberOfLines?: number;
+  style?: StyleProp<ViewStyle>;
+}
+
+/**
+ * The accent pill of the owner's discount label. It sits beside the real price and never replaces or
+ * strikes it through: the price the member pays always comes from the server (D-16).
+ */
+export function DiscountTag({ label, hidden = false, numberOfLines = 1, style }: DiscountTagProps) {
+  return (
+    <View
+      testID="discount-tag"
+      accessibilityElementsHidden={hidden}
+      importantForAccessibility={hidden ? "no-hide-descendants" : "auto"}
+      style={[
+        {
+          minHeight: 28,
+          paddingHorizontal: space.sm,
+          paddingVertical: space.xs,
+          borderRadius: 8,
+          backgroundColor: colors.accent,
+          alignSelf: "flex-start",
+          justifyContent: "center",
+          maxWidth: "100%",
+        },
+        style,
+      ]}
+    >
+      <Text role="label" color={colors.white} numberOfLines={numberOfLines} ellipsizeMode="tail">
+        {label}
+      </Text>
+    </View>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
 // Product row and card
 
 export interface ProductItemProps {
@@ -621,6 +679,7 @@ export interface ProductCardProps extends ProductItemProps {
 export const ProductCard = memo(function ProductCard({ product, inCart, pending, onAdd, onOpen, width }: ProductCardProps) {
   const name = displayName(product);
   const soldOut = product.stock_status === "out_of_stock";
+  const discount = product.discount_label?.trim() || null;
   return (
     <View
       testID="product-card"
@@ -634,10 +693,15 @@ export const ProductCard = memo(function ProductCard({ product, inCart, pending,
           accessibilityRole="button"
           accessibilityLabel={`${name}, ${formatMoney(product.price)} plus ${formatGst(product.gst_rate)} GST${
             soldOut ? ", out of stock" : ""
-          }`}
+          }${discount ? `, ${discount}` : ""}`}
           onPress={() => onOpen(product)}
         >
           <ProductImage path={product.thumb_url} icon={product.icon} name={name} height={104} />
+          {discount ? (
+            <View style={{ position: "absolute", top: space.sm, left: space.sm, right: space.sm }}>
+              <DiscountTag label={discount} hidden numberOfLines={2} />
+            </View>
+          ) : null}
         </Pressable>
         {soldOut ? null : (
           <AddButton
@@ -667,11 +731,247 @@ export const ProductCard = memo(function ProductCard({ product, inCart, pending,
 });
 
 // ---------------------------------------------------------------------------------------------
+// Product of the day
+
+/** A label this short sits top right of the card; a longer one goes on the price line so it never squeezes the name. */
+const TAG_TOP_RIGHT_MAX = 8;
+
+export interface ProductOfTheDayProps {
+  product: FeaturedCardData | null;
+  onOpen: (product: FeaturedCardData) => void;
+}
+
+/** The owner's pick of the day: one white card that opens Product detail. Renders nothing when there is none. */
+export function ProductOfTheDay({ product, onOpen }: ProductOfTheDayProps) {
+  if (!product) return null;
+  const name = displayName(product);
+  const price = formatMoney(product.price);
+  const label = product.discount_label?.trim() || null;
+  const tagOnTop = label !== null && label.length <= TAG_TOP_RIGHT_MAX;
+  return (
+    <Pressable
+      testID="product-of-the-day"
+      accessibilityRole="button"
+      accessibilityLabel={`Product of the day: ${name}, ${price}${label ? `, ${label}` : ""}`}
+      onPress={() => onOpen(product)}
+      style={[
+        {
+          flexDirection: "row",
+          alignItems: "flex-start",
+          gap: ROW_PADDING,
+          backgroundColor: colors.card,
+          borderRadius: radius.lg,
+          padding: ROW_PADDING,
+        },
+        shadow.card,
+      ]}
+    >
+      <ProductImage path={product.thumb_url} icon={product.icon} name={name} width={72} height={72} radius={radius.md} />
+      <View style={{ flex: 1, minWidth: 0 }}>
+        <Text role="bodyStrong" numberOfLines={2} ellipsizeMode="tail">
+          {name}
+        </Text>
+        <View testID="potd-price-row" style={{ flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.sm }}>
+          <Text role="bodyStrong" style={{ fontVariant: ["tabular-nums"] }}>
+            {price}
+          </Text>
+          <Text role="small" muted>
+            {`+ ${formatGst(product.gst_rate)} GST`}
+          </Text>
+          {label && !tagOnTop ? <DiscountTag label={label} /> : null}
+        </View>
+        {product.stock_status !== "in_stock" ? (
+          <View style={{ marginTop: space.xs }}>
+            <StockChip status={product.stock_status} />
+          </View>
+        ) : null}
+      </View>
+      {label && tagOnTop ? <DiscountTag label={label} /> : null}
+    </Pressable>
+  );
+}
+
+// ---------------------------------------------------------------------------------------------
 // Banner slot
 
-/** Phase 4 fills this. With no banners it renders nothing: no height and no gap. */
-export function BannerSlot({ banners }: { banners: BannerData[] }) {
-  // Phase 4 draws the banner cards; until then an empty list and a non-empty one both draw nothing,
-  // so there is never a blank gap on Home.
-  return banners.length === 0 ? null : null;
+const BANNER_WIDTH_RATIO = 0.88;
+const BANNER_HEIGHT = 144;
+const BANNER_GAP = 12;
+/** The UI-SPEC dark strip behind banner text: 72% of #142033. */
+const BANNER_STRIP = "rgba(20,32,51,0.72)";
+/** Idle pager dot (UI-SPEC A Color list). */
+const DOT_IDLE = "#dfe6f1";
+const OFFER_LABEL = "Offer from the shop";
+
+export interface BannerCardProps {
+  banner: BannerData;
+  width: number;
+  onOpen?: (banner: BannerData) => void;
+}
+
+/** True when the banner opens a product or a category. */
+export function bannerHasLink(banner: BannerData): boolean {
+  return (banner.link_type === "product" || banner.link_type === "category") && Boolean(banner.link_id);
+}
+
+/** The banner's spoken label: "{title}. Opens {name}" for a link, the title alone otherwise. */
+export function bannerLabel(banner: BannerData): string {
+  const title = banner.title?.trim() || OFFER_LABEL;
+  if (!bannerHasLink(banner)) return title;
+  const target = banner.link_name?.trim() || (banner.link_type === "product" ? "the product" : "the category");
+  return `${title}. Opens ${target}`;
+}
+
+/** One banner: the photo on the member's session, a dark text strip only when there is text. */
+function BannerCard({ banner, width, onOpen }: BannerCardProps) {
+  const token = usePhotoToken();
+  const [failedPath, setFailedPath] = useState<string | null>(null);
+  const path = banner.image_url;
+  const photoFailed = !path || failedPath === path;
+  const showPhoto = Boolean(path) && Boolean(token) && !photoFailed;
+  const title = banner.title?.trim() ?? "";
+  const subtitle = banner.subtitle?.trim() ?? "";
+  const hasText = title !== "" || subtitle !== "";
+  const label = bannerLabel(banner);
+  const linked = bannerHasLink(banner);
+
+  const frame: ViewStyle = { width, height: BANNER_HEIGHT, borderRadius: radius.lg, overflow: "hidden" };
+
+  const body = (
+    <>
+      <LinearGradient colors={colors.peachGradient} style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }} />
+      {showPhoto && path && token ? (
+        <Image
+          source={{
+            uri: `${apiBaseUrl()}${path}`,
+            headers: { Authorization: `Bearer ${token}` },
+            // The cache key is the token-free path, so a refreshed token does not refetch.
+            cacheKey: path,
+          }}
+          cachePolicy="disk"
+          contentFit="cover"
+          accessibilityLabel={label}
+          alt={label}
+          onError={() => setFailedPath(path)}
+          style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}
+          testID="banner-photo"
+        />
+      ) : null}
+      {photoFailed ? (
+        // No photo or it failed: ink text on the peach card instead of the strip.
+        hasText ? (
+          <View style={{ flex: 1, justifyContent: "flex-end", padding: space.md }} testID="banner-fallback-text">
+            {title ? (
+              <Text role="heading" color={colors.ink} numberOfLines={2} ellipsizeMode="tail">
+                {title}
+              </Text>
+            ) : null}
+            {subtitle ? (
+              <Text role="small" color={colors.ink} numberOfLines={2} ellipsizeMode="tail">
+                {subtitle}
+              </Text>
+            ) : null}
+          </View>
+        ) : null
+      ) : hasText ? (
+        <View
+          testID="banner-strip"
+          style={{ position: "absolute", left: 0, right: 0, bottom: 0, padding: space.md, backgroundColor: BANNER_STRIP }}
+        >
+          {title ? (
+            <Text role="heading" color={colors.white} numberOfLines={2} ellipsizeMode="tail">
+              {title}
+            </Text>
+          ) : null}
+          {subtitle ? (
+            <Text role="small" color={colors.white} numberOfLines={2} ellipsizeMode="tail">
+              {subtitle}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+    </>
+  );
+
+  if (linked && onOpen) {
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        onPress={() => onOpen(banner)}
+        style={({ pressed }) => [frame, { opacity: pressed ? 0.9 : 1 }]}
+        testID="banner-card"
+      >
+        {body}
+      </Pressable>
+    );
+  }
+  return (
+    <View accessible accessibilityRole="image" accessibilityLabel={label} style={frame} testID="banner-card">
+      {body}
+    </View>
+  );
+}
+
+export interface BannerSlotProps {
+  banners: BannerData[];
+  /** Called with the banner when a banner that links to a product or category is pressed. */
+  onOpen?: (banner: BannerData) => void;
+}
+
+/**
+ * The owner's banners (UI-SPEC A6): a pager of cards that snap one by one, no auto-advance. The server
+ * sends only banners that are on and in date, so the app does no date logic (D-17). With no banners it
+ * renders nothing: no height and no gap. Meant to sit inside a screen padded by `space.md`; it reaches
+ * the screen edges itself.
+ */
+export function BannerSlot({ banners, onOpen }: BannerSlotProps) {
+  const { width: screenWidth } = useWindowDimensions();
+  const [index, setIndex] = useState(0);
+  if (banners.length === 0) return null;
+
+  const cardWidth = Math.round(screenWidth * BANNER_WIDTH_RATIO);
+  const interval = cardWidth + BANNER_GAP;
+  const many = banners.length > 1;
+
+  return (
+    <View testID="banner-slot" style={{ marginHorizontal: -space.md }}>
+      <FlatList
+        horizontal
+        data={banners}
+        keyExtractor={(banner) => banner.id}
+        showsHorizontalScrollIndicator={false}
+        snapToInterval={interval}
+        snapToAlignment="start"
+        decelerationRate="fast"
+        contentContainerStyle={{ paddingHorizontal: space.md, gap: BANNER_GAP }}
+        getItemLayout={(_data, i) => ({ length: interval, offset: interval * i, index: i })}
+        onMomentumScrollEnd={(event) =>
+          setIndex(Math.min(banners.length - 1, Math.max(0, Math.round(event.nativeEvent.contentOffset.x / interval))))
+        }
+        accessibilityValue={many ? { text: `Banner ${index + 1} of ${banners.length}` } : undefined}
+        renderItem={({ item }) => <BannerCard banner={item} width={cardWidth} onOpen={onOpen} />}
+      />
+      {many ? (
+        <View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={{ height: 24, marginTop: space.sm, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm }}
+        >
+          {banners.map((banner, i) => (
+            <View
+              key={banner.id}
+              testID="banner-dot"
+              style={{
+                width: 8,
+                height: 8,
+                borderRadius: radius.pill,
+                backgroundColor: i === index ? colors.accent : DOT_IDLE,
+              }}
+            />
+          ))}
+        </View>
+      ) : null}
+    </View>
+  );
 }

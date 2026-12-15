@@ -82,6 +82,73 @@ describe("Orders list", () => {
     expect(within(table).getByRole("columnheader", { name: "Payment" })).toHaveClass("hide-below-1024");
   });
 
+  it("filters by Paid after the order ended and shows both badges and the invoice number", async () => {
+    serve(() =>
+      page([row({ payment_state: "paid", needs_review: true, status: "cancelled", invoice_number: "INV/26-27/0001" })]),
+    );
+    renderRoutes("/orders?payment=needs_review");
+
+    await screen.findByRole("link", { name: "ORD/26-27/00001" });
+    expect(lastQuery().get("payment")).toBe("needs_review");
+    const table = screen.getByRole("table", { name: "Orders" });
+    const line = within(table).getByRole("row", { name: /ORD\/26-27\/00001/ });
+    expect(within(line).getByText("Paid")).toBeInTheDocument();
+    expect(within(line).getByText("Paid after the order ended")).toBeInTheDocument();
+    expect(within(line).getByText("INV/26-27/0001")).toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: "Invoice" })).toHaveClass("hide-below-1024");
+    expect(screen.getByRole("combobox", { name: "Payment" })).toHaveValue("needs_review");
+  });
+
+  it("shows None for an order without an invoice and no review badge when nothing needs review", async () => {
+    serve(() => page([row()]));
+    renderRoutes("/orders");
+
+    await screen.findByRole("link", { name: "ORD/26-27/00001" });
+    const line = within(screen.getByRole("table", { name: "Orders" })).getByRole("row", { name: /ORD\/26-27\/00001/ });
+    expect(within(line).getByText("None")).toHaveClass("text-muted");
+    expect(within(line).queryByText("Paid after the order ended")).not.toBeInTheDocument();
+  });
+
+  it("lists the payment choices, keeps one in the address and clears it with the other filters", async () => {
+    serve(() => page([row()]));
+    const { router } = renderRoutes("/orders");
+    const user = userEvent.setup();
+
+    await screen.findByRole("link", { name: "ORD/26-27/00001" });
+    const payment = screen.getByRole("combobox", { name: "Payment" });
+    expect(within(payment).getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "All payments",
+      "Payment pending",
+      "Paid",
+      "Payment failed",
+      "Refunded",
+      "Credit · unpaid",
+      "Paid after the order ended",
+    ]);
+    const status = screen.getByRole("combobox", { name: "Status" });
+    expect(within(status).getByRole("option", { name: "Pending (Placed or Confirmed)" })).toHaveValue("pending");
+
+    await user.selectOptions(payment, "credit_unpaid");
+    await waitFor(() => expect(router.state.location.search).toBe("?payment=credit_unpaid"));
+    await waitFor(() => expect(lastQuery().get("payment")).toBe("credit_unpaid"));
+    await user.selectOptions(status, "pending");
+    await waitFor(() => expect(lastQuery().get("status")).toBe("pending"));
+    expect(lastQuery().get("payment")).toBe("credit_unpaid");
+
+    await user.click(screen.getByRole("button", { name: "Clear filters" }));
+    await waitFor(() => expect(router.state.location.search).toBe(""));
+    await waitFor(() => expect(lastQuery().has("payment")).toBe(false));
+    expect(lastQuery().has("status")).toBe(false);
+  });
+
+  it("ignores a payment value it does not know", async () => {
+    serve(() => page([row()]));
+    renderRoutes("/orders?payment=bogus");
+
+    await screen.findByRole("link", { name: "ORD/26-27/00001" });
+    expect(lastQuery().has("payment")).toBe(false);
+  });
+
   it("asks for 25 per page, newest first, and says one order in the singular", async () => {
     serve(() => page([row()]));
     renderRoutes("/orders");
@@ -265,7 +332,7 @@ describe("Orders CSV export", () => {
       },
     });
     const { names, revoke } = stubDownload();
-    renderRoutes("/orders?status=placed&q=ORD&from=2026-12-01");
+    renderRoutes("/orders?status=placed&payment=paid&q=ORD&from=2026-12-01");
     const user = userEvent.setup();
 
     await screen.findByRole("link", { name: "ORD/26-27/00001" });
@@ -274,6 +341,7 @@ describe("Orders CSV export", () => {
     await waitFor(() => expect(exports).toHaveLength(1));
     const asked = new URL(exports[0].url).searchParams;
     expect(asked.get("status")).toBe("placed");
+    expect(asked.get("payment")).toBe("paid");
     expect(asked.get("q")).toBe("ORD");
     expect(asked.get("placed_from")).toBe("2026-12-01");
     expect(asked.has("page")).toBe(false);
@@ -281,7 +349,8 @@ describe("Orders CSV export", () => {
     release?.();
     expect(await screen.findByText("Orders CSV downloaded.")).toBeInTheDocument();
     expect(names[0]).toMatch(/^orders-\d{8}-\d{4}\.csv$/);
-    expect(revoke).toHaveBeenCalledWith("blob:orders");
+    expect(revoke).not.toHaveBeenCalled(); // released a moment later (Safari/Firefox downloads)
+    await waitFor(() => expect(revoke).toHaveBeenCalledWith("blob:orders"), { timeout: 2000 });
     expect(screen.getByRole("button", { name: "Export orders CSV" })).toBeEnabled();
   });
 

@@ -1,7 +1,8 @@
-// Checkout (UI-SPEC A10). The delivery address is pre-filled from the account and editable for this
-// order only; notes are optional. "Place order" sends ONLY the address and the notes with one
-// Idempotency-Key that is created when this screen opens and reused for every retry (SEC-04, D-08,
-// T-03-72, T-03-73). Every amount shown is the server's string.
+// Checkout (UI-SPEC A10, Phase 4 A1). The delivery address is pre-filled from the account and editable
+// for this order only; notes are optional. "Place order" sends ONLY the address, the notes and the
+// payment method with one Idempotency-Key that is created when this screen opens and reused for every
+// retry (SEC-04, D-08, T-03-72, T-03-73). Every amount shown is the server's string. "Pay later on
+// credit" is offered only when GET /me says so; the server decides (403 credit_not_allowed, T-04-120).
 import { randomUUID } from "expo-crypto";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
@@ -10,10 +11,11 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { cartKey, useCart } from "../../src/api/cart";
-import { usePlaceOrder } from "../../src/api/orders";
+import { useMe } from "../../src/api/me";
+import { type PaymentMethod, usePlaceOrder } from "../../src/api/orders";
 import { useAuth } from "../../src/auth/AuthProvider";
 import { SummaryCard } from "../../src/components/cart";
-import { ComingSoonChip } from "../../src/components/status";
+import { PaymentOptionRow } from "../../src/components/payment";
 import { Button, Callout, EmptyState, ErrorState, ScreenHeader, Skeleton, Text, TextField } from "../../src/components/ui";
 import { ApiError, errorMessage } from "../../src/lib/api";
 import { formatMoney } from "../../src/lib/format";
@@ -23,10 +25,16 @@ import { colors, radius, space } from "../../src/theme/tokens";
 const MAX_TEXT = 500;
 const COUNTER_FROM = 400;
 
+const PAYMENT_NOTE: Record<PaymentMethod, string> = {
+  online: "You pay on the next screen. If you do not pay in time, the order is cancelled and the items go back on the shelf.",
+  credit: "The shop confirms credit orders before it sends them.",
+};
+
 type PlaceFailure =
   | { kind: "empty" }
   | { kind: "busy" }
   | { kind: "network" }
+  | { kind: "creditNotAllowed" }
   | { kind: "other"; message: string };
 
 function Card({ title, children, onLayoutY }: { title: string; children: React.ReactNode; onLayoutY?: (y: number) => void }) {
@@ -61,11 +69,17 @@ export default function CheckoutScreen() {
   const cartQuery = useCart();
   const cart = cartQuery.data;
   const placeOrder = usePlaceOrder();
+  const meQuery = useMe();
+  const creditAllowed = meQuery.data?.credit_allowed === true;
 
   // One key per visit to this screen; every retry of this order reuses it (T-03-73).
   const [idempotencyKey] = useState(() => randomUUID());
   const [address, setAddress] = useState(me?.address ?? "");
   const [notes, setNotes] = useState("");
+  // Pay online unless the member picks credit. Kept while the address and notes are edited.
+  const [choice, setChoice] = useState<PaymentMethod>("online");
+  // Credit counts only while the server says it is allowed (it may be switched off while this is open).
+  const method: PaymentMethod = creditAllowed && choice === "credit" ? "credit" : "online";
   const [addressError, setAddressError] = useState<string | undefined>();
   const [failure, setFailure] = useState<PlaceFailure | null>(null);
   const placing = placeOrder.isPending;
@@ -93,11 +107,20 @@ export default function CheckoutScreen() {
     setAddressError(undefined);
     setFailure(null);
     placeOrder.mutate(
-      { deliveryAddress: address, notes, idempotencyKey },
+      { deliveryAddress: address, notes, paymentMethod: method, idempotencyKey },
       {
-        onSuccess: (order) => router.replace(`/payment/${order.id}`),
+        // Credit has nothing to pay now: straight to Confirmation. Online goes on to the Payment screen.
+        onSuccess: (order) =>
+          router.replace(order.payment_method === "credit" ? `/confirmation/${order.id}` : `/payment/${order.id}`),
         onError: (error) => {
           if (error instanceof ApiError) {
+            if (error.status === 403 && error.code === "credit_not_allowed") {
+              // The owner switched credit off meanwhile: back to Pay online and ask for the fresh answer.
+              setChoice("online");
+              void meQuery.refetch();
+              setFailure({ kind: "creditNotAllowed" });
+              return;
+            }
             if (error.status === 409 && error.code === "cart_invalid") {
               // The cart is marked and shown again: back to Cart with the red lines.
               void queryClient.invalidateQueries({ queryKey: cartKey });
@@ -181,15 +204,27 @@ export default function CheckoutScreen() {
           <Counter length={notes.length} />
         </Card>
         <Card title="Payment">
-          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.sm }}>
-            <View style={{ flex: 1 }}>
-              <Text role="bodyStrong">Pay online</Text>
-              <Text role="small" muted>
-                UPI, cards and net banking
-              </Text>
+          {creditAllowed ? (
+            <View accessibilityRole="radiogroup" style={{ gap: space.sm }}>
+              <PaymentOptionRow
+                title="Pay online"
+                hint="UPI, cards and net banking"
+                selected={method === "online"}
+                onPress={() => setChoice("online")}
+              />
+              <PaymentOptionRow
+                title="Pay later on credit"
+                hint="You pay the shop yourself later. The shop will tell you how."
+                selected={method === "credit"}
+                onPress={() => setChoice("credit")}
+              />
             </View>
-            <ComingSoonChip />
-          </View>
+          ) : (
+            <PaymentOptionRow title="Pay online" hint="UPI, cards and net banking" selected readOnly />
+          )}
+          <Text role="small" muted>
+            {PAYMENT_NOTE[method]}
+          </Text>
         </Card>
         <SummaryCard subtotal={cart.subtotal} gst={cart.gst_total} total={cart.total} itemCount={cart.item_count} />
         <Text role="small" muted>
@@ -228,7 +263,7 @@ export default function CheckoutScreen() {
             </Text>
           </View>
           <Button
-            label="Place order"
+            label={method === "credit" ? "Place order on credit" : "Place order"}
             pendingLabel="Placing order…"
             pending={placing}
             disabled={!online || cart.lines.length === 0}
@@ -318,6 +353,8 @@ function FailureCallout({
           We could not confirm your order. Check My orders before you try again.
         </Callout>
       );
+    case "creditNotAllowed":
+      return <Callout tone="error">Pay later on credit is not available for your account. Choose Pay online.</Callout>;
     case "other":
       return <Callout tone="error">{failure.message}</Callout>;
   }

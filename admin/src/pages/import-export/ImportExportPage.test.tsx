@@ -131,7 +131,9 @@ describe("Import / Export: export", () => {
 
     await waitFor(() => expect(names).toHaveLength(1));
     expect(names[0]).toMatch(/^products-\d{8}-\d{4}\.csv$/);
-    expect(revoke).toHaveBeenCalledWith("blob:products");
+    // Released a moment after the click, so Safari and Firefox do not cancel the download.
+    expect(revoke).not.toHaveBeenCalled();
+    await waitFor(() => expect(revoke).toHaveBeenCalledWith("blob:products"), { timeout: 2000 });
   });
 
   it("says so when the download fails", async () => {

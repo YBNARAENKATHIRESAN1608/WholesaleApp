@@ -130,6 +130,28 @@ describe("Request detail: cards", () => {
     expect(screen.getByText("Check the details, then accept or reject this request.")).toBeInTheDocument();
   });
 
+  it("shows the Privacy notice row after Requested, with the date and version", async () => {
+    serveRequest(requestOut({ privacy_accepted_at: "2026-12-11T04:30:00Z", privacy_notice_version: "2026-12-10" }));
+    renderRoutes("/requests/r1");
+    const card = (await screen.findByRole("heading", { level: 2, name: "Request" })).closest(
+      "section",
+    ) as HTMLElement;
+    const labels = within(card)
+      .getAllByRole("term")
+      .map((term) => term.textContent);
+    expect(labels.indexOf("Privacy notice")).toBe(labels.indexOf("Requested") + 1);
+    expect(within(card).getByText("Accepted on 11 Dec 2026, 10:00 am (version 2026-12-10)")).toBeInTheDocument();
+  });
+
+  it("says Not recorded for a request sent before consent was saved", async () => {
+    serveRequest(requestOut({ privacy_accepted_at: null, privacy_notice_version: null }));
+    renderRoutes("/requests/r1");
+    expect(
+      await screen.findByText("Not recorded. This request was sent before consent was saved."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Accepted on/)).not.toBeInTheDocument();
+  });
+
   it("shows an e-mail carrying mailto: parameters as text, not as a link (IN-03)", async () => {
     serveRequest(requestOut({ email: "a?cc=x@evil.example" }));
     renderRoutes("/requests/r1");

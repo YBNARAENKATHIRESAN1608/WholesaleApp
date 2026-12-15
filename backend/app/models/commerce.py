@@ -72,6 +72,10 @@ class Order(TimestampMixin, Base):
             "idempotency_key IS NULL OR length(idempotency_key) BETWEEN 8 AND 64",
             name="ck_orders_idempotency_key_length",
         ),
+        CheckConstraint(
+            "cancel_reason IS NULL OR cancel_reason IN ('member', 'admin', 'expired')",
+            name="ck_orders_cancel_reason",
+        ),
         Index("ix_orders_member_created", "member_id", "created_at"),
         Index("ix_orders_status", "status"),
         Index("ix_orders_placed_at", "placed_at"),
@@ -108,6 +112,8 @@ class Order(TimestampMixin, Base):
     dispatched_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     delivered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     idempotency_key: Mapped[str | None] = mapped_column(Text)
+    # Why the order was cancelled: member, admin or expired (an unpaid online order timed out).
+    cancel_reason: Mapped[str | None] = mapped_column(Text)
 
 
 class OrderItem(TimestampMixin, Base):
@@ -146,6 +152,12 @@ class Payment(TimestampMixin, Base):
             "status IN ('created', 'pending', 'paid', 'failed', 'refunded')",
             name="ck_payments_status",
         ),
+        CheckConstraint(
+            "failure_reason IS NULL OR length(failure_reason) <= 300",
+            name="ck_payments_failure_reason_length",
+        ),
+        CheckConstraint("attempts >= 0", name="ck_payments_attempts_non_negative"),
+        CheckConstraint("note IS NULL OR length(note) <= 200", name="ck_payments_note_length"),
         Index("ix_payments_order_id", "order_id"),
     )
 
@@ -161,6 +173,11 @@ class Payment(TimestampMixin, Base):
     currency: Mapped[str] = mapped_column(String(3), nullable=False, server_default="INR")
     status: Mapped[str] = mapped_column(Text, nullable=False, server_default="created")
     raw_event: Mapped[dict | None] = mapped_column(JSONB)
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    refunded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    failure_reason: Mapped[str | None] = mapped_column(Text)
+    attempts: Mapped[int] = mapped_column(Integer, nullable=False, server_default=text("0"))
+    note: Mapped[str | None] = mapped_column(Text)
 
 
 class Invoice(TimestampMixin, Base):
@@ -187,6 +204,10 @@ class Invoice(TimestampMixin, Base):
     igst: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, server_default=text("0"))
     total: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False, server_default=text("0"))
     pdf_path: Mapped[str | None] = mapped_column(Text)
+    # Everything the PDF shows, frozen when the number is issued (see services/invoices.py).
+    snapshot: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, server_default=text("'{}'::jsonb")
+    )
     issued_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )
@@ -202,7 +223,7 @@ class StockMovement(TimestampMixin, Base):
         CheckConstraint(
             "reason IN ('seed', 'admin_set', 'order_placed', 'order_cancelled', "
             "'csv_import', 'adjustment', 'new_delivery', 'damaged', 'returned', "
-            "'count_correction', 'other')",
+            "'count_correction', 'other', 'order_expired')",
             name="ck_stock_movements_reason",
         ),
         Index("ix_stock_movements_product_created", "product_id", "created_at"),
@@ -238,3 +259,30 @@ class NumberCounter(TimestampMixin, Base):
     kind: Mapped[str] = mapped_column(Text, nullable=False)
     financial_year: Mapped[str] = mapped_column(String(7), nullable=False)  # e.g. 2026-27
     last_seq: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class PaymentSession(TimestampMixin, Base):
+    """A short-lived token that opens the in-app Razorpay checkout page for one order (D-02).
+
+    Only the sha256 of the token is stored: the raw token is returned once and kept nowhere.
+    """
+
+    __tablename__ = "payment_sessions"
+    __table_args__ = (
+        CheckConstraint("length(token_hash) = 64", name="ck_payment_sessions_token_hash_length"),
+        CheckConstraint("length(return_url) <= 300", name="ck_payment_sessions_return_url_length"),
+        Index("ix_payment_sessions_order_id", "order_id"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    order_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("orders.id", ondelete="RESTRICT"), nullable=False
+    )
+    member_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False
+    )
+    token_hash: Mapped[str] = mapped_column(Text, unique=True, nullable=False)
+    razorpay_order_id: Mapped[str] = mapped_column(Text, nullable=False)
+    return_url: Mapped[str] = mapped_column(Text, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

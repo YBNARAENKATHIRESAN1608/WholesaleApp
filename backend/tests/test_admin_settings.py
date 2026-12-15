@@ -440,8 +440,8 @@ def test_audit_record_drops_secret_keys_and_converts_decimals(db_session):
     entry = audit.record(
         db_session,
         None,
-        "test.action",
-        "thing",
+        "settings.update",
+        "business_settings",
         "1",
         {"new_password": "x", "nested": {"api_token": "y", "ok": 1}, "price": Decimal("1.50")},
     )

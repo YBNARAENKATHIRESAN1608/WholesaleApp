@@ -36,7 +36,14 @@ vi.mock("../lib/supabase", async (importActual) => {
 
 const fetchMock = vi.fn();
 // What the fake API answers: the server flag, and how POST /me/password responds.
-const api = { needsChange: true, password: () => new Response(null, { status: 204 }) };
+const api = {
+  needsChange: true,
+  // true: the password is saved but the server still reports the temporary-password flag
+  keepFlag: false,
+  // set: GET /admin/session answers this instead of the admin
+  sessionStatus: null as number | null,
+  password: () => new Response(null, { status: 204 }),
+};
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -61,6 +68,8 @@ function renderApp(path = "/change-password") {
 
 beforeEach(() => {
   api.needsChange = true;
+  api.keepFlag = false;
+  api.sessionStatus = null;
   api.password = () => new Response(null, { status: 204 });
   fake.session = { access_token: "tok" };
   fake.getSession.mockImplementation(async () => ({ data: { session: fake.session } }));
@@ -73,8 +82,11 @@ beforeEach(() => {
   fetchMock.mockImplementation(async (url: string) => {
     if (url.endsWith("/me/password")) {
       const res = api.password();
-      if (res.ok) api.needsChange = false;
+      if (res.ok && !api.keepFlag) api.needsChange = false;
       return res;
+    }
+    if (api.sessionStatus !== null && !api.needsChange) {
+      return json(api.sessionStatus, { detail: "no", code: "unauthorised" });
     }
     if (api.needsChange) {
       return json(403, { detail: "Password change required", code: "password_change_required" });
@@ -184,7 +196,7 @@ describe("forced password change", () => {
     await submit(user);
 
     expect(await screen.findByText("Signed in as owner")).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe("/products");
+    expect(router.state.location.pathname).toBe("/");
 
     const post = fetchMock.mock.calls.find(([url]) => String(url).endsWith("/me/password"));
     expect(post![0]).toBe("http://api.test/me/password");
@@ -197,6 +209,35 @@ describe("forced password change", () => {
 
     const toast = await screen.findByText("Password changed. You are all set.");
     expect(toast.closest('[role="status"]')).not.toBeNull();
+  });
+
+  it("does not toast success or open the panel when the re-check says this is no longer an admin", async () => {
+    api.sessionStatus = 403;
+    const router = renderApp();
+    const user = userEvent.setup();
+    await fill(user, "temp-pass-123", "a-brand-new-pass");
+    await submit(user);
+
+    expect(
+      await screen.findByText("This account cannot use the admin panel. Ask the owner for an admin account."),
+    ).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe("/login");
+    expect(screen.queryByText("Password changed. You are all set.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Signed in as owner")).not.toBeInTheDocument();
+  });
+
+  it("stays on the page, with a message and empty fields, when the server still asks for a new password", async () => {
+    api.keepFlag = true;
+    const router = renderApp();
+    const user = userEvent.setup();
+    await fill(user, "temp-pass-123", "a-brand-new-pass");
+    await submit(user);
+
+    const message = await screen.findByText(/Your password was changed, but we could not confirm your sign-in/);
+    expect(message.closest('[role="alert"]')).not.toBeNull();
+    expect(router.state.location.pathname).toBe("/change-password");
+    expect(newField()).toHaveValue("");
+    expect(screen.queryByText("Password changed. You are all set.")).not.toBeInTheDocument();
   });
 
   it.each([
@@ -269,12 +310,12 @@ describe("forced password change", () => {
     expect(router.state.location.pathname).toBe("/login");
   });
 
-  it("sends an admin who has no temporary password to /products", async () => {
+  it("sends an admin who has no temporary password to the Dashboard", async () => {
     api.needsChange = false;
     const router = renderApp();
 
     expect(await screen.findByText("Signed in as owner")).toBeInTheDocument();
-    expect(router.state.location.pathname).toBe("/products");
+    expect(router.state.location.pathname).toBe("/");
   });
 
   it("sends a signed-out visitor to /login", async () => {

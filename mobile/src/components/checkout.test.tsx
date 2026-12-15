@@ -140,6 +140,15 @@ const ORDER = {
   status: "placed",
   payment_method: "online",
   payment_status: "pending",
+  payment_state: "pending",
+  // A fixed far-future deadline: 11:10 UTC is 4:40 pm in India, shown as "10 Jan, 4:40 pm".
+  payment_due_at: "2099-01-10T11:10:00+00:00",
+  can_pay: true,
+  paid_at: null,
+  refunded_at: null,
+  cancel_reason: null,
+  needs_review: false,
+  invoice: null,
   subtotal: "4680.00",
   gst_total: "234.00",
   total: "4914.00",
@@ -155,6 +164,17 @@ const ORDER = {
   cancelled_at: null,
   can_cancel: true,
   items: [],
+};
+
+const PAID = { ...ORDER, payment_status: "paid", payment_state: "paid", can_pay: false, paid_at: "2026-12-09T11:05:00+00:00" };
+const CREDIT = {
+  ...ORDER,
+  id: "order-credit",
+  order_no: "ORD/26-27/00002",
+  payment_method: "credit",
+  payment_state: "credit_unpaid",
+  payment_due_at: null,
+  can_pay: false,
 };
 
 interface Call {
@@ -178,6 +198,10 @@ interface World {
   postGate: Promise<void> | null;
   /** DELETE /cart/items/{id} waits for this before answering (a removal still on its way). */
   deleteGate: Promise<void> | null;
+  /** GET /me: whether the owner allows this member to order on credit. */
+  creditAllowed: boolean;
+  /** What GET /orders/order-1 answers (a paid order for Confirmation tests). */
+  order: Record<string, unknown>;
 }
 
 let world: World;
@@ -195,6 +219,8 @@ function resetWorld() {
     cartGate: null,
     postGate: null,
     deleteGate: null,
+    creditAllowed: false,
+    order: ORDER,
   };
 }
 
@@ -208,6 +234,7 @@ mockApiJson.mockImplementation(async (path: string, init?: RequestInit) => {
   };
   world.calls.push(call);
 
+  if (path === "/me") return { id: "m1", username: "ramesh", role: "member", credit_allowed: world.creditAllowed };
   if (path === "/cart" && method === "GET") {
     if (world.cartGate) await world.cartGate;
     if (world.cartError) throw world.cartError;
@@ -233,9 +260,10 @@ mockApiJson.mockImplementation(async (path: string, init?: RequestInit) => {
     const failure = world.postErrors.shift();
     if (failure) throw failure;
     world.entries = [];
-    return ORDER;
+    return (call.body as { payment_method?: string }).payment_method === "credit" ? CREDIT : ORDER;
   }
-  if (path === `/orders/${ORDER.id}`) return ORDER;
+  if (path === `/orders/${ORDER.id}`) return world.order;
+  if (path === `/orders/${CREDIT.id}`) return CREDIT;
   throw new Error(`unexpected request ${method} ${path}`);
 });
 
@@ -278,7 +306,7 @@ describe("tracer: cart, checkout, payment placeholder, confirmation", () => {
     const address = await screen.findByLabelText("Delivery address, required");
     expect(address.props.value).toBe("12 Market Road, Chennai 600001");
     expect(screen.getByText("Pay online")).toBeTruthy();
-    expect(screen.getByText("Coming soon")).toBeTruthy();
+    expect(screen.queryByText("Coming soon")).toBeNull();
     expect(screen.getByText("Subtotal (2 items)")).toBeTruthy();
     await act(async () => {
       fireEvent.press(screen.getByRole("button", { name: "Place order" }));
@@ -289,29 +317,70 @@ describe("tracer: cart, checkout, payment placeholder, confirmation", () => {
     expect(post).toBeDefined();
     expect(post?.path).toBe("/orders");
     expect(post?.headers["Idempotency-Key"]).toHaveLength(36);
-    // SEC-04: nothing but the address and the notes is sent.
-    expect(Object.keys(post?.body as object).sort()).toEqual(["delivery_address", "notes"]);
-    expect(post?.body).toEqual({ delivery_address: "12 Market Road, Chennai 600001", notes: null });
+    // SEC-04: nothing but the address, the notes and the payment method is sent.
+    expect(Object.keys(post?.body as object).sort()).toEqual(["delivery_address", "notes", "payment_method"]);
+    expect(post?.body).toEqual({ delivery_address: "12 Market Road, Chennai 600001", notes: null, payment_method: "online" });
   });
 
-  it("Payment shows the order number, the total, the pending chip and the placeholder sentence", async () => {
+  it("a retailer with credit chooses 'Pay later on credit', places the order and lands on Confirmation with 'Credit · unpaid'", async () => {
+    world.creditAllowed = true;
+    renderWithApp(<CheckoutScreen />);
+    await screen.findByLabelText("Delivery address, required");
+    const credit = await screen.findByRole("radio", { name: /Pay later on credit/ });
+    expect(screen.getByRole("radio", { name: /Pay online/ })).toBeTruthy();
+    // Pay online is the default.
+    expect(screen.getByRole("button", { name: "Place order" })).toBeTruthy();
+    fireEvent.press(credit);
+    const place = screen.getByRole("button", { name: "Place order on credit" });
+    expect(screen.getByText("The shop confirms credit orders before it sends them.")).toBeTruthy();
+    await act(async () => {
+      fireEvent.press(place);
+    });
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith(`/confirmation/${CREDIT.id}`));
+    expect(mockRouter.replace).not.toHaveBeenCalledWith(`/payment/${CREDIT.id}`);
+
+    const post = postCalls()[0];
+    expect(post.path).toBe("/orders");
+    expect(post.headers["Idempotency-Key"]).toHaveLength(36);
+    expect(post.body).toEqual({
+      delivery_address: "12 Market Road, Chennai 600001",
+      notes: null,
+      payment_method: "credit",
+    });
+
+    // The Confirmation the member lands on.
+    mockParams = { orderId: CREDIT.id };
+    renderWithApp(<ConfirmationScreen />);
+    expect(await screen.findByText("Order placed")).toBeTruthy();
+    expect(screen.getByText("Order ORD/26-27/00002")).toBeTruthy();
+    expect(screen.getByText("Credit · unpaid")).toBeTruthy();
+    expect(screen.getByText("The shop has your order. You will pay the shop later, as agreed.")).toBeTruthy();
+  });
+
+  it("Payment shows the order number, the total, the pending chip, the deadline and the Pay button", async () => {
     mockParams = { orderId: ORDER.id };
     renderWithApp(<PaymentScreen />);
     expect(await screen.findByText("Order ORD/26-27/00001")).toBeTruthy();
     expect(screen.getByText("₹4,914.00")).toBeTruthy();
     expect(screen.getByText("Payment pending")).toBeTruthy();
-    expect(screen.getByText("Online payment will be enabled soon. Your order is saved and the shop can see it.")).toBeTruthy();
-    fireEvent.press(screen.getByRole("button", { name: "See order confirmation" }));
-    expect(mockRouter.replace).toHaveBeenCalledWith(`/confirmation/${ORDER.id}`);
+    expect(
+      screen.getByText("Pay before 10 Jan, 4:40 pm. After that the order is cancelled and the items go back on the shelf."),
+    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Pay ₹4,914.00 now" })).toBeTruthy();
+    fireEvent.press(screen.getByRole("button", { name: "Go to my orders" }));
+    expect(mockRouter.replace).toHaveBeenCalledWith("/orders");
   });
 
-  it("Confirmation says Order placed and offers View order and Continue shopping", async () => {
+  it("Confirmation for a paid online order says Order placed, Paid, and offers View order and Continue shopping", async () => {
+    world.order = PAID;
     mockParams = { orderId: ORDER.id };
     renderWithApp(<ConfirmationScreen />);
     expect(await screen.findByText("Order placed")).toBeTruthy();
     expect(screen.getByText("Order ORD/26-27/00001")).toBeTruthy();
     expect(screen.getByText("₹4,914.00")).toBeTruthy();
-    expect(screen.getByText("The shop has your order. You can follow it in My orders.")).toBeTruthy();
+    expect(screen.getByText("Paid")).toBeTruthy();
+    expect(screen.getByText("Payment received. The shop has your order. Your invoice is in My orders.")).toBeTruthy();
+    expect(mockRouter.replace).not.toHaveBeenCalled();
     fireEvent.press(screen.getByRole("button", { name: "View order" }));
     expect(mockRouter.replace).toHaveBeenCalledWith(`/order/${ORDER.id}`);
     fireEvent.press(screen.getByRole("button", { name: "Continue shopping" }));
@@ -577,7 +646,11 @@ describe("Checkout fields", () => {
       fireEvent.press(screen.getByRole("button", { name: "Place order" }));
     });
     await waitFor(() => expect(postCalls()).toHaveLength(1));
-    expect(postCalls()[0].body).toEqual({ delivery_address: "Godown 4, Mount Road", notes: "Deliver before noon" });
+    expect(postCalls()[0].body).toEqual({
+      delivery_address: "Godown 4, Mount Road",
+      notes: "Deliver before noon",
+      payment_method: "online",
+    });
   });
 });
 
@@ -667,11 +740,173 @@ describe("Place order errors", () => {
   });
 });
 
+describe("Payment options", () => {
+  it("without credit: one selected read-only 'Pay online' row, no radio group, 'Place order', online, then Payment", async () => {
+    renderWithApp(<CheckoutScreen />);
+    await screen.findByLabelText("Delivery address, required");
+    expect(await screen.findByTestId("payment-option-readonly")).toBeTruthy();
+    expect(screen.getByText("Pay online")).toBeTruthy();
+    expect(screen.getByText("UPI, cards and net banking")).toBeTruthy();
+    expect(screen.queryByText("Pay later on credit")).toBeNull();
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(
+      screen.getByText("You pay on the next screen. If you do not pay in time, the order is cancelled and the items go back on the shelf."),
+    ).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Place order on credit" })).toBeNull();
+
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Place order" }));
+    });
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith(`/payment/${ORDER.id}`));
+    expect(postCalls()[0].body).toMatchObject({ payment_method: "online" });
+  });
+
+  it("with credit: two radio rows, Pay online selected by default, checked state follows the choice, the note changes", async () => {
+    world.creditAllowed = true;
+    renderWithApp(<CheckoutScreen />);
+    await screen.findByLabelText("Delivery address, required");
+    const online = await screen.findByRole("radio", { name: /Pay online/ });
+    const credit = screen.getByRole("radio", { name: /Pay later on credit/ });
+    expect(screen.getByText("You pay the shop yourself later. The shop will tell you how.")).toBeTruthy();
+    expect(screen.queryByTestId("payment-option-readonly")).toBeNull();
+    expect(online.props.accessibilityState.checked).toBe(true);
+    expect(credit.props.accessibilityState.checked).toBe(false);
+    expect(
+      screen.getByText("You pay on the next screen. If you do not pay in time, the order is cancelled and the items go back on the shelf."),
+    ).toBeTruthy();
+
+    fireEvent.press(credit);
+    expect(screen.getByRole("radio", { name: /Pay later on credit/ }).props.accessibilityState.checked).toBe(true);
+    expect(screen.getByRole("radio", { name: /Pay online/ }).props.accessibilityState.checked).toBe(false);
+    expect(screen.getByText("The shop confirms credit orders before it sends them.")).toBeTruthy();
+    expect(screen.queryByText(/You pay on the next screen/)).toBeNull();
+
+    fireEvent.press(screen.getByRole("radio", { name: /Pay online/ }));
+    expect(screen.getByRole("button", { name: "Place order" })).toBeTruthy();
+  });
+
+  it("the choice survives editing the address and the notes", async () => {
+    world.creditAllowed = true;
+    renderWithApp(<CheckoutScreen />);
+    const address = await screen.findByLabelText("Delivery address, required");
+    fireEvent.press(await screen.findByRole("radio", { name: /Pay later on credit/ }));
+    fireEvent.changeText(address, "Godown 4, Mount Road");
+    fireEvent.changeText(screen.getByLabelText("Notes"), "Deliver before noon");
+    expect(screen.getByRole("radio", { name: /Pay later on credit/ }).props.accessibilityState.checked).toBe(true);
+    expect(screen.getByRole("button", { name: "Place order on credit" })).toBeTruthy();
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Place order on credit" }));
+    });
+    await waitFor(() => expect(postCalls()).toHaveLength(1));
+    expect(postCalls()[0].body).toEqual({
+      delivery_address: "Godown 4, Mount Road",
+      notes: "Deliver before noon",
+      payment_method: "credit",
+    });
+  });
+
+  it("while placing on credit the button reads 'Placing order…'", async () => {
+    world.creditAllowed = true;
+    let open: () => void = () => undefined;
+    world.postGate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    renderWithApp(<CheckoutScreen />);
+    await screen.findByLabelText("Delivery address, required");
+    fireEvent.press(await screen.findByRole("radio", { name: /Pay later on credit/ }));
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Place order on credit" }));
+    });
+    expect(screen.getByLabelText("Placing order…", { includeHiddenElements: true })).toBeTruthy();
+    await act(async () => {
+      open();
+    });
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith(`/confirmation/${CREDIT.id}`));
+  });
+
+  it("403 credit_not_allowed shows the refusal, resets to Pay online and the retry keeps the key and asks for online", async () => {
+    world.creditAllowed = true;
+    world.postErrors = [new ApiError(403, "credit_not_allowed", "Credit is not allowed")];
+    renderWithApp(<CheckoutScreen />);
+    await screen.findByLabelText("Delivery address, required");
+    fireEvent.press(await screen.findByRole("radio", { name: /Pay later on credit/ }));
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Place order on credit" }));
+    });
+    expect(
+      await screen.findByText("Pay later on credit is not available for your account. Choose Pay online."),
+    ).toBeTruthy();
+    expect(screen.getByRole("radio", { name: /Pay online/ }).props.accessibilityState.checked).toBe(true);
+    expect(screen.getByRole("radio", { name: /Pay later on credit/ }).props.accessibilityState.checked).toBe(false);
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Place order" }));
+    });
+    await waitFor(() => expect(postCalls()).toHaveLength(2));
+    expect(postCalls()[0].body).toMatchObject({ payment_method: "credit" });
+    expect(postCalls()[1].body).toMatchObject({ payment_method: "online" });
+    expect(postCalls()[1].headers["Idempotency-Key"]).toBe(postCalls()[0].headers["Idempotency-Key"]);
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith(`/payment/${ORDER.id}`));
+  });
+
+  it("when /me later says credit is off, the credit row goes and a credit choice falls back to online", async () => {
+    world.creditAllowed = true;
+    const { queryClient } = renderWithApp(<CheckoutScreen />);
+    await screen.findByLabelText("Delivery address, required");
+    fireEvent.press(await screen.findByRole("radio", { name: /Pay later on credit/ }));
+    expect(screen.getByRole("button", { name: "Place order on credit" })).toBeTruthy();
+    world.creditAllowed = false;
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: ["me"] });
+      // Let react-query's batched notification reach the screen inside act.
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    });
+    await waitFor(() => expect(screen.queryByText("Pay later on credit")).toBeNull());
+    expect(screen.getByRole("button", { name: "Place order" })).toBeTruthy();
+  });
+});
+
+describe("Confirmation variants", () => {
+  it("an online order still unpaid goes to the Payment screen", async () => {
+    mockParams = { orderId: ORDER.id };
+    renderWithApp(<ConfirmationScreen />);
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith(`/payment/${ORDER.id}`));
+    expect(screen.queryByText("Order placed")).toBeNull();
+  });
+
+  it("an online order whose payment failed also goes to the Payment screen", async () => {
+    world.order = { ...ORDER, payment_status: "failed", payment_state: "failed" };
+    mockParams = { orderId: ORDER.id };
+    renderWithApp(<ConfirmationScreen />);
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith(`/payment/${ORDER.id}`));
+  });
+
+  it("a paid online order stays on Confirmation with the Paid chip and no redirect", async () => {
+    world.order = PAID;
+    mockParams = { orderId: ORDER.id };
+    renderWithApp(<ConfirmationScreen />);
+    expect(await screen.findByText("Paid")).toBeTruthy();
+    expect(screen.getByText("Payment received. The shop has your order. Your invoice is in My orders.")).toBeTruthy();
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+
+  it("a credit order shows 'Credit · unpaid' and never redirects to Payment", async () => {
+    mockParams = { orderId: CREDIT.id };
+    renderWithApp(<ConfirmationScreen />);
+    expect(await screen.findByText("Credit · unpaid")).toBeTruthy();
+    expect(screen.getByText("The shop has your order. You will pay the shop later, as agreed.")).toBeTruthy();
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+});
+
 describe("Android back after placing", () => {
   it.each([
     ["Payment", PaymentScreen],
     ["Confirmation", ConfirmationScreen],
-  ])("%s: back goes to the Orders tab, never into Checkout", async (_name, Screen) => {
+  ])("%s: back goes to the Orders tab, never into Checkout", async (name, Screen) => {
+    // A paid order, so Confirmation stays on screen instead of sending the member to Payment.
+    if (name === "Confirmation") world.order = PAID;
     mockParams = { orderId: ORDER.id };
     const add = jest.spyOn(BackHandler, "addEventListener");
     try {

@@ -6,6 +6,8 @@ __pycache__/
 # Node
 node_modules/
 dist/
+# TypeScript build cache (admin/tsconfig.tsbuildinfo)
+*.tsbuildinfo
 .expo/
 web-build/
 # Secrets
@@ -14,6 +16,8 @@ web-build/
 !.env.example
 # Media / local data
 backend/media/
+# Invoice PDFs are private files, never committed
+backend/private/
 *.log
 
 # Local test auth mode (never committed)

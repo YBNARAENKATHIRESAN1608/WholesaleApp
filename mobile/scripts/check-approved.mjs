@@ -39,6 +39,10 @@ const APPROVED = [
   "react-native-gesture-handler@2.32.0", // required peer of react-native-drawer-layout; SDK 57 range ~2.32.0
   "expo-asset@57.0.22", // hard dependency of expo, pinned directly so it is hoisted where expo-font can resolve it (icon font loading)
   "react-dom@19.2.3", // peer of expo-router and @expo/metro-runtime; equals react (SDK 57 pin)
+  // Phase 4, 04-APPROVALS section (c): runtime, SDK 57 bundled pins (plan 04-17)
+  "expo-web-browser@57.0.3", // in-app checkout browser for the Razorpay page (D-01), works in Expo Go
+  "expo-file-system@57.0.7", // writes the downloaded invoice PDF to the app's cache
+  "expo-sharing@57.0.27", // share/open sheet for the invoice PDF
   // Section (c): dev
   "jest-expo@57.0.6",
   "typescript@6.0.3",

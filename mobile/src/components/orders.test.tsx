@@ -10,6 +10,7 @@ import OrderDetailScreen from "../../app/(app)/order/[id]";
 import { cartKey } from "../api/cart";
 import { reorderNoticeKey, type OrderOut } from "../api/orders";
 import { ApiError } from "../lib/api";
+import { markOffline, resetOnlineForTests } from "../lib/online";
 import { ConfirmSheet } from "./ConfirmSheet";
 import { ToastProvider } from "./Toast";
 
@@ -48,10 +49,42 @@ jest.mock("expo-router", () => ({
 }));
 
 const mockApiJson = jest.fn();
+const mockApiFetch = jest.fn();
 jest.mock("../lib/api", () => {
   const actual = jest.requireActual("../lib/api");
-  return { ...actual, apiJson: (...args: unknown[]) => mockApiJson(...args) };
+  return {
+    ...actual,
+    apiJson: (...args: unknown[]) => mockApiJson(...args),
+    apiFetch: (...args: unknown[]) => mockApiFetch(...args),
+  };
 });
+
+// The invoice is saved in the app cache and handed to the share sheet; both are faked here.
+const mockWrite = jest.fn();
+const mockCreate = jest.fn();
+const mockFiles: { dir: string; name: string }[] = [];
+jest.mock("expo-file-system", () => ({
+  Paths: { cache: "file:///cache/" },
+  File: class {
+    uri: string;
+    constructor(dir: string, name: string) {
+      mockFiles.push({ dir, name });
+      this.uri = `${dir}${name}`;
+    }
+    create(...args: unknown[]) {
+      mockCreate(...args);
+    }
+    write(...args: unknown[]) {
+      mockWrite(...args);
+    }
+  },
+}));
+const mockShare = jest.fn();
+const mockShareAvailable = jest.fn();
+jest.mock("expo-sharing", () => ({
+  isAvailableAsync: () => mockShareAvailable(),
+  shareAsync: (...args: unknown[]) => mockShare(...args),
+}));
 
 // ---- server fakes ----------------------------------------------------------------------------
 
@@ -88,6 +121,14 @@ const OLDER: OrderOut = {
   status: "placed",
   payment_method: "online",
   payment_status: "pending",
+  payment_state: "pending",
+  payment_due_at: "2026-12-08T05:00:00+00:00",
+  can_pay: true,
+  paid_at: null,
+  refunded_at: null,
+  cancel_reason: null,
+  needs_review: false,
+  invoice: null,
   subtotal: "4680.00",
   gst_total: "234.00",
   total: "4914.00",
@@ -113,6 +154,7 @@ const NEWER = {
   status: "confirmed",
   placed_at: "2026-12-09T09:30:00+00:00",
   confirmed_at: "2026-12-09T11:00:00+00:00",
+  can_pay: false, // the shop confirmed it: only a Placed order can still be paid
   can_cancel: false,
 };
 
@@ -121,7 +163,11 @@ function summaryOf(order: OrderOut) {
     id: order.id,
     order_no: order.order_no,
     status: order.status,
+    payment_method: order.payment_method,
     payment_status: order.payment_status,
+    payment_state: order.payment_state,
+    needs_review: order.needs_review,
+    cancel_reason: order.cancel_reason,
     total: order.total,
     item_count: order.item_count,
     placed_at: order.placed_at,
@@ -253,6 +299,13 @@ function renderWithApp(node: ReactNode, queryClient: QueryClient = newClient()) 
 beforeEach(() => {
   jest.clearAllMocks();
   mockParams = {};
+  mockFiles.length = 0;
+  mockShareAvailable.mockResolvedValue(true);
+  mockShare.mockResolvedValue(undefined);
+  mockApiFetch.mockImplementation(async (path: string) => {
+    world.calls.push({ method: "GET", path });
+    return { ok: true, status: 200, arrayBuffer: async () => new Uint8Array([37, 80, 68, 70]).buffer };
+  });
   resetWorld();
 });
 
@@ -322,6 +375,63 @@ describe("tracer: My orders and the order timeline", () => {
   });
 });
 
+const PAID_ID = "33333333-3333-4333-8333-333333333333";
+const PAID: OrderOut = {
+  ...OLDER,
+  id: PAID_ID,
+  order_no: "ORD/26-27/00003",
+  payment_status: "paid",
+  payment_state: "paid",
+  can_pay: false,
+  can_cancel: false,
+  paid_at: "2026-12-09T09:35:00+00:00",
+  invoice: { number: "INV/26-27/0001", date: "2026-12-09", total: "4914.00", printable: true },
+};
+
+describe("tracer: a paid order, its payment details and its invoice (PAY-03, INV-04)", () => {
+  it("shows Paid with the invoice number and opens the invoice PDF in the share sheet", async () => {
+    world.orders = [{ ...PAID }];
+    mockParams = { id: PAID_ID };
+    renderWithApp(<OrderDetailScreen />);
+    await screen.findByText("ORD/26-27/00003");
+
+    // The Payment card: method, status chip, paid time and invoice number.
+    const card = screen.getByTestId("payment-card");
+    expect(within(card).getByText("Online")).toBeTruthy();
+    expect(within(card).getByText("Paid")).toBeTruthy();
+    expect(within(card).getByText("9 Dec 2026, 3:05 pm")).toBeTruthy();
+    expect(within(card).getByText("INV/26-27/0001")).toBeTruthy();
+    // The "Status" heading no longer carries the payment chip.
+    expect(screen.getAllByTestId("payment-chip")).toHaveLength(1);
+
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Download invoice" }));
+    });
+    await waitFor(() => expect(mockShare).toHaveBeenCalledTimes(1));
+    expect(world.calls.filter((call) => call.path.endsWith("/invoice"))).toEqual([
+      { method: "GET", path: `/orders/${PAID_ID}/invoice` },
+    ]);
+    expect(mockFiles).toEqual([{ dir: "file:///cache/", name: "Invoice-INV-26-27-0001.pdf" }]);
+    expect(mockWrite).toHaveBeenCalledWith(new Uint8Array([37, 80, 68, 70]));
+    expect(mockShare).toHaveBeenCalledWith("file:///cache/Invoice-INV-26-27-0001.pdf", {
+      mimeType: "application/pdf",
+      UTI: "com.adobe.pdf",
+      dialogTitle: "INV/26-27/0001",
+    });
+    // Reorder items stays, and the button is idle again.
+    expect(screen.getByRole("button", { name: "Reorder items" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Download invoice" })).toBeTruthy();
+  });
+
+  it("shows the Paid chip on the paid order's row in My orders", async () => {
+    world.orders = [{ ...PAID }];
+    renderWithApp(<OrdersScreen />);
+    const card = (await screen.findAllByTestId("order-card"))[0];
+    expect(within(card).getByText("Paid")).toBeTruthy();
+    expect(within(card).getByText("Placed")).toBeTruthy();
+    expect(within(card).getByText("8 Dec 2026 · 2 items")).toBeTruthy();
+  });
+});
 
 // ---- Task 2: cancel, reorder, states ---------------------------------------------------------------
 
@@ -757,5 +867,257 @@ describe("Orders list states", () => {
       fireEvent(screen.UNSAFE_getByType(FlatList), "endReached");
     });
     expect(world.calls).toHaveLength(1);
+  });
+});
+
+// ---- Plan 04-19 Task 2: every payment state of UI-SPEC A5 -------------------------------------------
+
+const INVOICE = { number: "INV/26-27/0001", date: "2026-12-09", total: "4914.00", printable: true };
+const OLDER_ID = "11111111-1111-4111-8111-111111111111";
+
+/** Opens the detail of OLDER (a Placed online order) with `patch` applied. */
+async function openDetail(patch: Partial<OrderOut>) {
+  world.orders = [{ ...OLDER, ...patch }];
+  mockParams = { id: OLDER_ID };
+  renderWithApp(<OrderDetailScreen />);
+  await screen.findByText("ORD/26-27/00001");
+}
+
+const buttonNames = () => screen.getAllByRole("button").map((button) => button.props.accessibilityLabel);
+
+describe("Order detail payment states (UI-SPEC A5)", () => {
+  it("online, pending, before the deadline: warning, Pay now first, Reorder second, Cancel unchanged", async () => {
+    await openDetail({ payment_due_at: "2099-01-10T11:10:00+00:00" });
+    expect(screen.getByText("Pay before 10 Jan, 4:40 pm. After that the order is cancelled.")).toBeTruthy();
+    expect(buttonNames()).toEqual(["Back to My orders", "Pay ₹4,914.00 now", "Reorder items", "Cancel order"]);
+    fireEvent.press(screen.getByRole("button", { name: "Pay ₹4,914.00 now" }));
+    expect(mockRouter.push).toHaveBeenCalledWith(`/payment/${OLDER_ID}`);
+  });
+
+  it("online, payment failed, still payable: the same warning and Pay now", async () => {
+    await openDetail({ payment_state: "failed", payment_status: "failed", payment_due_at: "2099-01-10T11:10:00+00:00" });
+    expect(screen.getByText("Payment failed")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Pay ₹4,914.00 now" })).toBeTruthy();
+  });
+
+  it("online, pending, but the server says it can no longer be paid: no Pay now and no warning", async () => {
+    await openDetail({ can_pay: false });
+    expect(screen.queryByRole("button", { name: /^Pay / })).toBeNull();
+    expect(screen.queryByText(/^Pay before/)).toBeNull();
+  });
+
+  it("online, paid: no callout, Reorder items and Download invoice, with the paid time", async () => {
+    await openDetail({
+      payment_state: "paid",
+      payment_status: "paid",
+      can_pay: false,
+      paid_at: "2026-12-08T04:10:00+00:00",
+      invoice: INVOICE,
+    });
+    expect(screen.queryByTestId("callout")).toBeNull();
+    expect(screen.getByText("8 Dec 2026, 9:40 am")).toBeTruthy();
+    expect(buttonNames()).toEqual(["Back to My orders", "Reorder items", "Download invoice", "Cancel order"]);
+  });
+
+  it("credit, unpaid, not confirmed yet: info callout and the invoice sentence instead of the button", async () => {
+    await openDetail({
+      payment_method: "credit",
+      payment_state: "credit_unpaid",
+      payment_status: "pending",
+      can_pay: false,
+      payment_due_at: null,
+    });
+    expect(screen.getByText("You will pay the shop later, as agreed. The shop will tell you how.")).toBeTruthy();
+    expect(screen.getByText("Your invoice will be ready when the shop confirms this order.")).toBeTruthy();
+    expect(screen.getByText("On credit")).toBeTruthy();
+    expect(screen.getByText("Credit · unpaid")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Download invoice" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Pay / })).toBeNull();
+  });
+
+  it("credit, unpaid, confirmed with an invoice: the Download invoice button replaces the sentence", async () => {
+    await openDetail({
+      payment_method: "credit",
+      payment_state: "credit_unpaid",
+      payment_status: "pending",
+      can_pay: false,
+      payment_due_at: null,
+      status: "confirmed",
+      confirmed_at: "2026-12-09T11:00:00+00:00",
+      can_cancel: false,
+      invoice: INVOICE,
+    });
+    expect(screen.getByText("You will pay the shop later, as agreed. The shop will tell you how.")).toBeTruthy();
+    expect(screen.queryByText("Your invoice will be ready when the shop confirms this order.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Download invoice" })).toBeTruthy();
+    expect(screen.getByText("INV/26-27/0001")).toBeTruthy();
+  });
+
+  it("credit, the shop marked it paid: as an online paid order, no callout", async () => {
+    await openDetail({
+      payment_method: "credit",
+      payment_state: "paid",
+      payment_status: "paid",
+      can_pay: false,
+      payment_due_at: null,
+      paid_at: "2026-12-10T05:00:00+00:00",
+      status: "confirmed",
+      can_cancel: false,
+      invoice: INVOICE,
+    });
+    expect(screen.getByText("On credit")).toBeTruthy();
+    expect(screen.getByText("Paid")).toBeTruthy();
+    expect(screen.queryByTestId("callout")).toBeNull();
+    expect(screen.getByRole("button", { name: "Download invoice" })).toBeTruthy();
+  });
+
+  it("cancelled because it was not paid in time: info callout, Reorder items, no payment status and no invoice", async () => {
+    await openDetail({
+      status: "cancelled",
+      cancelled_at: "2026-12-08T05:00:00+00:00",
+      cancel_reason: "expired",
+      payment_state: "none",
+      can_pay: false,
+      can_cancel: false,
+    });
+    expect(screen.getByText("This order was cancelled because it was not paid in time.")).toBeTruthy();
+    expect(screen.queryByTestId("payment-chip")).toBeNull();
+    expect(buttonNames()).toEqual(["Back to My orders", "Reorder items"]);
+  });
+
+  it("cancelled after paying: warning, Reorder items and the invoice when there is one", async () => {
+    await openDetail({
+      status: "cancelled",
+      cancelled_at: "2026-12-09T05:00:00+00:00",
+      cancel_reason: "admin",
+      payment_state: "paid",
+      payment_status: "paid",
+      needs_review: true,
+      can_pay: false,
+      can_cancel: false,
+      paid_at: "2026-12-08T04:10:00+00:00",
+      invoice: INVOICE,
+    });
+    expect(
+      screen.getByText(
+        "This order was cancelled after you paid. The shop will return your money. If you do not hear from the shop, please call.",
+      ),
+    ).toBeTruthy();
+    expect(buttonNames()).toEqual(["Back to My orders", "Reorder items", "Download invoice"]);
+  });
+
+  it("refunded: info callout with the date, the Refunded on row and the invoice button", async () => {
+    await openDetail({
+      status: "cancelled",
+      cancelled_at: "2026-12-09T05:00:00+00:00",
+      cancel_reason: "admin",
+      payment_state: "refunded",
+      payment_status: "refunded",
+      can_pay: false,
+      can_cancel: false,
+      paid_at: "2026-12-08T04:10:00+00:00",
+      refunded_at: "2026-12-12T05:00:00+00:00",
+      invoice: INVOICE,
+    });
+    expect(
+      screen.getByText("Your payment was refunded on 12 Dec 2026. Banks usually show it in 5 to 7 working days."),
+    ).toBeTruthy();
+    expect(screen.getByText("12 Dec 2026, 10:30 am")).toBeTruthy();
+    expect(screen.getByText("Refunded")).toBeTruthy();
+    expect(buttonNames()).toEqual(["Back to My orders", "Reorder items", "Download invoice"]);
+  });
+});
+
+describe("Invoice download errors (D-14, UI-43)", () => {
+  const PAID_FIELDS = { payment_state: "paid", payment_status: "paid", can_pay: false, invoice: INVOICE } as const;
+  const press = async () => {
+    await act(async () => {
+      fireEvent.press(screen.getByRole("button", { name: "Download invoice" }));
+    });
+  };
+
+  afterEach(() => resetOnlineForTests());
+
+  it.each([
+    [new ApiError(409, "business_details_missing", "Open Settings and add the shop's GST number"), "The invoice is not ready yet. Please call the shop."],
+    [new ApiError(404, "not_found", "Not found"), "We could not find that invoice."],
+    [new ApiError(500, "http_500", "boom"), "We could not download the invoice. Check your internet connection and try again."],
+    [new ApiError(0, "network_error", "Cannot reach the server."), "We could not download the invoice. Check your internet connection and try again."],
+  ])("maps %p to the member's sentence and leaves the button idle", async (error, sentence) => {
+    mockApiFetch.mockRejectedValueOnce(error);
+    await openDetail(PAID_FIELDS);
+    await press();
+    expect(await screen.findByText(sentence)).toBeTruthy();
+    expect(screen.queryByText(/Settings/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Download invoice" }).props.accessibilityState.disabled).toBe(false);
+    expect(mockShare).not.toHaveBeenCalled();
+  });
+
+  it("shows Preparing invoice while the PDF is on its way, and ignores a second tap", async () => {
+    const hold = gate();
+    mockApiFetch.mockImplementationOnce(async () => {
+      await hold.promise;
+      return { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(4) };
+    });
+    await openDetail(PAID_FIELDS);
+    await press();
+    const preparing = await screen.findByRole("button", { name: "Preparing invoice…" });
+    expect(preparing.props.accessibilityState.disabled).toBe(true);
+    await act(async () => {
+      hold.open();
+    });
+    await waitFor(() => expect(mockShare).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole("button", { name: "Download invoice" })).toBeTruthy();
+  });
+
+  it("offline: the standard offline toast and no request", async () => {
+    await openDetail(PAID_FIELDS);
+    markOffline();
+    await press();
+    expect(await screen.findByText("You are offline. Connect to the internet and try again.")).toBeTruthy();
+    expect(world.calls.filter((call) => call.path.endsWith("/invoice"))).toHaveLength(0);
+    expect(mockApiFetch).not.toHaveBeenCalled();
+  });
+
+  it("says the invoice could not be opened when this phone cannot share files", async () => {
+    mockShareAvailable.mockResolvedValue(false);
+    await openDetail(PAID_FIELDS);
+    await press();
+    expect(
+      await screen.findByText("We could not download the invoice. Check your internet connection and try again."),
+    ).toBeTruthy();
+    expect(mockShare).not.toHaveBeenCalled();
+  });
+});
+
+describe("Cancel order sheet for a paid order", () => {
+  const PAID_LINE = "You have already paid for this order. The shop will return your money. This can take a few days.";
+
+  it("adds the refund line when the order is already paid", async () => {
+    await openDetail({ payment_state: "paid", payment_status: "paid", can_pay: false, paid_at: "2026-12-08T04:10:00+00:00" });
+    fireEvent.press(screen.getByRole("button", { name: "Cancel order" }));
+    expect(within(sheet()).getByText(/The items go back on the shop's shelf\./)).toBeTruthy();
+    expect(within(sheet()).getByText(new RegExp(PAID_LINE.replace(/\./g, "\\.")))).toBeTruthy();
+  });
+
+  it("does not add it for an unpaid order", async () => {
+    await openDetail({});
+    fireEvent.press(screen.getByRole("button", { name: "Cancel order" }));
+    expect(within(sheet()).queryByText(/You have already paid/)).toBeNull();
+    expect(screen.getByText("The items go back on the shop's shelf. You can place a new order any time.")).toBeTruthy();
+  });
+});
+
+describe("Orders list payment chips (D-06)", () => {
+  it("shows no payment chip on a cancelled order that was never paid, and Credit · unpaid on a credit order", async () => {
+    world.orders = [
+      { ...NEWER, id: "44444444-4444-4444-8444-444444444444", order_no: "ORD/26-27/00004", payment_method: "credit", payment_state: "credit_unpaid", payment_status: "pending" },
+      { ...OLDER, status: "cancelled", cancel_reason: "expired", payment_state: "none", can_pay: false, can_cancel: false },
+    ];
+    renderWithApp(<OrdersScreen />);
+    const cards = await screen.findAllByTestId("order-card");
+    expect(within(cards[0]).getByText("Credit · unpaid")).toBeTruthy();
+    expect(within(cards[1]).getByText("Cancelled")).toBeTruthy();
+    expect(within(cards[1]).queryByTestId("payment-chip")).toBeNull();
   });
 });

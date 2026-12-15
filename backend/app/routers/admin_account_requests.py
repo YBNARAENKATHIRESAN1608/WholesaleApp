@@ -49,6 +49,9 @@ class AccountRequestOut(AccountRequestRow):
     state_code: str
     reject_reason: str | None
     decided_by_username: str | None
+    # DPDP consent (D-20). Both are null on requests made before Phase 4.
+    privacy_accepted_at: datetime | None
+    privacy_notice_version: str | None
     # Plain sentences for the owner: the same mobile, e-mail or GSTIN already used elsewhere.
     possible_duplicates: list[str]
 
@@ -147,6 +150,8 @@ def _out(db: Session, row: AccountRequest) -> AccountRequestOut:
         state_code=row.state_code,
         reject_reason=row.reject_reason,
         decided_by_username=decider.username if decider is not None else None,
+        privacy_accepted_at=row.privacy_accepted_at,
+        privacy_notice_version=row.privacy_notice_version,
         possible_duplicates=_possible_duplicates(db, row),
     )
 

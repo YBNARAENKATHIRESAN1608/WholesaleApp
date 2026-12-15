@@ -35,6 +35,9 @@ export interface AccountRequestOut extends AccountRequestRow {
   decided_by_username: string | null;
   /** Plain warnings: the same mobile, e-mail or GSTIN is already used by a member or another request. */
   possible_duplicates: string[];
+  /** When the retailer accepted the privacy notice, and which version (D-20). Null on requests sent before consent was saved. */
+  privacy_accepted_at: string | null;
+  privacy_notice_version: string | null;
 }
 
 export interface ApproveOut {

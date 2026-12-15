@@ -1,3 +1,5 @@
+**Handover file:** read `AGENTS.md` at the project root first (project summary, rules, current status). Update its "Current status" section at the end of every session.
+
 <!-- GSD:project-start source:PROJECT.md -->
 
 ## Project

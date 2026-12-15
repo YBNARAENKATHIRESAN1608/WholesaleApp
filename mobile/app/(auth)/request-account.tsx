@@ -117,6 +117,13 @@ const MESSAGES = {
   checkField: "Check this field.",
 } as const;
 
+/**
+ * The version of the notice text below, sent with every request as the consent the person saw (D-20).
+ * ANY change to the notice text needs a new version here AND in the server's allow-list
+ * (backend account_requests), or the server refuses the request.
+ */
+export const PRIVACY_NOTICE_VERSION = "2026-12-10";
+
 const PRIVACY_NOTICE =
   "We use these details only to review your request and to run your account: orders, invoices and delivery. " +
   "Only the shop owner and staff can see them. They are never sold or shared for advertising. " +
@@ -220,6 +227,7 @@ function validate(values: Values): Validation {
       username: values.username.trim().toLowerCase(),
       password: values.password,
       privacy_accepted: true,
+      privacy_notice_version: PRIVACY_NOTICE_VERSION,
       website: values.website,
     },
   };

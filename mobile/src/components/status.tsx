@@ -26,11 +26,13 @@ const ORDER_STATUS: Record<string, ChipLook> = {
   cancelled: { label: "Cancelled", icon: "close-circle-outline", ...chip.cancelled },
 };
 
-const PAYMENT_STATUS: Record<string, ChipLook> = {
+// The five payment looks (UI-SPEC A Color). The first four keys also name the Phase 3 `payment_status`.
+const PAYMENT_STATE: Record<string, ChipLook> = {
   pending: { label: "Payment pending", icon: "time-outline", ...chip.paymentPending },
   paid: { label: "Paid", icon: "checkmark-circle-outline", ...chip.delivered },
-  failed: { label: "Payment failed", icon: "alert-circle-outline", ...chip.cancelled },
-  refunded: { label: "Refunded", icon: "return-down-back-outline", ...chip.neutral },
+  failed: { label: "Payment failed", icon: "close-circle", ...chip.cancelled },
+  refunded: { label: "Refunded", icon: "arrow-undo", ...chip.neutral },
+  credit_unpaid: { label: "Credit · unpaid", icon: "card-outline", ...chip.placed },
 };
 
 function capitalise(value: string): string {
@@ -83,22 +85,21 @@ export function StatusChip({ status }: StatusChipProps) {
 }
 
 export interface PaymentChipProps {
-  /** pending (the only value in Phase 3), paid, failed or refunded. */
-  paymentStatus: string;
+  /** The server's `payment_state`: pending, paid, failed, refunded, credit_unpaid or none (renders nothing). */
+  paymentState?: string;
+  /** The Phase 3 `payment_status` (pending, paid, failed, refunded), used when no `paymentState` is given. */
+  paymentStatus?: string;
 }
 
-export function PaymentChip({ paymentStatus }: PaymentChipProps) {
-  const look = PAYMENT_STATUS[paymentStatus] ?? {
-    label: capitalise(paymentStatus),
+export function PaymentChip({ paymentState, paymentStatus }: PaymentChipProps) {
+  const key = paymentState ?? paymentStatus;
+  if (key === undefined || key === "none") return null;
+  const look = PAYMENT_STATE[key] ?? {
+    label: capitalise(key),
     icon: "ellipse-outline" as IconName,
     ...chip.neutral,
   };
   return <Chip look={look} testID="payment-chip" />;
-}
-
-/** The neutral "Coming soon" chip beside Pay online. */
-export function ComingSoonChip() {
-  return <Chip look={{ label: "Coming soon", icon: "time-outline", ...chip.neutral }} testID="coming-soon-chip" />;
 }
 
 // ---------------------------------------------------------------------------------------------

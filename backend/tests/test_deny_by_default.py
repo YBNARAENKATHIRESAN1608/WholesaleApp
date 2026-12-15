@@ -20,6 +20,7 @@ from starlette.routing import Route
 from app.core.auth import authenticate, get_current_user, require_admin
 from app.core.ratelimit import (
     enforce_account_request_rate_limit,
+    enforce_payment_page_rate_limit,
     enforce_request_status_rate_limit,
 )
 from app.main import PUBLIC_ROUTES
@@ -33,12 +34,15 @@ WEBHOOK_SECRET = "whsec_test_secret"  # noqa: S105
 
 # What each reviewed public route answers to a request with no token and an empty body (D-13).
 # Everything not listed here must answer 401. The submit route has no database in these apps, so
-# it gets as far as its database dependency: 503 db_unavailable.
+# it gets as far as its database dependency: 503 db_unavailable. The two /pay routes behave the
+# same way: they pass their limiter, then need the database the walker apps do not have.
 PUBLIC_UNAUTHENTICATED_STATUS = {
     ("GET", "/health"): 200,
     ("POST", "/webhooks/razorpay"): 401,  # unsigned
     ("GET", "/account-requests/status"): 401,  # no status token
     ("POST", "/account-requests"): 503,  # passes its rate limiter, then needs the database
+    ("GET", "/pay/{token}"): 503,  # passes its rate limiter, then needs the database
+    ("POST", "/pay/{token}/confirm"): 503,  # passes its rate limiter, then needs the database
 }
 
 # Public routes that must depend on a rate limiter: the liveness probe and the webhook (which
@@ -48,7 +52,11 @@ ACCOUNT_REQUEST_LIMITERS = {
     ("POST", "/account-requests"): enforce_account_request_rate_limit,
     ("GET", "/account-requests/status"): enforce_request_status_rate_limit,
 }
-LIMITERS = frozenset(ACCOUNT_REQUEST_LIMITERS.values())
+PAYMENT_PAGE_LIMITERS = {
+    ("GET", "/pay/{token}"): enforce_payment_page_rate_limit,
+    ("POST", "/pay/{token}/confirm"): enforce_payment_page_rate_limit,
+}
+LIMITERS = frozenset(ACCOUNT_REQUEST_LIMITERS.values()) | frozenset(PAYMENT_PAGE_LIMITERS.values())
 
 PRODUCTION = {
     "ENV": "production",
@@ -260,13 +268,16 @@ def app(request, build):
 # ---- the public set ---------------------------------------------------------------------
 
 
-def test_public_routes_are_exactly_the_four_reviewed_routes():
+def test_public_routes_are_exactly_the_six_reviewed_routes():
     assert PUBLIC_ROUTES == {
         ("GET", "/health"),
         ("POST", "/webhooks/razorpay"),
         ("POST", "/account-requests"),
         ("GET", "/account-requests/status"),
+        ("GET", "/pay/{token}"),
+        ("POST", "/pay/{token}/confirm"),
     }
+    assert len(PUBLIC_ROUTES) == 6
     assert set(PUBLIC_UNAUTHENTICATED_STATUS) == PUBLIC_ROUTES
 
 
@@ -289,6 +300,9 @@ def test_the_walkers_see_every_known_route(app):
         ("POST", "/admin/account-requests/{request_id}/reject"),
         ("POST", "/account-requests"),
         ("GET", "/account-requests/status"),
+        ("GET", "/pay/{token}"),
+        ("POST", "/pay/{token}/confirm"),
+        ("POST", "/orders/{order_id}/payment-session"),
     }
 
 
@@ -322,6 +336,20 @@ def test_every_account_request_route_depends_on_its_rate_limiter(app):
     assert set(found) == set(ACCOUNT_REQUEST_LIMITERS)
     for key, limiter in ACCOUNT_REQUEST_LIMITERS.items():
         assert limiter in flattened_calls(found[key]), key
+        assert found[key].dependant.dependencies[0].call is limiter, key
+    assert public_routes_without_limiter(app) == []
+
+
+def test_every_payment_page_route_has_its_rate_limiter_first(app):
+    """The member's checkout page and its confirm call: the limiter runs before the database, the
+    body and the signature check (T-04-25)."""
+    found = {}
+    for route in _api_routes(app):
+        for method in _methods(route):
+            if (method, route.path) in PAYMENT_PAGE_LIMITERS:
+                found[(method, route.path)] = route
+    assert set(found) == set(PAYMENT_PAGE_LIMITERS)
+    for key, limiter in PAYMENT_PAGE_LIMITERS.items():
         assert found[key].dependant.dependencies[0].call is limiter, key
     assert public_routes_without_limiter(app) == []
 
@@ -619,13 +647,15 @@ def test_webhook_secret_unset_fails_closed_even_with_a_signature(make_app, repo)
         assert response.status_code == 401
 
 
-def test_webhook_with_the_correct_signature_is_accepted(build):
+def test_webhook_with_the_correct_signature_needs_the_database(build):
+    # A verified delivery that cannot be stored must make Razorpay retry (D-03): with no database
+    # the answer is 503 db_unavailable, never 401 (signature fine) and never a silent 200.
     body = b'{"event":"payment.captured","payload":{}}'
     response = TestClient(build(ENV="development")).post(
         "/webhooks/razorpay", content=body, headers={"X-Razorpay-Signature": _sign(body)}
     )
-    assert response.status_code == 200
-    assert response.json() == {"status": "accepted"}
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Database not configured", "code": "db_unavailable"}
 
 
 def test_webhook_content_length_above_1_mib_is_413(build):
@@ -642,7 +672,9 @@ def test_webhook_body_of_exactly_1_mib_is_read(build):
     response = TestClient(build(ENV="development")).post(
         "/webhooks/razorpay", content=body, headers={"X-Razorpay-Signature": _sign(body)}
     )
-    assert response.status_code == 200
+    # Read in full and verified (not 413, not 401); it then reaches the database dependency.
+    assert response.status_code == 503
+    assert response.json()["code"] == "db_unavailable"
 
 
 def test_webhook_chunked_body_above_1_mib_is_413(build):

@@ -355,6 +355,27 @@ describe("one endSession for every way out (AR-09 / IN-03)", () => {
     await waitFor(() => expect(statusText()).toBe("needs-password-change|"));
     expect(supabase.auth.signOut).not.toHaveBeenCalled();
   });
+
+  it("403 password_change_required mid-session (admin reset the password) opens Change password", async () => {
+    await signedInMember();
+    reply({ status: 403, body: { code: "password_change_required", detail: "x" } });
+    const { apiFetch } = jest.requireActual("../lib/api") as typeof import("../lib/api");
+    await act(async () => {
+      await apiFetch("/cart").catch(() => undefined);
+    });
+    await waitFor(() => expect(statusText()).toBe("needs-password-change|"));
+    expect(supabase.auth.signOut).not.toHaveBeenCalled();
+  });
+
+  it("403 member_required mid-session ends the session with the not-a-member notice", async () => {
+    const { queryClient } = await signedInMember();
+    reply({ status: 403, body: { code: "member_required", detail: "x" } });
+    const { apiFetch } = jest.requireActual("../lib/api") as typeof import("../lib/api");
+    await act(async () => {
+      await apiFetch("/cart").catch(() => undefined);
+    });
+    await expectEnded(queryClient, "This account cannot use this app. Please call the shop.");
+  });
 });
 
 describe("sign-in failures (UI-SPEC Login errors)", () => {

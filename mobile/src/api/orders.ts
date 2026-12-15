@@ -1,10 +1,11 @@
-// Orders for the member app (ORD-01, D-08). Placing an order sends ONLY the delivery address and the
-// notes, plus one Idempotency-Key per checkout visit: the server prices everything itself and, when
+// Orders for the member app (ORD-01, D-08). Placing an order sends ONLY the delivery address, the
+// notes and the payment method, plus one Idempotency-Key per checkout visit: the server prices everything itself and, when
 // the same key arrives again, answers with the order it already made (SEC-04, T-03-72, T-03-73).
 // Money arrives as strings and is shown as it is.
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { ApiError, apiJson } from "../lib/api";
+import { returnUrl } from "../lib/payment";
 import { cartKey, type CartOut } from "./cart";
 
 export interface OrderItem {
@@ -21,12 +22,34 @@ export interface OrderItem {
   line_total: string;
 }
 
+/** What the member is told about the money (server's `payment_state`, 04-03). */
+export type PaymentState = "pending" | "paid" | "failed" | "refunded" | "credit_unpaid" | "none";
+
+export type CancelReason = "member" | "admin" | "expired";
+
+export interface OrderInvoice {
+  number: string;
+  date: string;
+  total: string;
+  printable: boolean;
+}
+
 export interface OrderOut {
   id: string;
   order_no: string;
   status: string;
   payment_method: string;
   payment_status: string;
+  payment_state: PaymentState;
+  /** When an unpaid online order is cancelled for non-payment (ISO), or null. */
+  payment_due_at: string | null;
+  /** True while the member may still pay: online, Placed, unpaid, before the deadline. */
+  can_pay: boolean;
+  paid_at: string | null;
+  refunded_at: string | null;
+  cancel_reason: CancelReason | null;
+  needs_review: boolean;
+  invoice: OrderInvoice | null;
   subtotal: string;
   gst_total: string;
   total: string;
@@ -49,7 +72,11 @@ export interface OrderSummary {
   id: string;
   order_no: string;
   status: string;
+  payment_method: string;
   payment_status: string;
+  payment_state: PaymentState;
+  needs_review: boolean;
+  cancel_reason: CancelReason | null;
   total: string;
   item_count: number;
   placed_at: string;
@@ -77,9 +104,13 @@ export const EMPTY_CART: CartOut = {
   has_issues: false,
 };
 
+export type PaymentMethod = "online" | "credit";
+
 export interface PlaceOrderInput {
   deliveryAddress: string;
   notes: string;
+  /** "credit" is accepted by the server only for members the owner has allowed (403 credit_not_allowed). */
+  paymentMethod: PaymentMethod;
   /** Created once when Checkout opens and reused for every retry of the same order. */
   idempotencyKey: string;
 }
@@ -88,13 +119,14 @@ export interface PlaceOrderInput {
 export function usePlaceOrder() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ deliveryAddress, notes, idempotencyKey }: PlaceOrderInput) =>
+    mutationFn: ({ deliveryAddress, notes, paymentMethod, idempotencyKey }: PlaceOrderInput) =>
       apiJson<OrderOut>("/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json", "Idempotency-Key": idempotencyKey },
         body: JSON.stringify({
           delivery_address: deliveryAddress.trim(),
           notes: notes.trim() === "" ? null : notes.trim(),
+          payment_method: paymentMethod,
         }),
       }),
     onSuccess: (order) => {
@@ -124,6 +156,32 @@ export function useOrder(id: string | undefined) {
     enabled: Boolean(id),
     // A 404 (unknown id, or another member's order) is the answer; asking again changes nothing.
     retry: (failures, error) => !(error instanceof ApiError && error.status === 404) && failures < 1,
+  });
+}
+
+/** How often the Payment screen re-reads the order after the checkout browser closes, and how many times (30 s). */
+export const PAYMENT_POLL_MS = 3000;
+export const PAYMENT_POLL_MAX = 10;
+
+export interface PaymentSessionOut {
+  /** The checkout page's address on the API server, for example "/pay/<one-time token>". */
+  path: string;
+  expires_at: string;
+}
+
+/**
+ * POST /orders/{id}/payment-session. Only the return address is sent; the server prices and validates
+ * everything (D-01). Callers read `ApiError.code`: payments_not_configured (503), not_payable (409),
+ * invalid_return_url (422), payment_gateway_error (502).
+ */
+export function usePaymentSession() {
+  return useMutation({
+    mutationFn: (orderId: string) =>
+      apiJson<PaymentSessionOut>(`/orders/${encodeURIComponent(orderId)}/payment-session`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ return_url: returnUrl() }),
+      }),
   });
 }
 

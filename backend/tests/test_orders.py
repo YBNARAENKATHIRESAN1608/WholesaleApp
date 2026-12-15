@@ -273,7 +273,8 @@ def test_the_list_holds_only_my_orders_newest_first(
     assert first["item_count"] == 2
     assert first["total"] == "3717.00"
     assert set(first) == {
-        "id", "order_no", "status", "payment_status", "total", "item_count", "placed_at",
+        "id", "order_no", "status", "payment_method", "payment_status", "payment_state",
+        "needs_review", "cancel_reason", "total", "item_count", "placed_at",
     }
 
     paged = db_client.get("/orders?page=2&page_size=2", headers=headers).json()

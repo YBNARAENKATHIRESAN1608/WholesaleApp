@@ -140,7 +140,45 @@ Plans:
   4. An admin can manage home banners (image, title, link to a product or category, dates, order, on/off) and set a product of the day and featured products with optional discount labels. The app home screen loads banners, product of the day, featured products and categories from one `/home` call and shows only the active, in-date items.
   5. The admin dashboard shows orders today, pending orders, new orders and recent orders. The audit log screen lists every admin change (actor, action, entity, details, time) and can be filtered. A test confirms that every mutating admin route writes an audit entry.
   6. An online order left unpaid past the payment timeout (default 10 minutes) is cancelled automatically and its stock returned, so abandoned checkouts never hold stock. Credit orders are exempt. A payment arriving after expiry is flagged to the admin and never silently marks the cancelled order paid.
-**Plans**: TBD
+**Plans:** 21 plans
+
+Plans:
+**Wave 1**
+- [ ] 04-01-PLAN.md — Tracer: online order paid through a signed Razorpay webhook gets INV/26-27/0001 in the same transaction; migration 0005; Razorpay adapter and fake (wave 1)
+
+**Wave 2** *(blocked on Wave 1 completion)*
+- [ ] 04-02-PLAN.md — [BLOCKING] Approval record, reportlab/pypdf pins, Noto Sans rupee font, settings documented, live upgrade to 0005 (wave 2)
+- [ ] 04-03-PLAN.md — Backend-served Razorpay checkout page and signed confirm, six reviewed public routes, router mount points (wave 2)
+
+**Wave 3** *(blocked on Wave 2 completion)*
+- [ ] 04-04-PLAN.md — Payment status everywhere: one state rule, failed payments, needs-review flag, admin payment filters, CSV columns (wave 3)
+- [ ] 04-05-PLAN.md — GST invoice PDF (ReportLab), amount in words, member and admin downloads, missing-details path (wave 3)
+- [ ] 04-06-PLAN.md — Promotions API: banners with images, product of the day, featured, filled /home (wave 3)
+- [ ] 04-17-PLAN.md — App Payment screen with in-app Razorpay checkout; expo-web-browser, file-system, sharing pins (wave 3)
+
+**Wave 4** *(blocked on Wave 3 completion)*
+- [ ] 04-07-PLAN.md — Credit switch and credit orders, invoice on confirm, mark paid offline, mark refunded, refund webhook (wave 4)
+- [ ] 04-08-PLAN.md — Dashboard API, audit-log API with checked action codes, DPDP consent record (D-20) (wave 4)
+- [ ] 04-10-PLAN.md — Admin Orders: payment badges, filters, invoice column, Payment card, review banner, new icons (wave 4)
+- [ ] 04-18-PLAN.md — App checkout payment options (online / credit) and Confirmation variants (wave 4)
+
+**Wave 5** *(blocked on Wave 4 completion)*
+- [ ] 04-09-PLAN.md — Unpaid-order expiry sweep (lifespan + reads) and late payments end to end (wave 5)
+- [ ] 04-11-PLAN.md — Admin order actions: mark paid / refunded dialogs, Invoice card and download (wave 5)
+- [ ] 04-12-PLAN.md — Admin Members credit switch and Request consent row (wave 5)
+- [ ] 04-13-PLAN.md — Admin Dashboard as the landing page (wave 5)
+- [ ] 04-19-PLAN.md — App orders payment states and invoice download (wave 5)
+- [ ] 04-20-PLAN.md — App Home banners, product of the day, featured with tags; consent version (wave 5)
+
+**Wave 6** *(blocked on Wave 5 completion)*
+- [ ] 04-14-PLAN.md — Admin Promotions: Banners tab, banner form with preview, product picker (wave 6)
+
+**Wave 7** *(blocked on Wave 6 completion)*
+- [ ] 04-15-PLAN.md — Admin Promotions: Featured products tab and dialog (wave 7)
+- [ ] 04-16-PLAN.md — Admin Audit log screen and plain-English action labels (wave 7)
+
+**Wave 8** *(blocked on Wave 7 completion)*
+- [ ] 04-21-PLAN.md — Phase gate: audit sweep over every mutating admin route, full suites, Razorpay run guides (wave 8)
 **UI hint**: yes
 
 ### Phase 5: Security Hardening & Deployment
@@ -154,6 +192,7 @@ Plans:
   3. The deployment (api, postgres and caddy) comes up with automatic HTTPS. Postgres is not reachable from the internet, and the firewall allows only ports 22, 80 and 443. On the live server, `https://api.<domain>/health` returns ok and every other route returns 401.
   4. A nightly encrypted backup of the database and media is copied off the server, and a restore into a fresh database produces matching data (documented and tested once).
   5. Services restart automatically after a failure, errors are reported to Sentry, and EAS build profiles exist for an Android APK and an iOS TestFlight build. A README explains local setup and how to run each part.
+  6. Rate limits work per real client behind Caddy (carried from Phase 4 review BE-WR-04 and Phase 3 AR-16): uvicorn runs with `--proxy-headers --forwarded-allow-ips=<caddy ip>`, `/webhooks/razorpay` is exempt from the app-wide per-address limiter, and the `/pay/{token}` limits are re-checked behind Caddy.
 **Plans**: TBD
 
 ## Progress

@@ -69,6 +69,17 @@ describe("ImageUpload", () => {
     expect(onFiles.mock.calls[0][0]).toEqual({ accepted: files.slice(0, 2), refused: [], skipped: 3 });
   });
 
+  it("with maxFiles 1 takes a single file: no multiple picker, and extra dropped files are skipped", () => {
+    const onFiles = vi.fn<(picked: PickedFiles) => void>();
+    render(<ImageUpload remaining={5} maxFiles={1} onFiles={onFiles} />);
+    expect(screen.getByLabelText("Add photo")).not.toHaveAttribute("multiple");
+
+    const tile = screen.getByText("Add photo").closest("label") as HTMLElement;
+    const first = photo("one.jpg");
+    fireEvent.drop(tile, { dataTransfer: { files: [first, photo("two.jpg")] } });
+    expect(onFiles.mock.calls[0][0]).toEqual({ accepted: [first], refused: [], skipped: 1 });
+  });
+
   it("accepts photos dropped on the tile", () => {
     const { onFiles } = setup();
     const tile = screen.getByText("Add photo").closest("label") as HTMLElement;

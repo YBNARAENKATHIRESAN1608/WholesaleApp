@@ -17,7 +17,7 @@ function safeReturnPath(from: unknown): string {
   ) {
     return from;
   }
-  return "/products";
+  return "/";
 }
 
 export function LoginPage() {

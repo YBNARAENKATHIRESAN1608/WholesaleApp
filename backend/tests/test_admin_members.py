@@ -667,9 +667,10 @@ def test_an_admin_cannot_deactivate_or_demote_themselves(db_client, admin_header
 
 
 def test_the_last_active_admin_cannot_be_removed(
-    db_client, admin_headers, admin, make_profile, make_token, db_session, local_auth_admin
+    db_client, admin_headers, admin, make_member, make_token, db_session, local_auth_admin
 ):
-    second = make_profile(role="admin")
+    # An admin with complete business details, so becoming a member is allowed.
+    second = make_member(role="admin")
     demoted = db_client.patch(
         f"/admin/members/{second.id}", headers=admin_headers, json={"role": "member"}
     )
@@ -942,3 +943,36 @@ def test_deactivating_twice_keeps_a_token_registered_after_the_first_time(
         f"/admin/members/{member.id}/deactivate", headers=admin_headers
     ).status_code == 200
     assert db_session.scalars(select(DeviceToken)).all() == []
+
+
+def test_an_admin_without_business_details_cannot_become_a_member(
+    db_client, admin_headers, make_profile, db_session
+):
+    # Audit fix: the role change checks the profile as it would be, not only the fields sent.
+    second = make_profile(role="admin", contact_name="Second Admin")
+    response = db_client.patch(
+        f"/admin/members/{second.id}", headers=admin_headers, json={"role": "member"}
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"].startswith("Required for this role:")
+    assert "business_name" in response.json()["detail"]
+    assert db_session.get(Profile, second.id).role == "admin"
+
+
+def test_an_admin_becomes_a_member_when_the_missing_details_are_sent_with_it(
+    db_client, admin_headers, make_profile
+):
+    second = make_profile(role="admin", contact_name="Second Admin")
+    response = db_client.patch(
+        f"/admin/members/{second.id}",
+        headers=admin_headers,
+        json={
+            "role": "member",
+            "business_name": "Second Traders",
+            "phone": "9876500001",
+            "address": "2 Test Street, Chennai",
+            "state_code": "33",
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["role"] == "member"

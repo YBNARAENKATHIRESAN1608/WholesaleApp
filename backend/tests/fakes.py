@@ -10,6 +10,7 @@ from uuid import UUID
 
 from app.services.notifications import AccountApprovedEvent, NewOrderEvent, StatusEvent
 from app.services.profiles import Principal, get_profile_repository
+from app.services.razorpay import RazorpayError
 
 
 @dataclass
@@ -145,8 +146,39 @@ class RecordingNotifier:
         self.approvals.append(event)
 
 
+class FakeRazorpay:
+    """Stands in for the Razorpay gateway: records every order it is asked to create and never
+    touches the network. ``fail=True`` makes ``create_order`` raise ``RazorpayError``."""
+
+    def __init__(self, key_id: str = "rzp_test_fake", fail: bool = False) -> None:
+        self.key_id = key_id
+        self.fail = fail
+        self.orders_created: list[dict[str, Any]] = []
+
+    def create_order(
+        self, *, amount_paise: int, currency: str, receipt: str, notes: dict[str, str]
+    ) -> dict[str, Any]:
+        if self.fail:
+            raise RazorpayError("POST /v1/orders failed with HTTP 500")
+        call = {
+            "amount_paise": amount_paise,
+            "currency": currency,
+            "receipt": receipt,
+            "notes": dict(notes),
+        }
+        self.orders_created.append(call)
+        return {
+            "id": f"order_FAKE{len(self.orders_created):04d}",
+            "amount": amount_paise,
+            "currency": currency,
+            "receipt": receipt,
+            "status": "created",
+        }
+
+
 __all__ = [
     "FakeProfile",
+    "FakeRazorpay",
     "InMemoryProfileRepository",
     "RecordingNotifier",
     "SpyAuthAdmin",

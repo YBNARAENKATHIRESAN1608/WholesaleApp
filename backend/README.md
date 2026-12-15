@@ -213,3 +213,60 @@ backend\.venv\Scripts\python backend\scripts\local_auth.py mint ramesh
 
 `gen-keys` creates a local signing key and key set (it refuses to overwrite them without
 `--force`). `mint` asks for the account's password and prints a bearer token for the local API.
+
+## Razorpay (test mode)
+
+Online payment works with Razorpay's **Test mode**: no real money moves, and nothing here costs
+anything. Until the keys are in place, the Pay button in the app says "Online payment is not set up
+yet" and the order stays saved, so nothing breaks.
+
+1. **Make a free Razorpay account** at razorpay.com and stay in **Test mode** (the switch at the top
+   of the dashboard). You do not need to finish the business verification for test mode.
+2. **Copy the test keys.** In the dashboard open Account & Settings, then API Keys, and generate a
+   test key. You get a **key id** (it starts with `rzp_test_`) and a **key secret** (shown once).
+3. **Put them in `backend\.env`**, and nowhere else:
+
+   ```text
+   RAZORPAY_KEY_ID=<the key id>
+   RAZORPAY_KEY_SECRET=<the key secret>
+   RAZORPAY_WEBHOOK_SECRET=<a secret you make up in step 5>
+   ```
+
+   Never paste the secret into a chat, a README, the app or the admin panel. `backend\.env` is ignored
+   by git on purpose. Restart the API after changing it.
+4. **Switch on automatic capture.** In the dashboard open Account & Settings, then Payment
+   Capture, and choose automatic capture. Razorpay then takes the money as soon as the bank
+   approves it, and the order shows as paid without anyone clicking anything.
+5. **Create the webhook.** In the dashboard open Account & Settings, then Webhooks, add a new
+   webhook, and fill in:
+   - **URL:** your public address plus `/webhooks/razorpay` (see the next step).
+   - **Secret:** type a long secret of your own, then put the same text in `RAZORPAY_WEBHOOK_SECRET`.
+   - **Events:** `payment.captured`, `order.paid`, `payment.failed` and `refund.processed`.
+6. **Give the webhook a public address.** Razorpay's servers must be able to reach your API, and
+   your PC is not on the internet. For tests on this PC use a free tunnel that forwards to port 8000
+   (for example the free Cloudflare Tunnel `cloudflared tunnel --url http://localhost:8000`, or
+   ngrok), and use the address it prints as the webhook URL. The tunnel address changes each time
+   you start it, so update the webhook when it does. On the real server (Phase 5) the VPS address
+   takes its place. Without a webhook the app still finds out about a payment when the member
+   comes back from the payment page, but the webhook is what makes it certain.
+7. **Business details for invoices.** In the admin panel open Settings and fill in the legal
+   name, the GSTIN, the address and the state. Paying works without them, but an invoice cannot
+   be printed until all four are filled in; the PDF then says "Add your business details in
+   Settings to print invoices", and the Dashboard shows a warning.
+
+How it behaves, so nothing surprises you:
+
+- **Test card:** `4100 2800 0000 1007` with any CVV and any future expiry. Razorpay's test bank
+  page asks for a one-time password: type any number of 4 or more digits (shorter ones make the
+  payment fail on purpose).
+- **Payment timeout:** how long a member has to pay an online order is a setting (Settings in the
+  admin panel, "payment timeout", 10 minutes to 24 hours). An online order that is still unpaid
+  after that is **cancelled automatically** and its stock goes back on the shelf. A payment that
+  arrives after the cancel is shown under "Payments to review" until you mark it refunded.
+- **Refunds** are never sent to Razorpay from this app. Refund the customer in the Razorpay
+  dashboard, then press "Mark refunded" on the order in the admin panel so the books match.
+- **Orders on credit** need the "Allow pay later on credit" switch turned on for that member
+  (Members, open the member). They are invoiced when you confirm the order, and you press "Mark
+  paid (offline)" on the order when the money arrives.
+- `PAYMENT_SESSION_MINUTES`, `RATE_LIMIT_PAYMENT_PAGE`, `EXPIRY_SWEEP_SECONDS` and `INVOICE_ROOT`
+  are optional and explained in `backend\.env.example`.

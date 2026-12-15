@@ -635,7 +635,14 @@ def test_the_submit_audit_row_holds_only_a_hash_of_the_key(client, db_session):
     entry = db_session.scalars(
         select(AuditLog).where(AuditLog.action == "account_request.submit")
     ).one()
-    assert entry.details == {"username": "lakshmi.stores", "submit_key_sha256": hash_token(KEY)}
+    row = db_session.scalars(select(AccountRequest)).one()
+    assert entry.details == {
+        "username": "lakshmi.stores",
+        "submit_key_sha256": hash_token(KEY),
+        # D-20: the consent record travels with the submit row.
+        "privacy_notice_version": service.CURRENT_PRIVACY_NOTICE_VERSION,
+        "privacy_accepted_at": row.privacy_accepted_at.isoformat(),
+    }
     assert KEY not in json.dumps(entry.details)
 
 
@@ -838,7 +845,9 @@ def test_the_audit_row_holds_the_username_only(client, db_session):
         select(AuditLog).where(AuditLog.action == "account_request.submit")
     ).one()
     assert entry.actor_id is None
-    assert entry.details == {"username": "lakshmi.stores"}
+    # The username and the D-20 consent record only: no e-mail, phone, address or password.
+    assert set(entry.details) == {"username", "privacy_notice_version", "privacy_accepted_at"}
+    assert entry.details["username"] == "lakshmi.stores"
 
 
 # ---- nothing private in the logs -------------------------------------------------------------

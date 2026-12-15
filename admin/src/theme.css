@@ -328,6 +328,8 @@ a {
 .field {
   display: grid;
   gap: var(--space-sm);
+  /* Side-by-side fields keep their boxes level even when only one has a help line under it. */
+  align-content: start;
 }
 
 .field-label {

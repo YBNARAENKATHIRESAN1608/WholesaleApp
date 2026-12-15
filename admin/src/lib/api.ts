@@ -32,6 +32,21 @@ export function onSessionExpired(listener: SessionExpiredListener): () => void {
   };
 }
 
+/** A 403 that is about the account, not the action: the panel must react to it (sign in again, change password). */
+export type AccessRefusal = "password_change_required" | "account_inactive" | "admin_required";
+export type AccessRefusedListener = (code: AccessRefusal) => void;
+
+const ACCESS_REFUSALS = new Set<string>(["password_change_required", "account_inactive", "admin_required"]);
+const refusedListeners = new Set<AccessRefusedListener>();
+
+/** Called when any request answers 403 with an AccessRefusal code. Returns an unsubscribe. */
+export function onAccessRefused(listener: AccessRefusedListener): () => void {
+  refusedListeners.add(listener);
+  return () => {
+    refusedListeners.delete(listener);
+  };
+}
+
 function baseUrl(): string {
   return (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "";
 }
@@ -81,9 +96,19 @@ async function request(path: string, init: RequestInit, attempt: Attempt): Promi
 
   if (!res.ok) {
     const body = (await res.json().catch(() => ({}))) as { code?: unknown; detail?: unknown };
+    const code = typeof body.code === "string" ? body.code : `http_${res.status}`;
+    if (res.status === 403 && ACCESS_REFUSALS.has(code)) {
+      for (const listener of refusedListeners) {
+        try {
+          listener(code as AccessRefusal);
+        } catch {
+          // A failing listener must not hide the original API error from the caller.
+        }
+      }
+    }
     throw new ApiError(
       res.status,
-      typeof body.code === "string" ? body.code : `http_${res.status}`,
+      code,
       typeof body.detail === "string" ? body.detail : "Request failed",
       body,
     );

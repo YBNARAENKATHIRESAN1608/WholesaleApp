@@ -15,6 +15,18 @@ import {
 
 vi.mock("../lib/supabase", async () => (await import("../test/supabaseFake")).mockSupabase());
 
+const emptyDashboard = {
+  new_orders: 0,
+  pending_orders: 0,
+  orders_today: 0,
+  payments_to_review: 0,
+  recent_orders: [],
+  business_details_complete: true,
+  business_details_missing: [],
+  payments_configured: true,
+  generated_at: "2026-12-11T10:00:00Z",
+};
+
 function MembersStub() {
   usePageTitle("Members");
   return <h1>Members</h1>;
@@ -65,7 +77,7 @@ const sidebar = () => screen.getByRole("navigation", { name: "Main" }).closest("
 const menuButton = () => screen.getByRole("button", { name: "Open menu" });
 
 describe("office shell (wide)", () => {
-  it("puts the skip link first, lists the seven sections in order and marks the current one", async () => {
+  it("puts the skip link first, lists the ten sections in order (Dashboard first) and marks the current one", async () => {
     await renderShell("/members");
     const user = userEvent.setup();
 
@@ -77,16 +89,39 @@ describe("office shell (wide)", () => {
     const nav = screen.getByRole("navigation", { name: "Main" });
     const links = within(nav).getAllByRole("link");
     expect(links.map((a) => a.textContent)).toEqual([
+      "Dashboard",
       "Orders",
       "Products",
       "Categories",
       "Members",
       "Requests",
+      "Promotions",
       "Import / Export",
+      "Audit log",
       "Settings",
     ]);
-    expect(links.filter((a) => a.getAttribute("aria-current") === "page")).toEqual([links[3]]);
+    expect(links.filter((a) => a.getAttribute("aria-current") === "page")).toEqual([links[4]]);
     expect(screen.getByText("Wholesale Admin", { selector: ".sidebar-brand span" })).toBeVisible();
+  });
+
+  it("marks Dashboard (home icon) current only on '/', never on another page", async () => {
+    mockApi({ "GET /admin/session": adminSession, "GET /admin/dashboard": { ...emptyDashboard } });
+    const { router } = renderRoutes("/", { extraRoutes });
+    await screen.findByText("Signed in as owner");
+    const nav = screen.getByRole("navigation", { name: "Main" });
+    const dashboard = within(nav).getByRole("link", { name: "Dashboard" });
+    expect(dashboard).toHaveAttribute("aria-current", "page");
+    expect(dashboard).toHaveAttribute("href", "/");
+    expect(dashboard.querySelector("svg")).not.toBeNull();
+    expect(await screen.findByRole("heading", { level: 1, name: "Dashboard" })).toBeInTheDocument();
+    const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
+    expect(within(crumbs).getByText("Dashboard")).toHaveAttribute("aria-current", "page");
+
+    await act(async () => {
+      await router.navigate("/members");
+    });
+    expect(within(nav).getByRole("link", { name: "Dashboard" })).not.toHaveAttribute("aria-current");
+    expect(within(nav).getByRole("link", { name: "Members" })).toHaveAttribute("aria-current", "page");
   });
 
   it("moves focus to the main region when the skip link is used", async () => {
@@ -157,7 +192,7 @@ describe("office shell (narrow drawer)", () => {
     expect(menuButton()).toHaveAttribute("aria-expanded", "true");
     expect(sidebar()).not.toHaveAttribute("inert");
     expect(screen.getByTestId("scrim")).toBeInTheDocument();
-    expect(within(sidebar()).getByRole("link", { name: "Orders" })).toHaveFocus();
+    expect(within(sidebar()).getByRole("link", { name: "Dashboard" })).toHaveFocus();
   });
 
   it("traps Tab and Shift+Tab inside the drawer", async () => {
@@ -323,11 +358,17 @@ describe("new-requests counter", () => {
 
   const navLinks = () => within(screen.getByRole("navigation", { name: "Main" })).getAllByRole("link");
 
-  it("puts Requests between Members and Import / Export with the inbox icon", async () => {
+  it("puts Requests after Members and Promotions (tag icon) after Requests, before Import / Export", async () => {
     await shellWithRequests(0);
     const names = navLinks().map((a) => a.textContent);
     expect(names.indexOf("Requests")).toBe(names.indexOf("Members") + 1);
-    expect(names.indexOf("Import / Export")).toBe(names.indexOf("Requests") + 1);
+    expect(names.indexOf("Promotions")).toBe(names.indexOf("Requests") + 1);
+    expect(names.indexOf("Import / Export")).toBe(names.indexOf("Promotions") + 1);
+    const promotions = within(screen.getByRole("navigation", { name: "Main" })).getByRole("link", {
+      name: "Promotions",
+    });
+    expect(promotions).toHaveAttribute("href", "/promotions");
+    expect(promotions.querySelector("svg")).not.toBeNull();
     const link = within(screen.getByRole("navigation", { name: "Main" })).getByRole("link", { name: "Requests" });
     expect(link).toHaveAttribute("href", "/requests");
     expect(link.querySelector("svg")).not.toBeNull();

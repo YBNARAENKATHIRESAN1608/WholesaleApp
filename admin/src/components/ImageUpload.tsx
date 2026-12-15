@@ -30,13 +30,22 @@ interface ImageUploadProps {
   remaining: number;
   onFiles: (picked: PickedFiles) => void;
   disabled?: boolean;
+  /** The most photos one choice can hand over (default 5). One means the picker takes a single file. */
+  maxFiles?: number;
 }
+
+const DEFAULT_MAX_FILES = 5;
 
 /**
  * The "Add photo" tile (ADM-02): a labelled file picker that also takes dropped files. It is a real
  * <label> around a real file input, so the keyboard works without any extra handling.
  */
-export function ImageUpload({ remaining, onFiles, disabled = false }: ImageUploadProps) {
+export function ImageUpload({
+  remaining,
+  onFiles,
+  disabled = false,
+  maxFiles = DEFAULT_MAX_FILES,
+}: ImageUploadProps) {
   const [dragging, setDragging] = useState(false);
   const inputId = useId();
 
@@ -49,7 +58,7 @@ export function ImageUpload({ remaining, onFiles, disabled = false }: ImageUploa
       if (problem) refused.push(problem);
       else good.push(file);
     }
-    const room = Math.max(0, remaining);
+    const room = Math.max(0, Math.min(remaining, maxFiles));
     onFiles({ accepted: good.slice(0, room), refused, skipped: Math.max(0, good.length - room) });
   }
 
@@ -75,7 +84,7 @@ export function ImageUpload({ remaining, onFiles, disabled = false }: ImageUploa
         type="file"
         className="visually-hidden"
         accept={PHOTO_ACCEPT}
-        multiple
+        multiple={maxFiles > 1}
         disabled={disabled}
         onChange={(event) => {
           pick(Array.from(event.target.files ?? []));

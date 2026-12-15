@@ -6,7 +6,7 @@ import { ActivityIndicator, FlatList, Pressable, useWindowDimensions, View } fro
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useOrders, type OrderSummary } from "../../../src/api/orders";
-import { StatusChip } from "../../../src/components/status";
+import { PaymentChip, StatusChip } from "../../../src/components/status";
 import { Button, EmptyState, ErrorState, ScreenHeader, Skeleton, Text } from "../../../src/components/ui";
 import { formatDate, formatMoney, plural } from "../../../src/lib/format";
 import { colors, radius, shadow, space } from "../../../src/theme/tokens";
@@ -22,6 +22,7 @@ function OrderCard({ order, stacked, onOpen }: { order: OrderSummary; stacked: b
       <Text role="small" muted>
         {itemsAndDate}
       </Text>
+      <PaymentChip paymentState={order.payment_state} />
     </View>
   );
   const money = (
@@ -41,7 +42,7 @@ function OrderCard({ order, stacked, onOpen }: { order: OrderSummary; stacked: b
       android_ripple={{ color: colors.hairline }}
       style={({ pressed }) => [
         {
-          minHeight: 72,
+          minHeight: order.payment_state === "none" ? 72 : 96, // two chips: taller, and it grows with the font
           borderRadius: radius.lg,
           backgroundColor: colors.card,
           padding: space.md,

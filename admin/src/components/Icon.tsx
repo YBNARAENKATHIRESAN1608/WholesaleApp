@@ -36,6 +36,13 @@ const PATHS = {
   inbox: ["M4 13l2-8h12l2 8", "M4 13v6h16v-6", "M4 13h5l1 2h4l1-2h5"],
   clock: ["M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z", "M12 8v4.5l3 1.5"],
   truck: ["M3 6h11v10H3z", "M14 9h4l3 3v4h-7", "M7.5 16a2 2 0 1 0 0 4a2 2 0 1 0 0-4z", "M17.5 16a2 2 0 1 0 0 4a2 2 0 1 0 0-4z"],
+  home: ["M4 11l8-7 8 7", "M6 10v10h12V10", "M10 20v-5h4v5"],
+  tag: ["M3 12V4h8l10 10-8 8L3 12z", "M7.5 8v.01"],
+  history: ["M4.5 12a7.5 7.5 0 1 0 2.2-5.3", "M4 4v4h4", "M12 8v4.5l3 1.5"],
+  star: ["M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.9l-5.2 2.8 1-5.9L3.5 9.7l5.9-.8L12 3.5z"],
+  card: ["M3 6h18v12H3z", "M3 10h18", "M6.5 15h4"],
+  undo: ["M9 4L4 9l5 5", "M4 9h10a6 6 0 0 1 0 12h-3"],
+  file: ["M6 3h8l4 4v14H6z", "M14 3v4h4", "M9 12h6", "M9 16h6"],
 } as const;
 
 export type IconName = keyof typeof PATHS;

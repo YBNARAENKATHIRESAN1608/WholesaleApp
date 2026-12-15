@@ -14,7 +14,7 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Request, Response
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -23,21 +23,47 @@ from app.core.db import get_db
 from app.core.pagination import Page, PageParams, page_params
 from app.models import DeviceToken
 from app.routers.orders import OrderOut
-from app.services import orders, orders_csv
+from app.services import order_expiry, orders, orders_csv, payments
 from app.services.notifications import StatusEvent, run_safely
+from app.services.payments import PaymentState
 from app.services.profiles import Principal
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
+MAX_NOTE = 200
+
 OrderStatus = Literal["placed", "confirmed", "packed", "dispatched", "delivered", "cancelled"]
+# The list and the export also accept "pending": placed or confirmed, still waiting for the owner.
+OrderStatusFilter = Literal[
+    "placed", "confirmed", "packed", "dispatched", "delivered", "cancelled", "pending"
+]
+PaymentFilter = Literal[
+    "pending", "paid", "failed", "refunded", "credit_unpaid", "needs_review"
+]
 
 
 class StatusIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     status: OrderStatus
+
+
+class MarkPaymentIn(BaseModel):
+    """An owner's record of money: a note for the books and the payment state the admin saw."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    note: str | None = Field(default=None, max_length=MAX_NOTE)
+    expected_payment_state: PaymentState
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def _strip_note(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
 
 
 class OrderMemberOut(BaseModel):
@@ -49,9 +75,25 @@ class OrderMemberOut(BaseModel):
     gstin: str | None
 
 
+class AdminPaymentOut(BaseModel):
+    id: UUID
+    provider: str
+    status: str
+    amount: Decimal
+    currency: str
+    razorpay_payment_id: str | None
+    failure_reason: str | None
+    attempts: int
+    note: str | None
+    paid_at: datetime | None
+    refunded_at: datetime | None
+
+
 class AdminOrderOut(OrderOut):
     member: OrderMemberOut
     allowed_next: list[str]
+    needs_review_reason: str | None
+    payment: AdminPaymentOut | None
 
 
 class AdminOrderRow(BaseModel):
@@ -60,6 +102,9 @@ class AdminOrderRow(BaseModel):
     status: str
     payment_method: str
     payment_status: str
+    payment_state: PaymentState
+    needs_review: bool
+    invoice_number: str | None
     total: Decimal
     item_count: int
     placed_at: datetime
@@ -74,7 +119,8 @@ class CountersOut(BaseModel):
 
 
 def order_filters(
-    status: OrderStatus | None = None,
+    status: OrderStatusFilter | None = None,
+    payment: PaymentFilter | None = None,
     member_id: UUID | None = None,
     q: str | None = Query(None, max_length=64),
     placed_from: date | None = None,
@@ -84,6 +130,7 @@ def order_filters(
     """The filters of the list (and, later, the CSV export), read from the query string."""
     return orders.OrderFilters(
         status=status,
+        payment=payment,
         member_id=member_id,
         q=q,
         placed_from=placed_from,
@@ -99,6 +146,7 @@ def list_orders(
     _principal: Principal = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> Page[AdminOrderRow]:
+    order_expiry.sweep_before_read(db)
     return orders.list_orders_admin(db, filters, params)
 
 
@@ -135,6 +183,7 @@ def read_order(
     _principal: Principal = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> AdminOrderOut:
+    order_expiry.sweep_before_read(db)
     order = orders.get_order(db, order_id)
     return AdminOrderOut(**orders.admin_order_out(db, order))
 
@@ -168,3 +217,39 @@ def set_order_status(
     except Exception as exc:  # noqa: BLE001 - the status change is already saved
         logger.warning("status push not queued: %s", type(exc).__name__)
     return out
+
+
+@router.post("/orders/{order_id}/mark-paid", response_model=AdminOrderOut)
+def mark_order_paid(
+    order_id: UUID,
+    body: MarkPaymentIn,
+    principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> AdminOrderOut:
+    """Record a payment taken outside Razorpay (credit settled, cash, bank transfer)."""
+    order = payments.mark_paid_offline(
+        db,
+        principal.user_id,
+        order_id,
+        note=body.note,
+        expected_state=body.expected_payment_state,
+    )
+    return AdminOrderOut(**orders.admin_order_out(db, order))
+
+
+@router.post("/orders/{order_id}/mark-refunded", response_model=AdminOrderOut)
+def mark_order_refunded(
+    order_id: UUID,
+    body: MarkPaymentIn,
+    principal: Principal = Depends(require_admin),
+    db: Session = Depends(get_db),
+) -> AdminOrderOut:
+    """Record a refund the owner made outside the app. Nothing is sent to Razorpay (D-05)."""
+    order = payments.mark_refunded(
+        db,
+        principal.user_id,
+        order_id,
+        note=body.note,
+        expected_state=body.expected_payment_state,
+    )
+    return AdminOrderOut(**orders.admin_order_out(db, order))

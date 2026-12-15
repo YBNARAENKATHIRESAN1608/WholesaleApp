@@ -66,7 +66,8 @@ apart from each other will not work.
   looks broken; there is simply no push. Push needs the development build (see "Owner actions").
 - **E-mail** is sent by the API, not by the phone. It works once the e-mail settings are filled in
   (see "Owner actions").
-- **Online payment** is a placeholder in this version. It arrives in the next phase.
+- Online payment **does** work in Expo Go: the payment page opens inside the app, so no development
+  build is needed (see "Paying with Razorpay test keys"). Only paying with a UPI app needs a real phone.
 
 ## Owner actions
 
@@ -93,7 +94,7 @@ These are things only you can do (accounts and keys). Nothing here is needed to 
    ```
 
    `init` adds the project id to the app. Install the APK the build produces on your phone. This
-   development build is also needed for online payment later. The version 27.11.0 is the approved
+   development build is not needed for online payment. The version 27.11.0 is the approved
    one; it is run only through `npx` and is never added to the project.
 
 3. **Confirm the placeholders.** The app name is "Wholesale" and the Android package id is
@@ -109,11 +110,46 @@ Small changes, on purpose:
    orange gradient, the logo and the cream background are unchanged.
 2. The tab "Categories" is called "Browse" so that five tab names fit on a small phone.
 3. All text is at least 14px (v5 used 10.5 to 12.5px).
-4. There is no favourites heart, no bell, no demo-login box and no "Pay later on credit" yet. Credit
-   arrives in the next phase.
+4. There is no favourites heart, no bell and no demo-login box. "Pay later on credit" appears at
+   checkout only for members the owner has switched credit on for.
 5. The "Delivering to" caption is not drawn on the header, because small white text on the orange
    gradient cannot be made readable.
-6. The payment screen says "Online payment will be enabled soon" (a placeholder until Razorpay).
+6. Online payment is two steps: place the order, then pay on the next screen. Without Razorpay keys on
+   the server the screen says "Online payment is not set up yet" and the order stays saved.
+
+## Paying with Razorpay test keys
+
+Nobody is charged: this uses Razorpay's Test mode. First set it up on the computer by following
+"Razorpay (test mode)" in `backend\README.md` (account, test keys in `backend\.env`, automatic
+capture, webhook, business details in Settings), then restart the API. Online payment works in Expo
+Go; the payment page opens inside the app.
+
+On the phone:
+
+1. **Pay an online order.** Add products, go to checkout, keep "Pay online" and press "Place order".
+   On the next screen press "Pay ... now". Use the test card **4100 2800 0000 1007**, any 3-digit CVV
+   and any expiry date in the future. Razorpay's test bank page asks for a one-time password: type any
+   number with **4 or more digits** (a shorter one makes the payment fail on purpose, which is a good
+   way to see the failed screen). When it works the app shows "Order placed" and the order says
+   Paid.
+2. **Close without paying.** Place another online order, open the payment page and close it. The
+   order shows "Payment pending" and a deadline. Do not pay it: after the payment timeout set in the
+   admin panel Settings, the order is cancelled by itself and its stock goes back.
+3. **Pay on credit.** In the admin panel open Members, open `ramesh`, and turn on "Allow pay later
+   on credit". On the phone choose "Pay later on credit" at checkout. The order gets its invoice
+   when you confirm it in the admin panel; mark it "Mark paid (offline)" when the money has come.
+4. **Download an invoice.** Open a paid order (or a confirmed credit order) and press "Download
+   invoice". The phone's share sheet opens with the PDF. The rupee sign must print correctly. The
+   same invoice can be downloaded from the order in the admin panel.
+5. **Do not pay twice.** If the screen says "Checking your payment", wait. If a payment is taken
+   but the order was already cancelled, it shows under "Payments to review" in the admin panel
+   until you mark it refunded.
+
+Paying with a UPI app (Google Pay, PhonePe) hands over to that app and needs a real phone with the
+app installed; it cannot be tried in a simulator. Cards and net banking work anywhere.
+
+If the app says "Online payment is not set up yet", the keys are missing or the API was not
+restarted after they were added.
 
 ## Checks
 
@@ -132,7 +168,11 @@ npm --prefix mobile run doctor:deps
 - `check:secrets` looks inside the exported app (`mobile/dist`, so run `bundle` first) for anything
   that belongs to a server secret. It must print `no secrets found`.
 - `check:approved` confirms that only the approved packages are installed. It must print
-  `approved: ok`.
+  `approved: ok`. The three packages added for payments (`expo-web-browser`, `expo-file-system`,
+  `expo-sharing`) are on that list, at exact versions.
+- `npm --prefix mobile audit` may show the one recorded exception (`decode-uri-component` through
+  `query-string` and `expo-router`, see `03-APPROVALS.md`). Any other high or critical finding is a
+  stop.
 
 ## Adding a package
 

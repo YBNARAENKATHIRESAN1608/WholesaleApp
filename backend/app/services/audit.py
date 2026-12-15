@@ -15,6 +15,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from app.models.engagement import AuditLog
+from app.services.audit_actions import AUDIT_ACTIONS
 
 SECRET_KEY_PARTS = ("password", "token", "secret")
 
@@ -46,6 +47,8 @@ def record(
     entity_id: str | None,
     details: dict | None = None,
 ) -> AuditLog:
+    if action not in AUDIT_ACTIONS:
+        raise ValueError(f"unknown audit action {action!r}: add it to AUDIT_ACTIONS")
     entry = AuditLog(
         actor_id=actor_id,
         action=action,

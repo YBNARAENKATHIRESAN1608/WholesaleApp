@@ -136,8 +136,9 @@ export default function ChangePasswordScreen() {
     }
     toast.show(COPY.success, { tone: "success" });
     if (forced) {
-      await recheck(); // the flag is cleared on the server: now a member
-      router.replace("/account");
+      // The flag is cleared on the server: open Home only once the server agrees this is a member.
+      // Otherwise recheck has already moved the app to the right place (Login with a notice).
+      if (await recheck()) router.replace("/");
     } else {
       router.back();
     }

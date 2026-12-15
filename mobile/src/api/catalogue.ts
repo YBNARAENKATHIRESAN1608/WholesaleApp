@@ -34,6 +34,8 @@ export interface ProductCardData {
   moq: number;
   qty_step: number;
   stock_status: StockStatus;
+  /** Home only: the owner's discount label such as "10% OFF". Never used to compute a price. */
+  discount_label?: string | null;
 }
 
 export interface ProductImageUrls {
@@ -54,14 +56,20 @@ export interface BannerData {
   title: string;
   subtitle: string | null;
   image_url: string | null;
+  /** "none", "product", "category" or null: only the last two open something. */
   link_type: string | null;
   link_id: string | null;
+  /** The name of the product or category the banner opens, for the spoken label. */
+  link_name?: string | null;
 }
+
+/** A featured card or the product of the day: the card plus the owner's discount label (display text only). */
+export type FeaturedCardData = ProductCardData & { discount_label: string | null };
 
 export interface HomeData {
   banners: BannerData[];
-  product_of_the_day: ProductCardData | null;
-  featured: ProductCardData[];
+  product_of_the_day: FeaturedCardData | null;
+  featured: FeaturedCardData[];
   categories: CategoryNode[];
 }
 
@@ -142,7 +150,7 @@ export function useProducts(filter: ProductFilter) {
 export function useProduct(id: string | undefined) {
   return useQuery({
     queryKey: ["product", id],
-    queryFn: () => apiJson<ProductDetailData>(`/products/${id}`),
+    queryFn: () => apiJson<ProductDetailData>(`/products/${encodeURIComponent(id ?? "")}`),
     enabled: Boolean(id),
   });
 }

@@ -74,6 +74,8 @@ export interface ButtonProps {
   pending?: boolean;
   disabled?: boolean;
   accessibilityLabel?: string;
+  /** A decorative icon before the label (hidden from TalkBack; the label carries the meaning). */
+  icon?: IconName;
   onPress?: () => void;
   style?: StyleProp<ViewStyle>;
   /** The button's view, for moving accessibility focus to it (ConfirmSheet). */
@@ -106,6 +108,7 @@ export function Button({
   pending = false,
   disabled = false,
   accessibilityLabel,
+  icon,
   onPress,
   style,
   buttonRef,
@@ -150,8 +153,10 @@ export function Button({
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
         />
+      ) : icon ? (
+        <DecorativeIcon name={icon} size={20} color={look.text} />
       ) : null}
-      <Text role="bodyStrong" color={look.text} numberOfLines={1}>
+      <Text role="bodyStrong" color={look.text} numberOfLines={1} style={icon && !pending ? { marginLeft: space.sm } : undefined}>
         {shownLabel}
       </Text>
     </Pressable>

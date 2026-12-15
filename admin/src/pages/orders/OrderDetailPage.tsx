@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router";
-import { Badge } from "../../components/Badge";
 import { Button, type ButtonVariant } from "../../components/Button";
 import { Callout } from "../../components/Callout";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -20,8 +19,10 @@ import {
   type AdminOrderOut,
   type OrderStatusValue,
 } from "./api";
+import { InvoiceCard } from "./InvoiceCard";
 import { ORDER_STATUS_LABEL, OrderStatusBadge, OrderTimeline } from "./OrderStatus";
-import { paymentLabel } from "./OrdersListPage";
+import { PaymentCard, ReviewCallout } from "./PaymentCard";
+import "./orders-payments.css";
 
 const CHANGED_ELSEWHERE = "This order was changed by someone else. Reload to see the latest status.";
 const NO_ALLOWED_NEXT = "Reload the page to update this order.";
@@ -131,7 +132,7 @@ function ItemsCard({ order }: { order: AdminOrderOut }) {
                   <span className="cell-name">
                     <span className="order-wrap">{item.product_name}</span>
                     <span className="text-small text-muted">
-                      {item.sku} · {item.unit}
+                      {item.unit ? `${item.sku} · ${item.unit}` : item.sku}
                     </span>
                   </span>
                 </td>
@@ -203,25 +204,6 @@ function RetailerCard({ order }: { order: AdminOrderOut }) {
       <Link to={`/members/${member.id}`} className="button button-text">
         View retailer
       </Link>
-    </Card>
-  );
-}
-
-function PaymentCard({ order }: { order: AdminOrderOut }) {
-  return (
-    <Card title="Payment" className="order-payment">
-      <dl className="order-facts">
-        <div>
-          <dt className="text-small text-muted">Method</dt>
-          <dd>{order.payment_method.toLowerCase() === "online" ? "Online" : order.payment_method}</dd>
-        </div>
-        <div>
-          <dt className="text-small text-muted">Status</dt>
-          <dd>
-            <Badge tone="neutral">{paymentLabel(order.payment_status)}</Badge>
-          </dd>
-        </div>
-      </dl>
     </Card>
   );
 }
@@ -302,6 +284,8 @@ function OrderDetail({ order, onReload }: { order: AdminOrderOut; onReload: () =
         </div>
       </div>
 
+      <ReviewCallout order={order} />
+
       <div className="order-layout">
         <div className="order-main">
           <ItemsCard order={order} />
@@ -337,8 +321,9 @@ function OrderDetail({ order, onReload }: { order: AdminOrderOut; onReload: () =
               </div>
             )}
           </Card>
+          <PaymentCard order={order} onReload={onReload} />
+          <InvoiceCard order={order} />
           <RetailerCard order={order} />
-          <PaymentCard order={order} />
         </div>
       </div>
 

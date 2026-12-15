@@ -41,6 +41,11 @@ logger = logging.getLogger(__name__)
 # not contain "token", "password" or "secret", or audit.record would drop it.
 SUBMIT_KEY_DETAIL = "submit_key_sha256"
 
+# The privacy-notice versions this server knows (D-20). A new notice text adds its date here and
+# moves CURRENT_PRIVACY_NOTICE_VERSION; an app that sends none is recorded as the current one.
+PRIVACY_NOTICE_VERSIONS: tuple[str, ...] = ("2026-12-10",)
+CURRENT_PRIVACY_NOTICE_VERSION = "2026-12-10"
+
 
 def hash_token(token: str) -> str:
     """SHA-256 (hex) of the status token: the only form of it that is stored."""
@@ -169,6 +174,9 @@ def submit_request(
         raise ApiError(502, "Account service unavailable", "auth_unavailable") from None
 
     try:
+        # D-20: the server's clock and an allow-listed version, never the app's word for either.
+        accepted_at = datetime.now(UTC)
+        notice_version = data.privacy_notice_version or CURRENT_PRIVACY_NOTICE_VERSION
         db.add(
             Profile(
                 id=user_id,
@@ -201,11 +209,17 @@ def submit_request(
             state_code=data.state_code,
             state=state_name(data.state_code),
             token_hash=hash_token(token),
+            privacy_accepted_at=accepted_at,
+            privacy_notice_version=notice_version,
         )
         db.add(request)
         db.flush()
         request_id = request.id
-        details: dict[str, str] = {"username": username}
+        details: dict[str, str] = {
+            "username": username,
+            "privacy_notice_version": notice_version,
+            "privacy_accepted_at": accepted_at.isoformat(),
+        }
         if key_hash is not None:
             details[SUBMIT_KEY_DETAIL] = key_hash
         audit.record(

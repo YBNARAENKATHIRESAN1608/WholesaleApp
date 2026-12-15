@@ -30,6 +30,7 @@ const COPY = {
   authDown: "The sign-in service is not responding. Nothing was changed. Try again in a minute.",
   saveFailed: "We could not save your changes. Nothing was changed. Try again in a moment.",
   success: "Password changed. You are all set.",
+  notConfirmed: "Your password was changed, but we could not confirm your sign-in. Please wait a moment and try again, or sign out and sign in with your new password.",
 } as const;
 
 const byteLength = (value: string) => new TextEncoder().encode(value).length;
@@ -118,9 +119,15 @@ export function ChangePasswordPage() {
       reset(EMPTY); // never leave passwords in the form after a failure
       return;
     }
-    await recheck();
-    toast.success(COPY.success);
-    navigate("/products", { replace: true });
+    // The password is saved. Go Home only when the server confirms this is an admin; otherwise
+    // recheck has already moved the session (sign-in screen with a notice) or it stays on this page.
+    if (await recheck()) {
+      toast.success(COPY.success);
+      navigate("/", { replace: true });
+    } else {
+      setFormError(COPY.notConfirmed);
+      reset(EMPTY);
+    }
   }
 
   async function onSignOut() {

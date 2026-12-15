@@ -25,6 +25,7 @@ REPO_ROOT = BACKEND_DIR.parent
 SCHEMA_NAME_RE = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 
 _EMAIL_RE = re.compile(r"^[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+$")
+_RAZORPAY_KEY_ID_RE = re.compile(r"^rzp_(test|live)_[A-Za-z0-9]{6,40}$")
 _PASSWORD_PLACEHOLDERS = {"<password>", "[your-password]", "[password]", "<your-password>"}
 _URL_RE = re.compile(
     r"^(?P<scheme>[A-Za-z][A-Za-z0-9+.-]*://)(?P<user>[^:/@]*)"
@@ -122,7 +123,18 @@ class Settings(BaseSettings):
     CSV_MAX_ROWS: int = 5000
     CSV_MAX_ERRORS: int = 200
 
+    # Razorpay (PAY-01, PAY-02). With the key id or secret unset, "pay now" answers 503
+    # payments_not_configured (D-04) and nothing is written.
+    RAZORPAY_KEY_ID: str | None = None
+    RAZORPAY_KEY_SECRET: SecretStr | None = None
     RAZORPAY_WEBHOOK_SECRET: SecretStr | None = None
+    # How long a payment-page link stays valid (never past the order's payment deadline).
+    PAYMENT_SESSION_MINUTES: int = 15
+    RATE_LIMIT_PAYMENT_PAGE: str = "30/minute"
+    # Seconds between sweeps that cancel unpaid online orders past their deadline (0 = off).
+    EXPIRY_SWEEP_SECONDS: int = 60
+    # Invoice PDFs live here (relative: under backend/). Never inside MEDIA_ROOT: media is served.
+    INVOICE_ROOT: Path = Path("private/invoices")
     LOG_LEVEL: str = "INFO"
 
     # E-mail to the owner for each new order (NTF-02). With these unset the sender is a no-op.
@@ -236,6 +248,41 @@ class Settings(BaseSettings):
             raise ValueError(f"{info.field_name} must be one rate such as 5/hour")
         return value
 
+    @field_validator("RAZORPAY_KEY_ID")
+    @classmethod
+    def _check_razorpay_key_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        value = value.strip()
+        if not _RAZORPAY_KEY_ID_RE.match(value):
+            raise ValueError("RAZORPAY_KEY_ID must look like rzp_test_xxxxxx or rzp_live_xxxxxx")
+        return value
+
+    @field_validator("RATE_LIMIT_PAYMENT_PAGE")
+    @classmethod
+    def _check_payment_page_rate(cls, value: str) -> str:
+        try:
+            single = len(parse_many(value)) == 1
+        except ValueError:
+            single = False
+        if not single:
+            raise ValueError("RATE_LIMIT_PAYMENT_PAGE must be one rate such as 30/minute")
+        return value
+
+    @field_validator("PAYMENT_SESSION_MINUTES")
+    @classmethod
+    def _check_payment_session_minutes(cls, value: int) -> int:
+        if not 5 <= value <= 60:
+            raise ValueError("PAYMENT_SESSION_MINUTES must be between 5 and 60")
+        return value
+
+    @field_validator("EXPIRY_SWEEP_SECONDS")
+    @classmethod
+    def _check_expiry_sweep_seconds(cls, value: int) -> int:
+        if value != 0 and not 10 <= value <= 3600:
+            raise ValueError("EXPIRY_SWEEP_SECONDS must be 0 (off) or between 10 and 3600")
+        return value
+
     @field_validator("ACCOUNT_REQUEST_MAX_PENDING")
     @classmethod
     def _check_max_pending(cls, value: int) -> int:
@@ -278,6 +325,13 @@ class Settings(BaseSettings):
         self.MEDIA_ROOT = (
             media_root if media_root.is_absolute() else (BACKEND_DIR / media_root).resolve()
         )
+
+        invoice_root = Path(self.INVOICE_ROOT)
+        self.INVOICE_ROOT = (
+            invoice_root if invoice_root.is_absolute() else (BACKEND_DIR / invoice_root).resolve()
+        )
+        if self.INVOICE_ROOT == self.MEDIA_ROOT or self.MEDIA_ROOT in self.INVOICE_ROOT.parents:
+            raise ValueError("INVOICE_ROOT must be outside MEDIA_ROOT")
 
         # The seed passwords file must live outside the repository.
         seed_file = Path(os.path.expanduser(str(self.SEED_PASSWORDS_FILE))).resolve()
@@ -349,6 +403,11 @@ class Settings(BaseSettings):
             and password.get_secret_value()
             and self.SMTP_FROM
         )
+
+    @property
+    def payments_configured(self) -> bool:
+        secret = self.RAZORPAY_KEY_SECRET
+        return bool(self.RAZORPAY_KEY_ID and secret is not None and secret.get_secret_value())
 
     @property
     def jwt_issuer(self) -> str:

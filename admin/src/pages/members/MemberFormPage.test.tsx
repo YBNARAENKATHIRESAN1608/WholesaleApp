@@ -692,6 +692,137 @@ describe("Edit member", () => {
     expect(screen.getAllByText("Optional for admins").length).toBeGreaterThan(0);
   });
 
+  it("allows credit after a confirm that keeps credit off first, saves at once and toasts", async () => {
+    const account = member({ business_name: "Test Traders" });
+    serve(account, {
+      "PATCH /admin/members/m9/credit": () =>
+        member({ business_name: "Test Traders", credit_allowed: true, updated_at: "2026-12-09T11:10:00Z" }),
+    });
+    const user = userEvent.setup();
+    renderRoutes("/members/m9");
+    const card = (await screen.findByRole("heading", { name: "Payment options" })).closest("section");
+    expect(card).not.toBeNull();
+    // The card sits between the form and Account access.
+    const headings = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
+    expect(headings.indexOf("Payment options")).toBeLessThan(headings.indexOf("Account access"));
+    expect(card).toHaveTextContent(
+      "When this is on, Test Traders can choose Pay later on credit at checkout. You collect the money yourself and mark the order paid. It is off by default.",
+    );
+    expect(card).toHaveTextContent("Orders already placed on credit stay on credit.");
+
+    const toggle = within(card as HTMLElement).getByRole("switch", { name: "Allow pay later on credit" });
+    expect(toggle).not.toBeChecked();
+    expect(card).toHaveTextContent("Off");
+
+    await user.click(toggle);
+    const dialog = await dialogNamed("Allow Test Traders to pay later on credit?");
+    expect(dialog).toHaveTextContent(
+      "Test Traders will be able to place orders without paying online. You will need to collect the money yourself and mark each order paid.",
+    );
+    expect(within(dialog).getByRole("button", { name: "Keep credit off" })).toHaveFocus();
+    expect(calls.some((call) => call.method === "PATCH")).toBe(false);
+
+    await user.click(within(dialog).getByRole("button", { name: "Allow credit" }));
+    expect(await screen.findByText("Credit is on for Test Traders.")).toBeInTheDocument();
+    const patch = calls.find((call) => call.method === "PATCH");
+    expect(patch?.body).toEqual({ credit_allowed: true });
+    await waitFor(() =>
+      expect(within(card as HTMLElement).getByRole("switch", { name: "Allow pay later on credit" })).toBeChecked(),
+    );
+    expect(card).toHaveTextContent("On");
+  });
+
+  it("turns credit off with no confirm and toasts", async () => {
+    serve(member({ business_name: "Test Traders", credit_allowed: true }), {
+      "PATCH /admin/members/m9/credit": () =>
+        member({ business_name: "Test Traders", credit_allowed: false, updated_at: "2026-12-09T11:10:00Z" }),
+    });
+    const user = userEvent.setup();
+    renderRoutes("/members/m9");
+    const toggle = await screen.findByRole("switch", { name: "Allow pay later on credit" });
+    expect(toggle).toBeChecked();
+    await user.click(toggle);
+    expect(await screen.findByText("Credit is off for Test Traders.")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(calls.find((call) => call.method === "PATCH")?.body).toEqual({ credit_allowed: false });
+    await waitFor(() => expect(screen.getByRole("switch", { name: "Allow pay later on credit" })).not.toBeChecked());
+  });
+
+  it("sends nothing and leaves the switch off when Keep credit off is chosen", async () => {
+    serve(member({ business_name: "Test Traders" }), {
+      "PATCH /admin/members/m9/credit": () => member({ credit_allowed: true }),
+    });
+    const user = userEvent.setup();
+    renderRoutes("/members/m9");
+    await user.click(await screen.findByRole("switch", { name: "Allow pay later on credit" }));
+    const dialog = await dialogNamed("Allow Test Traders to pay later on credit?");
+    await user.click(within(dialog).getByRole("button", { name: "Keep credit off" }));
+    expect(calls.some((call) => call.method === "PATCH")).toBe(false);
+    expect(screen.getByRole("switch", { name: "Allow pay later on credit" })).not.toBeChecked();
+  });
+
+  it("rolls the switch back and says so when the save fails, and is busy while it runs", async () => {
+    let release: (() => void) | undefined;
+    serve(member({ business_name: "Test Traders" }), {
+      "PATCH /admin/members/m9/credit": () =>
+        new Promise((resolve) => {
+          release = () => resolve(jsonResponse(500, { detail: "boom", code: "server_error" }));
+        }),
+    });
+    const user = userEvent.setup();
+    renderRoutes("/members/m9");
+    await user.click(await screen.findByRole("switch", { name: "Allow pay later on credit" }));
+    const dialog = await dialogNamed("Allow Test Traders to pay later on credit?");
+    await user.click(within(dialog).getByRole("button", { name: "Allow credit" }));
+
+    const busy = await screen.findByRole("switch", { name: "Allow pay later on credit" });
+    await waitFor(() => expect(busy).toBeDisabled());
+    expect(busy).toHaveAttribute("aria-busy", "true");
+    expect(busy).toBeChecked(); // shows the value being saved
+
+    release?.();
+    expect(
+      await screen.findByText("We could not change credit. Nothing was changed. Try again in a moment."),
+    ).toBeInTheDocument();
+    await waitFor(() => expect(busy).toBeEnabled());
+    expect(busy).not.toBeChecked();
+    expect(busy).not.toHaveAttribute("aria-busy");
+    expect(screen.queryByText(/Credit is on for/)).not.toBeInTheDocument();
+  });
+
+  it("moves its own version on after a credit change, so the next save is not a false conflict", async () => {
+    serve(member({ business_name: "Test Traders" }), {
+      "PATCH /admin/members/m9/credit": () =>
+        member({ business_name: "Test Traders", credit_allowed: true, updated_at: "2026-12-09T11:10:00Z" }),
+      "PATCH /admin/members/m9": () =>
+        member({ business_name: "Mine", credit_allowed: true, updated_at: "2026-12-09T11:11:00Z" }),
+    });
+    const user = userEvent.setup();
+    renderRoutes("/members/m9");
+    await user.click(await screen.findByRole("switch", { name: "Allow pay later on credit" }));
+    await user.click(
+      within(await dialogNamed("Allow Test Traders to pay later on credit?")).getByRole("button", {
+        name: "Allow credit",
+      }),
+    );
+    await screen.findByText("Credit is on for Test Traders.");
+    const business = screen.getByLabelText(/^Business name/);
+    await user.clear(business);
+    await user.type(business, "Mine");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Changes saved.")).toBeInTheDocument();
+    const save = calls.filter((call) => call.method === "PATCH").pop();
+    expect(save?.body).toMatchObject({ expected_updated_at: "2026-12-09T11:10:00Z" });
+  });
+
+  it("shows no Payment options card on an admin account", async () => {
+    serve(member({ username: "meena", role: "admin", business_name: null }));
+    renderRoutes("/members/m9");
+    await screen.findByRole("heading", { name: "Account access" });
+    expect(screen.queryByRole("heading", { name: "Payment options" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("switch")).not.toBeInTheDocument();
+  });
+
   it("shows the last-admin message when the server refuses", async () => {
     serve(member({ username: "meena", role: "admin" }), {
       "POST /admin/members/m9/deactivate": () =>

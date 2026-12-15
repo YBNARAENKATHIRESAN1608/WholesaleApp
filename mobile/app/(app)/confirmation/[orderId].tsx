@@ -12,6 +12,13 @@ import { Button, ErrorState, Skeleton, Text } from "../../../src/components/ui";
 import { formatMoney } from "../../../src/lib/format";
 import { colors, radius, space } from "../../../src/theme/tokens";
 
+/** The sentence under the chip: paid online, credit, or (a cancelled or refunded order) the plain one. */
+function confirmationSentence(method: string, state: string): string {
+  if (state === "paid") return "Payment received. The shop has your order. Your invoice is in My orders.";
+  if (method === "credit") return "The shop has your order. You will pay the shop later, as agreed.";
+  return "The shop has your order. You can follow it in My orders.";
+}
+
 export default function ConfirmationScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -27,8 +34,20 @@ export default function ConfirmationScreen() {
     return () => subscription.remove();
   }, [router]);
 
+  // An online order that is still unpaid belongs on the Payment screen, not here (UI-SPEC A3). The
+  // server's order decides; a cancelled order is not sent to pay.
+  const unpaidOnline =
+    order !== undefined &&
+    order.payment_method === "online" &&
+    order.payment_state !== "paid" &&
+    order.payment_state !== "refunded" &&
+    order.status !== "cancelled";
+  useEffect(() => {
+    if (unpaidOnline && order) router.replace(`/payment/${order.id}`);
+  }, [unpaidOnline, order, router]);
+
   let body;
-  if (orderQuery.isPending) {
+  if (orderQuery.isPending || unpaidOnline) {
     body = <Skeleton rows={2} />;
   } else if (!order) {
     body = <ErrorState things="this order" onRetry={() => void orderQuery.refetch()} />;
@@ -61,9 +80,9 @@ export default function ConfirmationScreen() {
         <Text role="display" accessibilityLabel={`Total ${formatMoney(order.total)}`}>
           {formatMoney(order.total)}
         </Text>
-        <PaymentChip paymentStatus={order.payment_status} />
+        <PaymentChip paymentState={order.payment_state} />
         <Text role="body" muted style={{ textAlign: "center" }}>
-          The shop has your order. You can follow it in My orders.
+          {confirmationSentence(order.payment_method, order.payment_state)}
         </Text>
         <View style={{ alignSelf: "stretch", gap: space.sm, marginTop: space.md }}>
           <Button label="View order" onPress={() => router.replace(`/order/${order.id}`)} />

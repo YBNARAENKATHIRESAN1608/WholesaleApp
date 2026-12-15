@@ -244,6 +244,9 @@ class AccountRequestIn(BaseModel):
     username: str = Field(max_length=64)
     password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_BYTES)
     privacy_accepted: StrictBool
+    # D-20: the notice version the person saw. Optional so an older app still works; the server
+    # records the current version then. Max 20 matches the column check.
+    privacy_notice_version: str | None = Field(default=None, max_length=20)
     website: str = Field(default="", max_length=200)  # honeypot: people never fill this in
 
     @field_validator("business_name")
@@ -319,6 +322,13 @@ class AccountRequestIn(BaseModel):
         value = _tidy(value)
         if len(value) > LINE2_MAX:
             raise ValueError(f"This line can have at most {LINE2_MAX} characters.")
+        return value
+
+    @field_validator("privacy_notice_version")
+    @classmethod
+    def _notice_version_known(cls, value: str | None) -> str | None:
+        if value is not None and value not in account_requests.PRIVACY_NOTICE_VERSIONS:
+            raise ValueError("This privacy notice version is not known. Update the app.")
         return value
 
     @field_validator("area")
