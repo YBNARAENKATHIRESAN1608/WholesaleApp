@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
 import type { ReactNode } from "react";
-import { Dimensions, FlatList, RefreshControl, StyleSheet } from "react-native";
+import { Dimensions, StyleSheet } from "react-native";
 
 import BrowseScreen from "../../app/(app)/(tabs)/categories";
 import HomeScreen from "../../app/(app)/(tabs)/index";
@@ -190,9 +190,9 @@ mockApiJson.mockImplementation(async (path: string, init?: RequestInit) => {
   throw new Error(`unexpected request ${path}`);
 });
 
-function renderWithApp(node: ReactNode) {
+async function renderWithApp(node: ReactNode) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false, gcTime: Infinity } } });
-  return render(
+  return await render(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>{node}</ToastProvider>
     </QueryClientProvider>,
@@ -209,14 +209,14 @@ beforeEach(() => {
 
 describe("tracer: Home, ADD, the server cart and the cart bar", () => {
   it("adds exactly the MOQ to the server cart and shows the green bar from the server's figures", async () => {
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
 
     const add = await screen.findByRole("button", { name: "Add Premium Tea 250 g to cart" });
     expect(screen.queryByText("In cart 12")).toBeNull();
     expect(screen.queryByText("View cart")).toBeNull();
 
     await act(async () => {
-      fireEvent.press(add);
+      await fireEvent.press(add);
     });
 
     expect(world.puts).toEqual([{ path: "/cart/items/tea-id", body: { quantity: 12 } }]);
@@ -226,23 +226,23 @@ describe("tracer: Home, ADD, the server cart and the cart bar", () => {
     expect(screen.getByText("₹1,260.00 incl. GST")).toBeTruthy();
     expect(screen.getByLabelText("View cart, 1 item, total ₹1,260.00 including GST")).toBeTruthy();
 
-    fireEvent.press(screen.getByText("View cart"));
+    await fireEvent.press(screen.getByText("View cart"));
     expect(mockRouter.push).toHaveBeenCalledWith("/cart");
   });
 
   it("never sends a price or total, only the quantity", async () => {
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     await act(async () => {
-      fireEvent.press(await screen.findByRole("button", { name: "Add Premium Tea 250 g to cart" }));
+      await fireEvent.press(await screen.findByRole("button", { name: "Add Premium Tea 250 g to cart" }));
     });
     expect(Object.keys(world.puts[0].body as object)).toEqual(["quantity"]);
   });
 
   it("answers a refused add with the shop's words and leaves ADD in place", async () => {
     world.putError = new ApiError(409, "insufficient_stock", "Not enough stock");
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     await act(async () => {
-      fireEvent.press(await screen.findByRole("button", { name: "Add Premium Tea 250 g to cart" }));
+      await fireEvent.press(await screen.findByRole("button", { name: "Add Premium Tea 250 g to cart" }));
     });
     expect(await screen.findByText("We do not have that much in stock. Try a smaller quantity.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Add Premium Tea 250 g to cart" })).toBeTruthy();
@@ -259,7 +259,7 @@ describe("tracer: Home, ADD, the server cart and the cart bar", () => {
 describe("Home states (A5)", () => {
   it("shows the header at once with skeletons while loading, then the sections", async () => {
     mockApiJson.mockImplementationOnce(() => new Promise(() => undefined)); // /home never answers
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     expect(screen.getByLabelText("Delivering to Ramesh Traders")).toBeTruthy();
     expect(screen.getAllByTestId("skeleton-tile")).toHaveLength(5);
     expect(screen.getAllByTestId("skeleton-card")).toHaveLength(4);
@@ -275,28 +275,28 @@ describe("Home states (A5)", () => {
         { id: "c2", name: "Rice", slug: "rice", icon: "🍚", sort_order: 2, children: [{ id: "c3", name: "Basmati", slug: "b", icon: null, sort_order: 1 }] },
       ],
     };
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     expect(await screen.findByText("Shop by category")).toBeTruthy();
     expect(screen.getByText("See all categories")).toBeTruthy();
     expect(screen.getByText("Products")).toBeTruthy();
     expect(screen.getByText("See all products")).toBeTruthy();
 
-    fireEvent.press(screen.getByLabelText("Tea"));
+    await fireEvent.press(screen.getByLabelText("Tea"));
     expect(mockRouter.push).toHaveBeenLastCalledWith({ pathname: "/products", params: { categoryId: "c1", title: "Tea" } });
-    fireEvent.press(screen.getByLabelText("Rice"));
+    await fireEvent.press(screen.getByLabelText("Rice"));
     expect(mockRouter.push).toHaveBeenLastCalledWith("/category/c2");
-    fireEvent.press(screen.getByText("See all categories"));
+    await fireEvent.press(screen.getByText("See all categories"));
     expect(mockRouter.push).toHaveBeenLastCalledWith("/categories");
   });
 
   it("uses the Featured products title when the server sends featured products", async () => {
     world.home = { banners: [], product_of_the_day: null, featured: [TEA], categories: [] };
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     expect(await screen.findByText("Featured products")).toBeTruthy();
   });
 
   it("renders no banner and no product-of-the-day gap while both are empty", async () => {
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     await screen.findByText("Products");
     expect(screen.queryByText("Product of the day")).toBeNull();
     expect(screen.queryByTestId("banner-slot")).toBeNull();
@@ -304,39 +304,39 @@ describe("Home states (A5)", () => {
 
   it("shows ErrorState below the header when the shop cannot be loaded, and retries", async () => {
     world.failing.add("/home");
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     expect(await screen.findByText("We could not load the shop")).toBeTruthy();
     expect(screen.getByLabelText("Delivering to Ramesh Traders")).toBeTruthy();
     world.failing.clear();
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Try loading again" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Try loading again" }));
     });
     expect(await screen.findByText("Products")).toBeTruthy();
   });
 
   it("shows the empty catalogue copy", async () => {
     world.products = { items: [], page: 1, page_size: 8, total: 0 };
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     expect(await screen.findByText("No products yet")).toBeTruthy();
     expect(screen.getByText("The shop has not added products yet. Please check again soon.")).toBeTruthy();
   });
 
   it("keeps the business name on one line and speaks it in full", async () => {
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     const name = await screen.findByText("Ramesh Traders");
     expect(name.props.numberOfLines).toBe(1);
     expect(screen.getByLabelText("Delivering to Ramesh Traders")).toBeTruthy();
   });
 
   it("opens Products with the keyboard from the search bar", async () => {
-    renderWithApp(<HomeScreen />);
-    fireEvent.press(await screen.findByLabelText("Search products"));
+    await renderWithApp(<HomeScreen />);
+    await fireEvent.press(await screen.findByLabelText("Search products"));
     expect(mockRouter.push).toHaveBeenCalledWith({ pathname: "/products", params: { autofocus: "1" } });
   });
 
   it("has no ADD button for an out-of-stock product and shows its chip", async () => {
     world.products = { items: [{ ...TEA, stock_status: "out_of_stock" }], page: 1, page_size: 8, total: 1 };
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     expect(await screen.findByText("Out of stock")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Add Premium Tea 250 g to cart" })).toBeNull();
   });
@@ -367,7 +367,7 @@ const DIWALI = banner(1, {
 describe("tracer: a live banner opens its product", () => {
   it("shows the banner as a labelled button with the authenticated photo and opens the product", async () => {
     world.home = { banners: [DIWALI], product_of_the_day: null, featured: [], categories: [] };
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
 
     const button = await screen.findByRole("button", { name: "Diwali offer. Opens Premium Tea 250 g" });
     const photo = await screen.findByTestId("banner-photo");
@@ -375,12 +375,12 @@ describe("tracer: a live banner opens its product", () => {
     expect(photo.props.source.headers).toEqual({ Authorization: "Bearer test-token" });
     expect(photo.props.source.cacheKey).toBe("/media/banners/b1/full");
 
-    fireEvent.press(button);
+    await fireEvent.press(button);
     expect(mockRouter.push).toHaveBeenLastCalledWith("/product/tea-id");
   });
 
   it("renders nothing, and no gap element, when there are no banners", async () => {
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     await screen.findByText("Products");
     expect(screen.queryByTestId("banner-slot")).toBeNull();
     expect(screen.queryByTestId("banner-card")).toBeNull();
@@ -398,9 +398,9 @@ function dotColors() {
 describe("Banners (A6)", () => {
   it("snaps card by card, shows dots only for 2 or more, and announces Banner 2 of 2", async () => {
     world.home = { banners: [banner(1), banner(2)], product_of_the_day: null, featured: [], categories: [] };
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     await screen.findByTestId("banner-slot");
-    const list = screen.UNSAFE_getByType(FlatList);
+    const list = screen.getByTestId("banner-list");
     const cardWidth = Math.round(Dimensions.get("window").width * 0.88);
     expect(list.props.snapToInterval).toBe(cardWidth + 12);
     expect(list.props.decelerationRate).toBe("fast");
@@ -409,15 +409,15 @@ describe("Banners (A6)", () => {
     expect(list.props.accessibilityValue).toEqual({ text: "Banner 1 of 2" });
 
     await act(async () => {
-      fireEvent(list, "momentumScrollEnd", { nativeEvent: { contentOffset: { x: cardWidth + 12 } } });
+      await fireEvent(list, "momentumScrollEnd", { nativeEvent: { contentOffset: { x: cardWidth + 12 } } });
     });
     expect(dotColors()).toEqual([DOT_IDLE, DOT_ACTIVE]);
-    expect(screen.UNSAFE_getByType(FlatList).props.accessibilityValue).toEqual({ text: "Banner 2 of 2" });
+    expect(screen.getByTestId("banner-list").props.accessibilityValue).toEqual({ text: "Banner 2 of 2" });
   });
 
   it("draws no dots for a single banner", async () => {
     world.home = { banners: [banner(1)], product_of_the_day: null, featured: [], categories: [] };
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     await screen.findByTestId("banner-slot");
     expect(screen.queryAllByTestId("banner-dot", HIDDEN)).toHaveLength(0);
   });
@@ -429,7 +429,7 @@ describe("Banners (A6)", () => {
       featured: [],
       categories: [],
     };
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     const strip = await screen.findByTestId("banner-strip");
     expect(StyleSheet.flatten(strip.props.style).backgroundColor).toBe("rgba(20,32,51,0.72)");
     const title = within(strip).getByText("Big Diwali sale on every tea pack");
@@ -444,18 +444,18 @@ describe("Banners (A6)", () => {
       featured: [],
       categories: [],
     };
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     expect(await screen.findByRole("image", { name: "Offer from the shop" })).toBeTruthy();
     expect(screen.queryByTestId("banner-strip")).toBeNull();
   });
 
   it("is an image, not a button, when the banner has no link", async () => {
     world.home = { banners: [banner(1, { title: "Spring sale" })], product_of_the_day: null, featured: [], categories: [] };
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     const card = await screen.findByRole("image", { name: "Spring sale" });
     expect(card).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Spring sale/ })).toBeNull();
-    fireEvent.press(card);
+    await fireEvent.press(card);
     expect(mockRouter.push).not.toHaveBeenCalled();
   });
 
@@ -466,8 +466,8 @@ describe("Banners (A6)", () => {
       featured: [],
       categories: [],
     };
-    renderWithApp(<HomeScreen />);
-    fireEvent(await screen.findByTestId("banner-photo"), "error");
+    await renderWithApp(<HomeScreen />);
+    await fireEvent(await screen.findByTestId("banner-photo"), "error");
     expect(screen.queryByTestId("banner-photo")).toBeNull();
     expect(screen.queryByTestId("banner-strip")).toBeNull();
     const fallback = await screen.findByTestId("banner-fallback-text");
@@ -487,10 +487,10 @@ describe("Banners (A6)", () => {
         { id: "c2", name: "Rice", slug: "rice", icon: "🍚", sort_order: 2, children: [{ id: "c3", name: "Basmati", slug: "b", icon: null, sort_order: 1 }] },
       ],
     };
-    renderWithApp(<HomeScreen />);
-    fireEvent.press(await screen.findByRole("button", { name: "Rice deals. Opens Rice" }));
+    await renderWithApp(<HomeScreen />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Rice deals. Opens Rice" }));
     expect(mockRouter.push).toHaveBeenLastCalledWith("/category/c2");
-    fireEvent.press(screen.getByRole("button", { name: "Basmati deals. Opens Basmati" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Basmati deals. Opens Basmati" }));
     expect(mockRouter.push).toHaveBeenLastCalledWith({ pathname: "/products", params: { categoryId: "c3", title: "Basmati" } });
   });
 
@@ -501,13 +501,13 @@ describe("Banners (A6)", () => {
       featured: [],
       categories: [],
     };
-    renderWithApp(<HomeScreen />);
-    fireEvent.press(await screen.findByRole("button", { name: "Old offer. Opens Old tea" }));
+    await renderWithApp(<HomeScreen />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Old offer. Opens Old tea" }));
     expect(mockRouter.push).toHaveBeenLastCalledWith("/product/gone");
 
     mockParams = { id: "gone" };
     world.detail = new ApiError(404, "not_found", "Not found");
-    renderWithApp(<ProductScreen />);
+    await renderWithApp(<ProductScreen />);
     expect(await screen.findByText("We could not find that product")).toBeTruthy();
   });
 });
@@ -517,7 +517,7 @@ describe("Product of the day (A6)", () => {
 
   it("shows its section, the real price with GST, the discount tag and a full spoken label", async () => {
     world.home = { banners: [], product_of_the_day: POTD, featured: [], categories: [] };
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     expect(await screen.findByText("Product of the day")).toBeTruthy();
     const card = screen.getByLabelText("Product of the day: Premium Tea 250 g, ₹100.00, 10% OFF");
     expect(card.props.accessibilityRole).toBe("button");
@@ -531,13 +531,13 @@ describe("Product of the day (A6)", () => {
     expect(StyleSheet.flatten(pill.props.style)).toMatchObject({ backgroundColor: "#c2410c", borderRadius: 8 });
     expect(StyleSheet.flatten(within(pill).getByText("10% OFF").props.style).color).toBe("#ffffff");
 
-    fireEvent.press(card);
+    await fireEvent.press(card);
     expect(mockRouter.push).toHaveBeenLastCalledWith("/product/tea-id");
   });
 
   it("keeps the price when there is no label and leaves the label out of the spoken text", async () => {
     world.home = { banners: [], product_of_the_day: { ...TEA, discount_label: null }, featured: [], categories: [] };
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     expect(await screen.findByLabelText("Product of the day: Premium Tea 250 g, ₹100.00")).toBeTruthy();
     expect(screen.queryByTestId("discount-tag")).toBeNull();
   });
@@ -549,7 +549,7 @@ describe("Product of the day (A6)", () => {
       featured: [],
       categories: [],
     };
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     const card = await screen.findByLabelText(/^Product of the day: Premium Tea 250 g/);
     expect(within(card).getByText("Out of stock")).toBeTruthy();
   });
@@ -561,7 +561,7 @@ describe("Product of the day (A6)", () => {
       featured: [],
       categories: [],
     };
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     const card = await screen.findByLabelText(/^Product of the day: Premium Tea 250 g/);
     const label = within(card).getByText("Special price 20 off");
     expect(label.props.numberOfLines).toBe(1);
@@ -570,7 +570,7 @@ describe("Product of the day (A6)", () => {
   });
 
   it("renders nothing when there is no product of the day", async () => {
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     await screen.findByText("Products");
     expect(screen.queryByText("Product of the day")).toBeNull();
     expect(screen.queryByLabelText(/^Product of the day:/)).toBeNull();
@@ -579,7 +579,7 @@ describe("Product of the day (A6)", () => {
   it("shows a product that is both the product of the day and featured in both places", async () => {
     const both = { ...product(1), discount_label: "5% OFF" };
     world.home = { banners: [], product_of_the_day: both, featured: [both, product(2)], categories: [] };
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     expect(await screen.findByText("Featured products")).toBeTruthy();
     expect(screen.getAllByText("Product 1")).toHaveLength(2);
   });
@@ -593,7 +593,7 @@ describe("Featured products (A6, D-16)", () => {
       featured: [product(3), { ...product(1), discount_label: "10% OFF" }, product(2)],
       categories: [],
     };
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     expect(await screen.findByText("Featured products")).toBeTruthy();
     expect(screen.queryByText("Products")).toBeNull();
 
@@ -624,13 +624,13 @@ describe("Featured products (A6, D-16)", () => {
       featured: [{ ...product(1, { stock_status: "out_of_stock" }), discount_label: "10% OFF" }],
       categories: [],
     };
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     expect(await screen.findByLabelText("Product 1, ₹100.00 plus 5% GST, out of stock, 10% OFF")).toBeTruthy();
   });
 
   it("falls back to the Products grid of the first 8 when nothing is featured", async () => {
     world.products = { items: Array.from({ length: 9 }, (_, i) => product(i + 1)), page: 1, page_size: 8, total: 9 };
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     expect(await screen.findByText("Products")).toBeTruthy();
     expect(screen.queryByText("Featured products")).toBeNull();
     expect(screen.getAllByTestId("product-card")).toHaveLength(8);
@@ -639,8 +639,8 @@ describe("Featured products (A6, D-16)", () => {
 
   it("keeps See all products under the featured grid", async () => {
     world.home = { banners: [], product_of_the_day: null, featured: [product(1)], categories: [] };
-    renderWithApp(<HomeScreen />);
-    fireEvent.press(await screen.findByText("See all products"));
+    await renderWithApp(<HomeScreen />);
+    await fireEvent.press(await screen.findByText("See all products"));
     expect(mockRouter.push).toHaveBeenLastCalledWith({ pathname: "/products", params: { title: "All products" } });
   });
 });
@@ -648,25 +648,27 @@ describe("Featured products (A6, D-16)", () => {
 describe("Home loading, refresh and error (A6)", () => {
   it("adds one 144-high banner skeleton block on the first load", async () => {
     mockApiJson.mockImplementationOnce(() => new Promise(() => undefined)); // /home never answers
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     const block = screen.getByTestId("skeleton-banner");
     expect(StyleSheet.flatten(block.props.style).height).toBe(144);
     expect(screen.getAllByTestId("skeleton-banner")).toHaveLength(1);
   });
 
   it("refetches /home on pull to refresh", async () => {
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     await screen.findByText("Products");
     const before = world.homeCalls;
     await act(async () => {
-      await screen.UNSAFE_getByType(RefreshControl).props.onRefresh();
+      // The Jest mock of RefreshControl renders no props, so the pull-to-refresh handler is read from the
+      // refreshControl element that the scroll view receives.
+      await screen.getByTestId("home-refresh").props.refreshControl.props.onRefresh();
     });
     expect(world.homeCalls).toBe(before + 1);
   });
 
   it("keeps the shop error copy when /home answers 500", async () => {
     world.homeError = new ApiError(500, "internal_error", "boom");
-    renderWithApp(<HomeScreen />);
+    await renderWithApp(<HomeScreen />);
     expect(await screen.findByText("We could not load the shop")).toBeTruthy();
     expect(screen.queryByTestId("banner-slot")).toBeNull();
   });
@@ -709,7 +711,7 @@ function pageOf(items: unknown[], page: number, total: number, size = 20) {
 describe("Browse (A6)", () => {
   it("lists categories with singular and plural sub-category counts, hidden at zero", async () => {
     world.categories = CATEGORIES;
-    renderWithApp(<BrowseScreen />);
+    await renderWithApp(<BrowseScreen />);
     expect(await screen.findByText("Beverages")).toBeTruthy();
     expect(screen.getByText("3 sub-categories")).toBeTruthy();
     expect(screen.getByText("1 sub-category")).toBeTruthy();
@@ -721,29 +723,29 @@ describe("Browse (A6)", () => {
 
   it("opens Category for a parent with children and Products for one without", async () => {
     world.categories = CATEGORIES;
-    renderWithApp(<BrowseScreen />);
-    fireEvent.press(await screen.findByLabelText("Beverages, 3 sub-categories"));
+    await renderWithApp(<BrowseScreen />);
+    await fireEvent.press(await screen.findByLabelText("Beverages, 3 sub-categories"));
     expect(mockRouter.push).toHaveBeenLastCalledWith("/category/beverages");
-    fireEvent.press(screen.getByLabelText("Flour"));
+    await fireEvent.press(screen.getByLabelText("Flour"));
     expect(mockRouter.push).toHaveBeenLastCalledWith({ pathname: "/products", params: { categoryId: "flour", title: "Flour" } });
   });
 
   it("opens the search with the keyboard from the header icon", async () => {
     world.categories = CATEGORIES;
-    renderWithApp(<BrowseScreen />);
-    fireEvent.press(await screen.findByRole("button", { name: "Search products" }));
+    await renderWithApp(<BrowseScreen />);
+    await fireEvent.press(await screen.findByRole("button", { name: "Search products" }));
     expect(mockRouter.push).toHaveBeenLastCalledWith({ pathname: "/products", params: { autofocus: "1" } });
   });
 
   it("shows the empty and error copy", async () => {
     world.categories = [];
-    const first = renderWithApp(<BrowseScreen />);
+    const first = await renderWithApp(<BrowseScreen />);
     expect(await screen.findByText("No categories yet")).toBeTruthy();
     expect(screen.getByText("The shop has not added categories yet. Please check again soon.")).toBeTruthy();
-    first.unmount();
+    await first.unmount();
 
     world.failing.add("/categories");
-    renderWithApp(<BrowseScreen />);
+    await renderWithApp(<BrowseScreen />);
     expect(await screen.findByText("We could not load categories")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Try loading again" })).toBeTruthy();
   });
@@ -753,15 +755,15 @@ describe("Category (A6)", () => {
   it("shows All in {category} first, then each sub-category, and opens Products filtered", async () => {
     world.categories = CATEGORIES;
     mockParams = { id: "beverages" };
-    renderWithApp(<CategoryScreen />);
+    await renderWithApp(<CategoryScreen />);
     expect(await screen.findByText("All in Beverages")).toBeTruthy();
     const labels = screen.getAllByRole("button").map((b) => b.props.accessibilityLabel).filter(Boolean);
     expect(labels.slice(0, 5)).toEqual(["Back to Categories", "All in Beverages", "Tea", "Coffee", "Juices"]);
-    fireEvent.press(screen.getByLabelText("Coffee"));
+    await fireEvent.press(screen.getByLabelText("Coffee"));
     expect(mockRouter.push).toHaveBeenLastCalledWith({ pathname: "/products", params: { categoryId: "coffee", title: "Coffee" } });
-    fireEvent.press(screen.getByLabelText("All in Beverages"));
+    await fireEvent.press(screen.getByLabelText("All in Beverages"));
     expect(mockRouter.push).toHaveBeenLastCalledWith({ pathname: "/products", params: { categoryId: "beverages", title: "Beverages" } });
-    fireEvent.press(screen.getByLabelText("Back to Categories"));
+    await fireEvent.press(screen.getByLabelText("Back to Categories"));
     expect(mockRouter.back).toHaveBeenCalled();
   });
 });
@@ -773,29 +775,29 @@ describe("Products list and search (A7)", () => {
 
   it("shows 5 skeleton rows on first load", async () => {
     world.list = () => new Promise(() => undefined); // the list request never answers
-    renderWithApp(<ProductsScreen />);
+    await renderWithApp(<ProductsScreen />);
     expect(screen.getAllByTestId("skeleton-row")).toHaveLength(5);
   });
 
   it("shows the count line as 1 product and as many products", async () => {
     world.list = () => pageOf([product(1)], 1, 1);
-    const first = renderWithApp(<ProductsScreen />);
+    const first = await renderWithApp(<ProductsScreen />);
     expect(await screen.findByText("1 product")).toBeTruthy();
-    first.unmount();
+    await first.unmount();
     world.list = () => pageOf([product(1), product(2)], 1, 134);
-    renderWithApp(<ProductsScreen />);
+    await renderWithApp(<ProductsScreen />);
     expect(await screen.findByText("134 products")).toBeTruthy();
   });
 
   it("waits 300 ms after typing, keeps old rows at 60% opacity while loading, and Clear search resets", async () => {
     world.list = (params) =>
       params.get("q") === "basmti" ? pageOf([product(9, { name: "Basmati Rice" })], 1, 1) : pageOf([product(1)], 1, 1);
-    renderWithApp(<ProductsScreen />);
+    await renderWithApp(<ProductsScreen />);
     await screen.findByText("Product 1");
     expect(screen.getByTestId("product-list").props.style.opacity).toBe(1);
 
     jest.useFakeTimers();
-    fireEvent.changeText(screen.getByLabelText("Search by name or code"), "basmti");
+    await fireEvent.changeText(screen.getByLabelText("Search by name or code"), "basmti");
     await act(async () => {
       jest.advanceTimersByTime(299);
     });
@@ -821,7 +823,7 @@ describe("Products list and search (A7)", () => {
     jest.useRealTimers();
     world.list = () => pageOf([product(1)], 1, 1);
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Clear search" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Clear search" }));
     });
     expect(await screen.findByText("Product 1")).toBeTruthy();
     expect(screen.getByLabelText("Search by name or code").props.value).toBe("");
@@ -832,10 +834,10 @@ describe("Products list and search (A7)", () => {
     mockParams = { categoryId: "beverages", title: "Beverages" };
     world.list = (params) =>
       pageOf([product(params.get("category_id") === "tea" ? 7 : 1)], 1, 1);
-    renderWithApp(<ProductsScreen />);
+    await renderWithApp(<ProductsScreen />);
     expect(await screen.findByText("Product 1")).toBeTruthy();
     expect(world.listCalls[0]).toContain("category_id=beverages");
-    fireEvent.press(await screen.findByRole("button", { name: "Tea" }));
+    await fireEvent.press(await screen.findByRole("button", { name: "Tea" }));
     expect(await screen.findByText("Product 7")).toBeTruthy();
     expect(world.listCalls[world.listCalls.length - 1]).toContain("category_id=tea");
     expect(screen.getByRole("button", { name: "Tea" }).props.accessibilityState.selected).toBe(true);
@@ -850,19 +852,19 @@ describe("Products list and search (A7)", () => {
       if (failPage2) throw new ApiError(0, "network_error", "Cannot reach the server.");
       return pageOf([product(21), product(22)], 2, 22);
     };
-    renderWithApp(<ProductsScreen />);
+    await renderWithApp(<ProductsScreen />);
     await screen.findByText("Product 1");
     expect(screen.getByText("22 products")).toBeTruthy();
     expect(screen.queryByText("That is everything.")).toBeNull();
 
     await act(async () => {
-      fireEvent(screen.UNSAFE_getByType(FlatList), "endReached");
+      await fireEvent(screen.getByTestId("product-list-items"), "endReached");
     });
     expect(await screen.findByText("We could not load more products.")).toBeTruthy();
 
     failPage2 = false;
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Load more products" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Load more products" }));
     });
     expect(await screen.findByText("That is everything.")).toBeTruthy();
     expect(world.listCalls.filter((path) => path.includes("page=2")).length).toBeGreaterThanOrEqual(2);
@@ -871,13 +873,13 @@ describe("Products list and search (A7)", () => {
   it("shows No products found with Clear search for an empty search", async () => {
     world.list = (params) => (params.get("q") ? pageOf([], 1, 0) : pageOf([product(1)], 1, 1));
     mockParams = {};
-    renderWithApp(<ProductsScreen />);
+    await renderWithApp(<ProductsScreen />);
     await screen.findByText("Product 1");
-    fireEvent.changeText(screen.getByLabelText("Search by name or code"), "zzzz");
+    await fireEvent.changeText(screen.getByLabelText("Search by name or code"), "zzzz");
     expect(await screen.findByText("No products found")).toBeTruthy();
     expect(screen.getByText("Try a different word, or check the spelling.")).toBeTruthy();
     await act(async () => {
-      fireEvent.press(screen.getAllByRole("button", { name: "Clear search" })[0]);
+      await fireEvent.press(screen.getAllByRole("button", { name: "Clear search" })[0]);
     });
     expect(await screen.findByText("Product 1")).toBeTruthy();
   });
@@ -885,10 +887,10 @@ describe("Products list and search (A7)", () => {
   it("shows Nothing here yet with Browse categories for an empty category", async () => {
     world.list = () => pageOf([], 1, 0);
     mockParams = { categoryId: "flour", title: "Flour" };
-    renderWithApp(<ProductsScreen />);
+    await renderWithApp(<ProductsScreen />);
     expect(await screen.findByText("Nothing here yet")).toBeTruthy();
     expect(screen.getByText("There are no products in Flour right now. Try another category.")).toBeTruthy();
-    fireEvent.press(screen.getByRole("button", { name: "Browse categories" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Browse categories" }));
     expect(mockRouter.replace).toHaveBeenCalledWith("/categories");
   });
 
@@ -896,11 +898,11 @@ describe("Products list and search (A7)", () => {
     world.list = () => {
       throw new ApiError(500, "internal_error", "boom");
     };
-    renderWithApp(<ProductsScreen />);
+    await renderWithApp(<ProductsScreen />);
     expect(await screen.findByText("We could not load products")).toBeTruthy();
     world.list = () => pageOf([product(1)], 1, 1);
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Try loading again" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Try loading again" }));
     });
     expect(await screen.findByText("Product 1")).toBeTruthy();
   });
@@ -912,7 +914,7 @@ describe("Products list and search (A7)", () => {
         1,
         2,
       );
-    renderWithApp(<ProductsScreen />);
+    await renderWithApp(<ProductsScreen />);
     expect(await screen.findByText("Out of stock")).toBeTruthy();
     expect(screen.getByText("Only few left")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /Add A very long/ })).toBeNull();
@@ -921,7 +923,7 @@ describe("Products list and search (A7)", () => {
     expect(screen.getAllByText(/\+ 5% GST/).length).toBe(2);
 
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Add Product 2 to cart" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Add Product 2 to cart" }));
     });
     expect(world.puts[0].body).toEqual({ quantity: 12 });
   });
@@ -929,7 +931,7 @@ describe("Products list and search (A7)", () => {
   it("shows the floating cart bar while the cart has lines", async () => {
     world.cart = cartWith(TEA, 12);
     world.list = () => pageOf([product(1)], 1, 1);
-    renderWithApp(<ProductsScreen />);
+    await renderWithApp(<ProductsScreen />);
     expect(await screen.findByText("₹1,260.00 incl. GST")).toBeTruthy();
   });
 });
@@ -943,7 +945,7 @@ describe("Product detail (A8)", () => {
 
   async function renderDetail() {
     mockParams = { id: "tea-id" };
-    renderWithApp(<ProductScreen />);
+    await renderWithApp(<ProductScreen />);
     await screen.findByText("Premium Tea 250 g");
   }
 
@@ -970,28 +972,28 @@ describe("Product detail (A8)", () => {
     await renderDetail();
     const plus = screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" });
     const minus = screen.getByRole("button", { name: "Decrease quantity of Premium Tea 250 g by 12" });
-    fireEvent.press(plus);
+    await fireEvent.press(plus);
     expect(screen.getByTestId("line-total")).toHaveTextContent("₹2,400.00");
     expect(screen.getByTestId("line-gst")).toHaveTextContent("+ GST ₹120.00");
-    fireEvent.press(minus);
+    await fireEvent.press(minus);
     expect(screen.getByTestId("line-total")).toHaveTextContent("₹1,200.00");
-    fireEvent.press(minus);
+    await fireEvent.press(minus);
     expect(await screen.findByText("The minimum order is 12.")).toBeTruthy();
     expect(screen.getByTestId("line-total")).toHaveTextContent("₹1,200.00");
   });
 
   it("adds the chosen quantity, toasts, and then offers Go to cart", async () => {
     await renderDetail();
-    fireEvent.press(screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" }));
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Add to cart" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Add to cart" }));
     });
     expect(world.puts).toEqual([{ path: "/cart/items/tea-id", body: { quantity: 24 } }]);
     expect(await screen.findByText("Added 24 × Premium Tea 250 g to your cart.")).toBeTruthy();
     const goToCart = await screen.findByRole("button", { name: "Go to cart" });
     // The line total now comes from the server's cart line.
     expect(screen.getByTestId("line-total")).toHaveTextContent("₹2,400.00");
-    fireEvent.press(goToCart);
+    await fireEvent.press(goToCart);
     expect(mockRouter.push).toHaveBeenCalledWith("/cart");
   });
 
@@ -1000,10 +1002,10 @@ describe("Product detail (A8)", () => {
     await renderDetail();
     expect(await screen.findByRole("button", { name: "Go to cart" })).toBeTruthy();
     expect(screen.getByTestId("line-total")).toHaveTextContent("₹2,400.00");
-    fireEvent.press(screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" }));
     expect(screen.getByRole("button", { name: "Update cart" })).toBeTruthy();
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Update cart" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Update cart" }));
     });
     expect(world.puts[0].body).toEqual({ quantity: 36 });
     expect(await screen.findByText("Cart updated.")).toBeTruthy();
@@ -1014,11 +1016,11 @@ describe("Product detail (A8)", () => {
     world.cart = cartWith(TEA, 24);
     await renderDetail();
     await screen.findByRole("button", { name: "Go to cart" });
-    fireEvent.press(screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" }));
     expect(screen.getByTestId("line-total")).toHaveTextContent("₹3,600.00");
     world.putError = new ApiError(409, "insufficient_stock", "Not enough stock");
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Update cart" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Update cart" }));
     });
     expect(await screen.findByText("We do not have that much in stock. Try a smaller quantity.")).toBeTruthy();
     expect(screen.getByTestId("line-total")).toHaveTextContent("₹2,400.00");
@@ -1031,7 +1033,7 @@ describe("Product detail (A8)", () => {
     await renderDetail();
     world.putError = new ApiError(409, "out_of_stock", "Out of stock");
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Add to cart" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Add to cart" }));
     });
     expect(await screen.findAllByText("This item is out of stock right now. Please check again later.")).not.toHaveLength(0);
     expect(screen.queryByRole("button", { name: "Add to cart" })).toBeNull();
@@ -1064,7 +1066,7 @@ describe("Product detail (A8)", () => {
     jest.useFakeTimers();
     const plus = screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" });
     await act(async () => {
-      fireEvent(plus, "longPress");
+      await fireEvent(plus, "longPress");
     });
     for (let i = 0; i < 3; i++) {
       await act(async () => {
@@ -1073,7 +1075,7 @@ describe("Product detail (A8)", () => {
     }
     expect(screen.getByLabelText("Quantity of Premium Tea 250 g").props.accessibilityValue).toEqual({ text: "60 units" });
     await act(async () => {
-      fireEvent(screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" }), "pressOut");
+      await fireEvent(screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" }), "pressOut");
     });
     await act(async () => {
       jest.advanceTimersByTime(1000);
@@ -1105,7 +1107,7 @@ describe("Product detail (A8)", () => {
     expect(photo.props.accessibilityLabel).toBe("Premium Tea 250 g");
     expect(screen.queryAllByTestId("photo-dot")).toHaveLength(0);
     // A failed photo falls back to the emoji tile.
-    fireEvent(photo, "error");
+    await fireEvent(photo, "error");
     expect(await screen.findByText("🍵", HIDDEN)).toBeTruthy();
     expect(screen.queryByTestId("product-photo")).toBeNull();
   });
@@ -1119,25 +1121,25 @@ describe("Product detail (A8)", () => {
     expect(await screen.findAllByTestId("photo-dot")).toHaveLength(3);
     expect(screen.getByLabelText("Photo 1 of 3")).toBeTruthy();
     await act(async () => {
-      fireEvent(screen.UNSAFE_getByType(FlatList), "momentumScrollEnd", { nativeEvent: { contentOffset: { x: 750 } } });
+      await fireEvent(screen.getByTestId("photo-list"), "momentumScrollEnd", { nativeEvent: { contentOffset: { x: 750 } } });
     });
     expect(screen.getByLabelText("Photo 2 of 3")).toBeTruthy();
   });
 
   it("goes back with the Back to products button", async () => {
     await renderDetail();
-    fireEvent.press(screen.getByRole("button", { name: "Back to products" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Back to products" }));
     expect(mockRouter.back).toHaveBeenCalled();
   });
 
   it("shows the not-found and error states", async () => {
     mockParams = { id: "gone" };
     world.detail = new ApiError(404, "not_found", "Not found");
-    const first = renderWithApp(<ProductScreen />);
+    const first = await renderWithApp(<ProductScreen />);
     expect(await screen.findByText("We could not find that product")).toBeTruthy();
-    first.unmount();
+    await first.unmount();
     world.detail = new ApiError(0, "network_error", "Cannot reach the server.");
-    renderWithApp(<ProductScreen />);
+    await renderWithApp(<ProductScreen />);
     expect(await screen.findByText("We could not load this product")).toBeTruthy();
   });
 });

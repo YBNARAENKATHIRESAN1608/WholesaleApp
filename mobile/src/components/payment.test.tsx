@@ -164,12 +164,12 @@ mockApiJson.mockImplementation(async (path: string, init?: RequestInit) => {
 
 let testClient: QueryClient;
 
-function renderWithApp(node: ReactNode) {
+async function renderWithApp(node: ReactNode) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false, gcTime: Infinity } },
   });
   testClient = queryClient;
-  return render(
+  return await render(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>{node}</ToastProvider>
     </QueryClientProvider>,
@@ -184,7 +184,7 @@ const returnedWith = (result: string) => ({
 /** Opens the Payment screen and waits for the text that shows the order was read. */
 async function openOn(text: string) {
   mockParams = { orderId: ID };
-  renderWithApp(<PaymentScreen />);
+  await renderWithApp(<PaymentScreen />);
   await screen.findByText(text);
 }
 
@@ -192,7 +192,7 @@ const openReady = () => openOn("Order ORD/26-27/00001");
 
 async function tapPay(label = "Pay ₹4,914.00 now") {
   await act(async () => {
-    fireEvent.press(screen.getByRole("button", { name: label }));
+    await fireEvent.press(screen.getByRole("button", { name: label }));
   });
 }
 
@@ -273,7 +273,7 @@ describe("Ready", () => {
       screen.getByText("Pay before 10 Jan, 4:40 pm. After that the order is cancelled and the items go back on the shelf."),
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Pay ₹4,914.00 now" })).toBeTruthy();
-    fireEvent.press(screen.getByRole("button", { name: "Go to my orders" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Go to my orders" }));
     expect(mockRouter.replace).toHaveBeenCalledWith("/orders");
   });
 });
@@ -310,7 +310,7 @@ describe("Not set up (D-04)", () => {
     const pay = screen.getByRole("button", { name: "Pay ₹4,914.00 now" });
     expect(pay.props.accessibilityState.disabled).toBe(true);
     expect(mockOpenAuth).not.toHaveBeenCalled();
-    fireEvent.press(screen.getByRole("button", { name: "Go to my orders" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Go to my orders" }));
     expect(mockRouter.replace).toHaveBeenCalledWith("/orders");
   });
 });
@@ -402,7 +402,7 @@ describe("Not confirmed yet", () => {
 
     // One more round.
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Check payment again" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Check payment again" }));
     });
     expect(screen.getByText("Checking your payment…")).toBeTruthy();
     const beforeRound = world.reads;
@@ -460,11 +460,11 @@ describe("Order ended", () => {
     ).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Pay / })).toBeNull();
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Reorder items" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Reorder items" }));
     });
     await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith("/cart"));
     expect(world.calls.some((call) => call.path === `/cart/reorder/${ID}` && call.method === "POST")).toBe(true);
-    fireEvent.press(screen.getByRole("button", { name: "Go to my orders" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Go to my orders" }));
     expect(mockRouter.replace).toHaveBeenCalledWith("/orders");
   });
 
@@ -488,7 +488,7 @@ describe("Order ended", () => {
     expect(screen.queryByText(/payment time ran out/)).toBeNull();
     expect(screen.queryByRole("button", { name: /^Pay / })).toBeNull();
     expect(screen.getByRole("button", { name: "Reorder items" })).toBeTruthy();
-    fireEvent.press(screen.getByRole("button", { name: "Go to my orders" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Go to my orders" }));
     expect(mockRouter.replace).toHaveBeenCalledWith("/orders");
   });
 
@@ -655,14 +655,14 @@ describe("Orders that are not for this screen", () => {
   it("a paid order on open replaces to Confirmation", async () => {
     world.script = () => PAID;
     mockParams = { orderId: ID };
-    renderWithApp(<PaymentScreen />);
+    await renderWithApp(<PaymentScreen />);
     await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith(`/confirmation/${ID}`));
   });
 
   it("a credit order shows 'We could not find that order'", async () => {
     world.script = () => ({ ...PENDING, payment_method: "credit", payment_state: "credit_unpaid", can_pay: false });
     mockParams = { orderId: ID };
-    renderWithApp(<PaymentScreen />);
+    await renderWithApp(<PaymentScreen />);
     expect(await screen.findByText("We could not find that order")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Pay / })).toBeNull();
   });
@@ -670,7 +670,7 @@ describe("Orders that are not for this screen", () => {
   it("an unknown or other member's order (404) shows 'We could not find that order'", async () => {
     world.script = () => new ApiError(404, "not_found", "No");
     mockParams = { orderId: ID };
-    renderWithApp(<PaymentScreen />);
+    await renderWithApp(<PaymentScreen />);
     expect(await screen.findByText("We could not find that order")).toBeTruthy();
   });
 });
@@ -678,21 +678,21 @@ describe("Orders that are not for this screen", () => {
 describe("The deep link (T-04-114, T-04-116)", () => {
   it("a crafted result=success link does not move to Confirmation while the server says pending", async () => {
     mockParams = { orderId: ID, result: "success" };
-    renderWithApp(<PaymentScreen />);
+    await renderWithApp(<PaymentScreen />);
     expect(await screen.findByText("Checking your payment…")).toBeTruthy();
     expect(mockRouter.replace).not.toHaveBeenCalledWith(`/confirmation/${ID}`);
   });
 
   it("a result that is not one of the three words is ignored", async () => {
     mockParams = { orderId: ID, result: "x" };
-    renderWithApp(<PaymentScreen />);
+    await renderWithApp(<PaymentScreen />);
     expect(await screen.findByText("Order ORD/26-27/00001")).toBeTruthy();
     expect(screen.queryByText("Checking your payment…")).toBeNull();
   });
 
-  it("the route sends a valid order and result back to the Payment screen", () => {
+  it("the route sends a valid order and result back to the Payment screen", async () => {
     mockParams = { order: ID, result: "success" };
-    render(<PaymentResultRoute />);
+    await render(<PaymentResultRoute />);
     expect(mockRouter.dismissTo).toHaveBeenCalledWith(`/payment/${ID}?result=success`);
     expect(mockRouter.replace).not.toHaveBeenCalled();
   });
@@ -701,9 +701,9 @@ describe("The deep link (T-04-114, T-04-116)", () => {
     ["an order id that is not a UUID", { order: "not-a-uuid", result: "success" }],
     ["a result that is not one of the three words", { order: ID, result: "x" }],
     ["no parameters", {}],
-  ])("the route sends %s to My orders and never to Payment", (_name, params) => {
+  ])("the route sends %s to My orders and never to Payment", async (_name, params) => {
     mockParams = params;
-    render(<PaymentResultRoute />);
+    await render(<PaymentResultRoute />);
     expect(mockRouter.replace).toHaveBeenCalledWith("/orders");
     expect(mockRouter.dismissTo).not.toHaveBeenCalled();
   });
@@ -730,13 +730,13 @@ describe("PaymentChip", () => {
     ["failed", "Payment failed", "close-circle"],
     ["refunded", "Refunded", "arrow-undo"],
     ["credit_unpaid", "Credit · unpaid", "card-outline"],
-  ])("%s shows %s with the %s icon", (state, label, icon) => {
-    render(<PaymentChip paymentState={state} />);
+  ])("%s shows %s with the %s icon", async (state, label, icon) => {
+    await render(<PaymentChip paymentState={state} />);
     expect(screen.getByText(label)).toBeTruthy();
     expect(screen.getByText(icon, { includeHiddenElements: true })).toBeTruthy();
   });
 
-  it("the five looks use the UI-SPEC colours", () => {
+  it("the five looks use the UI-SPEC colours", async () => {
     const expected: [string, string, string][] = [
       ["pending", "#92400e", "#fff5de"],
       ["paid", "#166534", "#e7f6ec"],
@@ -745,18 +745,18 @@ describe("PaymentChip", () => {
       ["credit_unpaid", "#1d4ed8", "#e9efff"],
     ];
     for (const [state, text, background] of expected) {
-      const view = render(<PaymentChip paymentState={state} />);
+      const view = await render(<PaymentChip paymentState={state} />);
       expect(view.getByTestId("payment-chip").props.style.backgroundColor).toBe(background);
       expect(JSON.stringify(view.toJSON())).toContain(text);
-      view.unmount();
+      await view.unmount();
     }
   });
 
-  it("'none' renders nothing and the Phase 3 paymentStatus prop still works", () => {
-    const none = render(<PaymentChip paymentState="none" />);
+  it("'none' renders nothing and the Phase 3 paymentStatus prop still works", async () => {
+    const none = await render(<PaymentChip paymentState="none" />);
     expect(none.queryByTestId("payment-chip")).toBeNull();
-    none.unmount();
-    render(<PaymentChip paymentStatus="paid" />);
+    await none.unmount();
+    await render(<PaymentChip paymentStatus="paid" />);
     expect(screen.getByText("Paid")).toBeTruthy();
   });
 });

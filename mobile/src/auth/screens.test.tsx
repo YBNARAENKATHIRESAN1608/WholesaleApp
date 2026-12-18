@@ -51,8 +51,8 @@ function auth(status: string, notice: string | null = null) {
   useAuthMock.mockReturnValue({ status, me: null, notice, signIn, signOut, endSession: jest.fn(), recheck });
 }
 
-function renderWithToasts(node: React.ReactNode) {
-  return render(<ToastProvider>{node}</ToastProvider>);
+async function renderWithToasts(node: React.ReactNode) {
+  return await render(<ToastProvider>{node}</ToastProvider>);
 }
 
 beforeEach(() => {
@@ -63,17 +63,17 @@ beforeEach(() => {
 
 describe("Login (A1)", () => {
   async function submit(username: string, password: string) {
-    fireEvent.changeText(screen.getByLabelText("Username"), username);
-    fireEvent.changeText(screen.getByLabelText("Password"), password);
+    await fireEvent.changeText(screen.getByLabelText("Username"), username);
+    await fireEvent.changeText(screen.getByLabelText("Password"), password);
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Log in" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Log in" }));
     });
   }
 
   it("shows a neutral error in a Callout, empties the password and keeps the username", async () => {
     auth("signed-out");
     signIn.mockRejectedValue(new SignInError("That username or password is not right. Check both and try again."));
-    renderWithToasts(<LoginScreen />);
+    await renderWithToasts(<LoginScreen />);
     await submit("ramesh", "wrong-password-1");
     expect(screen.getByText("That username or password is not right. Check both and try again.")).toBeTruthy();
     expect(screen.getByTestId("callout")).toBeTruthy();
@@ -84,7 +84,7 @@ describe("Login (A1)", () => {
 
   it("shows the not-active message from a banned account and the network message", async () => {
     auth("signed-out");
-    renderWithToasts(<LoginScreen />);
+    await renderWithToasts(<LoginScreen />);
     signIn.mockRejectedValueOnce(
       new SignInError(
         "This account is not active yet. If you applied for an account, check your request status. Otherwise call the shop.",
@@ -104,16 +104,16 @@ describe("Login (A1)", () => {
 
   it("asks for both fields under the fields without calling the server", async () => {
     auth("signed-out");
-    renderWithToasts(<LoginScreen />);
+    await renderWithToasts(<LoginScreen />);
     await submit("", "");
     expect(screen.getByText("Enter username.")).toBeTruthy();
     expect(screen.getByText("Enter password.")).toBeTruthy();
     expect(signIn).not.toHaveBeenCalled();
   });
 
-  it("shows why the last session ended in an info Callout", () => {
+  it("shows why the last session ended in an info Callout", async () => {
     auth("signed-out", "Your session ended. Please log in again.");
-    renderWithToasts(<LoginScreen />);
+    await renderWithToasts(<LoginScreen />);
     expect(screen.getByText("Your session ended. Please log in again.")).toBeTruthy();
   });
 
@@ -121,7 +121,7 @@ describe("Login (A1)", () => {
     auth("signed-out");
     let finish: () => void = () => undefined;
     signIn.mockReturnValue(new Promise<void>((resolve) => (finish = resolve)));
-    renderWithToasts(<LoginScreen />);
+    await renderWithToasts(<LoginScreen />);
     await submit("ramesh", "a-long-password");
     expect(screen.getByRole("button", { name: "Logging in…" })).toBeTruthy();
     await act(async () => finish());
@@ -129,20 +129,20 @@ describe("Login (A1)", () => {
 });
 
 describe("Change password (A2)", () => {
-  function fill(current: string, next: string, confirm: string, currentLabel = "Current (temporary) password") {
-    fireEvent.changeText(screen.getByLabelText(`${currentLabel}, required`), current);
-    fireEvent.changeText(screen.getByLabelText("New password, required"), next);
-    fireEvent.changeText(screen.getByLabelText("Confirm new password, required"), confirm);
+  async function fill(current: string, next: string, confirm: string, currentLabel = "Current (temporary) password") {
+    await fireEvent.changeText(screen.getByLabelText(`${currentLabel}, required`), current);
+    await fireEvent.changeText(screen.getByLabelText("New password, required"), next);
+    await fireEvent.changeText(screen.getByLabelText("Confirm new password, required"), confirm);
   }
   async function save() {
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Save new password" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Save new password" }));
     });
   }
 
-  it("forced: shows the first-login copy, the checklist and Log out of the app", () => {
+  it("forced: shows the first-login copy, the checklist and Log out of the app", async () => {
     auth("needs-password-change");
-    renderWithToasts(<ChangePasswordScreen />);
+    await renderWithToasts(<ChangePasswordScreen />);
     expect(screen.getByText("Set your password")).toBeTruthy();
     expect(screen.getByText("At least 10 characters")).toBeTruthy();
     expect(screen.getByText("Different from your temporary password")).toBeTruthy();
@@ -151,8 +151,8 @@ describe("Change password (A2)", () => {
 
   it("forced: mismatch shows the field error and does not call the API", async () => {
     auth("needs-password-change");
-    renderWithToasts(<ChangePasswordScreen />);
-    fill("temp-password-1", "brand-new-pass-1", "brand-new-pass-2");
+    await renderWithToasts(<ChangePasswordScreen />);
+    await fill("temp-password-1", "brand-new-pass-1", "brand-new-pass-2");
     await save();
     expect(screen.getByText("The two passwords do not match.")).toBeTruthy();
     expect(mockApiFetch).not.toHaveBeenCalled();
@@ -160,9 +160,9 @@ describe("Change password (A2)", () => {
 
   it("forced: more than 72 bytes is refused before the call", async () => {
     auth("needs-password-change");
-    renderWithToasts(<ChangePasswordScreen />);
+    await renderWithToasts(<ChangePasswordScreen />);
     const long = "é".repeat(40); // 40 characters, 80 bytes
-    fill("temp-password-1", long, long);
+    await fill("temp-password-1", long, long);
     await save();
     expect(screen.getByText("That password is too long. Use 72 characters or fewer.")).toBeTruthy();
     expect(mockApiFetch).not.toHaveBeenCalled();
@@ -175,8 +175,8 @@ describe("Change password (A2)", () => {
   ])("forced: %s %s shows the shop's wording and empties all three fields", async (status, code, text) => {
     auth("needs-password-change");
     mockApiFetch.mockRejectedValue(new ApiError(status, code, "x"));
-    renderWithToasts(<ChangePasswordScreen />);
-    fill("temp-password-1", "brand-new-pass-1", "brand-new-pass-1");
+    await renderWithToasts(<ChangePasswordScreen />);
+    await fill("temp-password-1", "brand-new-pass-1", "brand-new-pass-1");
     await save();
     expect(screen.getByText(text)).toBeTruthy();
     expect(screen.getByLabelText("Current (temporary) password, required").props.value).toBe("");
@@ -188,8 +188,8 @@ describe("Change password (A2)", () => {
   it("forced success: POSTs, rechecks, toasts and opens Home", async () => {
     auth("needs-password-change");
     mockApiFetch.mockResolvedValue({ status: 204 });
-    renderWithToasts(<ChangePasswordScreen />);
-    fill("temp-password-1", "brand-new-pass-1", "brand-new-pass-1");
+    await renderWithToasts(<ChangePasswordScreen />);
+    await fill("temp-password-1", "brand-new-pass-1", "brand-new-pass-1");
     await save();
     const [path, init] = mockApiFetch.mock.calls[0];
     expect(path).toBe("/me/password");
@@ -206,8 +206,8 @@ describe("Change password (A2)", () => {
     auth("needs-password-change");
     mockApiFetch.mockResolvedValue({ status: 204 });
     recheck.mockResolvedValue(false);
-    renderWithToasts(<ChangePasswordScreen />);
-    fill("temp-password-1", "brand-new-pass-1", "brand-new-pass-1");
+    await renderWithToasts(<ChangePasswordScreen />);
+    await fill("temp-password-1", "brand-new-pass-1", "brand-new-pass-1");
     await save();
     expect(recheck).toHaveBeenCalledTimes(1);
     expect(mockRouter.replace).not.toHaveBeenCalled();
@@ -216,20 +216,20 @@ describe("Change password (A2)", () => {
   it("voluntary: header, back to Account, its own wrong-password wording, returns to Account", async () => {
     auth("member");
     mockApiFetch.mockRejectedValueOnce(new ApiError(403, "invalid_current_password", "x"));
-    renderWithToasts(<ChangePasswordScreen />);
+    await renderWithToasts(<ChangePasswordScreen />);
     expect(screen.getByText("Change password")).toBeTruthy();
     expect(screen.getByText("Choose a new password")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Log out of the app" })).toBeNull();
-    fireEvent.press(screen.getByRole("button", { name: "Back to Account" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Back to Account" }));
     expect(mockRouter.back).toHaveBeenCalledTimes(1);
 
-    fill("old-password-1", "brand-new-pass-1", "brand-new-pass-1", "Current password");
+    await fill("old-password-1", "brand-new-pass-1", "brand-new-pass-1", "Current password");
     await save();
     expect(screen.getByText("Your current password is not right. Check it and try again.")).toBeTruthy();
 
     mockApiFetch.mockResolvedValueOnce({ status: 204 });
     mockRouter.back.mockClear();
-    fill("old-password-1", "brand-new-pass-1", "brand-new-pass-1", "Current password");
+    await fill("old-password-1", "brand-new-pass-1", "brand-new-pass-1", "Current password");
     await save();
     expect(mockRouter.back).toHaveBeenCalledTimes(1);
     expect(recheck).not.toHaveBeenCalled();
@@ -238,20 +238,20 @@ describe("Change password (A2)", () => {
   it("forced: the Android back button does nothing and Log out of the app ends the session", async () => {
     auth("needs-password-change");
     const add = jest.spyOn(BackHandler, "addEventListener");
-    renderWithToasts(<ChangePasswordScreen />);
+    await renderWithToasts(<ChangePasswordScreen />);
     const handler = add.mock.calls.find((call) => call[0] === "hardwareBackPress")?.[1] as () => boolean;
     expect(handler()).toBe(true); // true = handled, so the screen stays
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Log out of the app" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Log out of the app" }));
     });
     expect(signOut).toHaveBeenCalledTimes(1);
     add.mockRestore();
   });
 
-  it("voluntary: does not capture the Android back button", () => {
+  it("voluntary: does not capture the Android back button", async () => {
     auth("member");
     const add = jest.spyOn(BackHandler, "addEventListener");
-    renderWithToasts(<ChangePasswordScreen />);
+    await renderWithToasts(<ChangePasswordScreen />);
     expect(add.mock.calls.find((call) => call[0] === "hardwareBackPress")).toBeUndefined();
     add.mockRestore();
   });
@@ -277,8 +277,8 @@ describe("Toast queue", () => {
   }
 
   it("shows one at a time, success for 4 s then the error for 8 s", async () => {
-    renderWithToasts(<Trigger />);
-    fireEvent.press(screen.getByTestId("go"));
+    await renderWithToasts(<Trigger />);
+    await fireEvent.press(screen.getByTestId("go"));
     expect(screen.getByText("First message")).toBeTruthy();
     expect(screen.queryByText("Second message")).toBeNull();
 
@@ -305,9 +305,9 @@ describe("Toast queue", () => {
   });
 
   it("Close message dismisses the current toast and the next one shows", async () => {
-    renderWithToasts(<Trigger />);
-    fireEvent.press(screen.getByTestId("go"));
-    fireEvent.press(screen.getByRole("button", { name: "Close message" }));
+    await renderWithToasts(<Trigger />);
+    await fireEvent.press(screen.getByTestId("go"));
+    await fireEvent.press(screen.getByRole("button", { name: "Close message" }));
     await waitFor(() => expect(screen.getByText("Second message")).toBeTruthy());
     expect(screen.queryByText("First message")).toBeNull();
   });
@@ -325,9 +325,9 @@ describe("Toast queue", () => {
         </RNText>
       );
     }
-    renderWithToasts(<WithAction />);
-    fireEvent.press(screen.getByTestId("go"));
-    fireEvent.press(screen.getByRole("button", { name: "Undo removal" }));
+    await renderWithToasts(<WithAction />);
+    await fireEvent.press(screen.getByTestId("go"));
+    await fireEvent.press(screen.getByRole("button", { name: "Undo removal" }));
     expect(onPress).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("Removed Tea.")).toBeNull();
   });

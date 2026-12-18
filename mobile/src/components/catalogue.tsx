@@ -937,6 +937,7 @@ export function BannerSlot({ banners, onOpen }: BannerSlotProps) {
   return (
     <View testID="banner-slot" style={{ marginHorizontal: -space.md }}>
       <FlatList
+        testID="banner-list"
         horizontal
         data={banners}
         keyExtractor={(banner) => banner.id}

@@ -267,11 +267,11 @@ mockApiJson.mockImplementation(async (path: string, init?: RequestInit) => {
   throw new Error(`unexpected request ${method} ${path}`);
 });
 
-function renderWithApp(node: ReactNode) {
+async function renderWithApp(node: ReactNode) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false, gcTime: Infinity } },
   });
-  const utils = render(
+  const utils = await render(
     <QueryClientProvider client={queryClient}>
       <ToastProvider>{node}</ToastProvider>
     </QueryClientProvider>,
@@ -291,25 +291,25 @@ beforeEach(() => {
 describe("tracer: cart, checkout, payment placeholder, confirmation", () => {
   it("shows the reference totals, places the order with only address and notes, then payment and confirmation", async () => {
     // Cart: the server's strings, the sentence, and the way on.
-    const cart = renderWithApp(<CartScreen />);
+    const cart = await renderWithApp(<CartScreen />);
     expect(await screen.findByText("Premium Tea 250 g")).toBeTruthy();
     expect(screen.getByText("Basmati Rice 5 kg")).toBeTruthy();
     expect(screen.getAllByText("₹4,680.00").length).toBeGreaterThan(0);
     expect(screen.getAllByText("₹234.00").length).toBeGreaterThan(0);
     expect(screen.getAllByText("₹4,914.00").length).toBeGreaterThan(0);
-    fireEvent.press(screen.getByRole("button", { name: "Continue to checkout" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Continue to checkout" }));
     expect(mockRouter.push).toHaveBeenCalledWith("/checkout");
-    cart.unmount();
+    await cart.unmount();
 
     // Checkout: the address comes from the account; the key is created once.
-    renderWithApp(<CheckoutScreen />);
+    await renderWithApp(<CheckoutScreen />);
     const address = await screen.findByLabelText("Delivery address, required");
     expect(address.props.value).toBe("12 Market Road, Chennai 600001");
     expect(screen.getByText("Pay online")).toBeTruthy();
     expect(screen.queryByText("Coming soon")).toBeNull();
     expect(screen.getByText("Subtotal (2 items)")).toBeTruthy();
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Place order" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Place order" }));
     });
     await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith(`/payment/${ORDER.id}`));
 
@@ -324,17 +324,17 @@ describe("tracer: cart, checkout, payment placeholder, confirmation", () => {
 
   it("a retailer with credit chooses 'Pay later on credit', places the order and lands on Confirmation with 'Credit · unpaid'", async () => {
     world.creditAllowed = true;
-    renderWithApp(<CheckoutScreen />);
+    await renderWithApp(<CheckoutScreen />);
     await screen.findByLabelText("Delivery address, required");
     const credit = await screen.findByRole("radio", { name: /Pay later on credit/ });
     expect(screen.getByRole("radio", { name: /Pay online/ })).toBeTruthy();
     // Pay online is the default.
     expect(screen.getByRole("button", { name: "Place order" })).toBeTruthy();
-    fireEvent.press(credit);
+    await fireEvent.press(credit);
     const place = screen.getByRole("button", { name: "Place order on credit" });
     expect(screen.getByText("The shop confirms credit orders before it sends them.")).toBeTruthy();
     await act(async () => {
-      fireEvent.press(place);
+      await fireEvent.press(place);
     });
     await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith(`/confirmation/${CREDIT.id}`));
     expect(mockRouter.replace).not.toHaveBeenCalledWith(`/payment/${CREDIT.id}`);
@@ -350,7 +350,7 @@ describe("tracer: cart, checkout, payment placeholder, confirmation", () => {
 
     // The Confirmation the member lands on.
     mockParams = { orderId: CREDIT.id };
-    renderWithApp(<ConfirmationScreen />);
+    await renderWithApp(<ConfirmationScreen />);
     expect(await screen.findByText("Order placed")).toBeTruthy();
     expect(screen.getByText("Order ORD/26-27/00002")).toBeTruthy();
     expect(screen.getByText("Credit · unpaid")).toBeTruthy();
@@ -359,7 +359,7 @@ describe("tracer: cart, checkout, payment placeholder, confirmation", () => {
 
   it("Payment shows the order number, the total, the pending chip, the deadline and the Pay button", async () => {
     mockParams = { orderId: ORDER.id };
-    renderWithApp(<PaymentScreen />);
+    await renderWithApp(<PaymentScreen />);
     expect(await screen.findByText("Order ORD/26-27/00001")).toBeTruthy();
     expect(screen.getByText("₹4,914.00")).toBeTruthy();
     expect(screen.getByText("Payment pending")).toBeTruthy();
@@ -367,23 +367,23 @@ describe("tracer: cart, checkout, payment placeholder, confirmation", () => {
       screen.getByText("Pay before 10 Jan, 4:40 pm. After that the order is cancelled and the items go back on the shelf."),
     ).toBeTruthy();
     expect(screen.getByRole("button", { name: "Pay ₹4,914.00 now" })).toBeTruthy();
-    fireEvent.press(screen.getByRole("button", { name: "Go to my orders" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Go to my orders" }));
     expect(mockRouter.replace).toHaveBeenCalledWith("/orders");
   });
 
   it("Confirmation for a paid online order says Order placed, Paid, and offers View order and Continue shopping", async () => {
     world.order = PAID;
     mockParams = { orderId: ORDER.id };
-    renderWithApp(<ConfirmationScreen />);
+    await renderWithApp(<ConfirmationScreen />);
     expect(await screen.findByText("Order placed")).toBeTruthy();
     expect(screen.getByText("Order ORD/26-27/00001")).toBeTruthy();
     expect(screen.getByText("₹4,914.00")).toBeTruthy();
     expect(screen.getByText("Paid")).toBeTruthy();
     expect(screen.getByText("Payment received. The shop has your order. Your invoice is in My orders.")).toBeTruthy();
     expect(mockRouter.replace).not.toHaveBeenCalled();
-    fireEvent.press(screen.getByRole("button", { name: "View order" }));
+    await fireEvent.press(screen.getByRole("button", { name: "View order" }));
     expect(mockRouter.replace).toHaveBeenCalledWith(`/order/${ORDER.id}`);
-    fireEvent.press(screen.getByRole("button", { name: "Continue shopping" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Continue shopping" }));
     expect(mockRouter.replace).toHaveBeenCalledWith("/");
   });
 });
@@ -402,15 +402,15 @@ async function flush() {
 
 describe("Cart editing", () => {
   it("three fast plus presses send ONE PUT with the final quantity after about 400 ms", async () => {
-    renderWithApp(<CartScreen />);
+    await renderWithApp(<CartScreen />);
     await screen.findByText("Premium Tea 250 g");
     const plus = screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" });
 
     jest.useFakeTimers();
     try {
-      fireEvent.press(plus);
-      fireEvent.press(plus);
-      fireEvent.press(plus);
+      await fireEvent.press(plus);
+      await fireEvent.press(plus);
+      await fireEvent.press(plus);
       // The new quantity and its display-only line total show at once.
       expect(screen.getByText("60")).toBeTruthy();
       expect(screen.getByText("₹6,000.00")).toBeTruthy();
@@ -434,12 +434,12 @@ describe("Cart editing", () => {
   });
 
   it("a refused quantity (not enough stock) goes back to the last good one with the stock sentence", async () => {
-    renderWithApp(<CartScreen />);
+    await renderWithApp(<CartScreen />);
     await screen.findByText("Premium Tea 250 g");
     world.putError = new ApiError(409, "insufficient_stock", "No");
     jest.useFakeTimers();
     try {
-      fireEvent.press(screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" }));
       await act(async () => {
         jest.advanceTimersByTime(450);
       });
@@ -455,18 +455,18 @@ describe("Cart editing", () => {
 
   it("minus at the minimum order shows the Remove hint and sends nothing", async () => {
     world.entries = [{ product: TEA, quantity: 12 }];
-    renderWithApp(<CartScreen />);
+    await renderWithApp(<CartScreen />);
     await screen.findByText("Premium Tea 250 g");
-    fireEvent.press(screen.getByRole("button", { name: "Decrease quantity of Premium Tea 250 g by 12" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Decrease quantity of Premium Tea 250 g by 12" }));
     expect(await screen.findByText("The minimum order is 12. Use Remove to take it out of your cart.")).toBeTruthy();
     expect(putCalls()).toHaveLength(0);
   });
 
   it("Remove sends DELETE, toasts 'Removed {name}.' and Undo removal puts the same quantity back", async () => {
-    renderWithApp(<CartScreen />);
+    await renderWithApp(<CartScreen />);
     await screen.findByText("Premium Tea 250 g");
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Remove Premium Tea 250 g from cart" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Remove Premium Tea 250 g from cart" }));
     });
     expect(await screen.findByText("Removed Premium Tea 250 g.")).toBeTruthy();
     const deletes = world.calls.filter((call) => call.method === "DELETE");
@@ -475,7 +475,7 @@ describe("Cart editing", () => {
     await waitFor(() => expect(screen.queryByText("Premium Tea 250 g")).toBeNull());
 
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Undo removal" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Undo removal" }));
     });
     await waitFor(() => expect(putCalls()).toHaveLength(1));
     expect(putCalls()[0].path).toBe("/cart/items/tea-id");
@@ -488,16 +488,16 @@ describe("Cart editing", () => {
     world.deleteGate = new Promise<void>((resolve) => {
       open = resolve;
     });
-    renderWithApp(<CartScreen />);
+    await renderWithApp(<CartScreen />);
     await screen.findByText("Premium Tea 250 g");
     expect(screen.getByRole("button", { name: "Continue to checkout" }).props.accessibilityState.disabled).toBe(false);
 
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Remove Premium Tea 250 g from cart" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Remove Premium Tea 250 g from cart" }));
     });
     const next = screen.getByRole("button", { name: "Continue to checkout" });
     expect(next.props.accessibilityState.disabled).toBe(true);
-    fireEvent.press(next);
+    await fireEvent.press(next);
     expect(mockRouter.push).not.toHaveBeenCalled();
 
     await act(async () => {
@@ -510,7 +510,7 @@ describe("Cart editing", () => {
   });
 
   it("has no clear-cart button", async () => {
-    renderWithApp(<CartScreen />);
+    await renderWithApp(<CartScreen />);
     await screen.findByText("Premium Tea 250 g");
     expect(screen.queryByText(/clear/i)).toBeNull();
   });
@@ -527,22 +527,22 @@ describe("Cart line problems", () => {
 
   it.each(SENTENCES)("%s shows its sentence and blocks checkout", async (issue, sentence) => {
     world.entries = [{ product: TEA, quantity: 24, issues: [issue] }];
-    renderWithApp(<CartScreen />);
+    await renderWithApp(<CartScreen />);
     expect(await screen.findByText(sentence)).toBeTruthy();
     expect(screen.getByText("Fix the items marked in red to continue.")).toBeTruthy();
     const next = screen.getByRole("button", { name: "Continue to checkout" });
     expect(next.props.accessibilityState.disabled).toBe(true);
-    fireEvent.press(next);
+    await fireEvent.press(next);
     expect(mockRouter.push).not.toHaveBeenCalled();
   });
 
   it("an off-step line moves to the next valid quantity", async () => {
     world.entries = [{ product: TEA, quantity: 25, issues: ["off_step"] }];
-    renderWithApp(<CartScreen />);
+    await renderWithApp(<CartScreen />);
     await screen.findByText("Premium Tea 250 g");
     jest.useFakeTimers();
     try {
-      fireEvent.press(screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" }));
       await act(async () => {
         jest.advanceTimersByTime(450);
       });
@@ -557,7 +557,7 @@ describe("Cart line problems", () => {
   it("after a refused order the Cart shows the changed-cart notice with the lines marked", async () => {
     mockParams = { notice: "cart_changed" };
     world.entries = [{ product: TEA, quantity: 24, issues: ["out_of_stock"] }];
-    renderWithApp(<CartScreen />);
+    await renderWithApp(<CartScreen />);
     expect(await screen.findByText("Some items in your cart changed. Check the items marked in red.")).toBeTruthy();
   });
 });
@@ -565,10 +565,10 @@ describe("Cart line problems", () => {
 describe("Cart states", () => {
   it("empty: 'Your cart is empty' with Browse products", async () => {
     world.entries = [];
-    renderWithApp(<CartScreen />);
+    await renderWithApp(<CartScreen />);
     expect(await screen.findByText("Your cart is empty")).toBeTruthy();
     expect(screen.getByText("Add products in bulk quantities.")).toBeTruthy();
-    fireEvent.press(screen.getByRole("button", { name: "Browse products" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Browse products" }));
     expect(mockRouter.push).toHaveBeenCalledWith("/products");
     expect(screen.queryByRole("button", { name: "Continue to checkout" })).toBeNull();
   });
@@ -578,7 +578,7 @@ describe("Cart states", () => {
     world.cartGate = new Promise<void>((resolve) => {
       open = resolve;
     });
-    renderWithApp(<CartScreen />);
+    await renderWithApp(<CartScreen />);
     expect(screen.getAllByTestId("skeleton-row")).toHaveLength(3);
     expect(screen.getByTestId("skeleton-totals")).toBeTruthy();
     await act(async () => {
@@ -589,39 +589,39 @@ describe("Cart states", () => {
 
   it("error: 'We could not load your cart' with Try loading again", async () => {
     world.cartError = new ApiError(500, "http_500", "boom");
-    renderWithApp(<CartScreen />);
+    await renderWithApp(<CartScreen />);
     expect(await screen.findByText("We could not load your cart")).toBeTruthy();
     world.cartError = null;
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Try loading again" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Try loading again" }));
     });
     expect(await screen.findByText("Premium Tea 250 g")).toBeTruthy();
   });
 
   it("the header reads '1 item' or '2 items'", async () => {
-    const first = renderWithApp(<CartScreen />);
+    const first = await renderWithApp(<CartScreen />);
     expect(await screen.findByText("2 items")).toBeTruthy();
-    first.unmount();
+    await first.unmount();
     world.entries = [{ product: TEA, quantity: 24 }];
-    renderWithApp(<CartScreen />);
+    await renderWithApp(<CartScreen />);
     expect(await screen.findByText("1 item")).toBeTruthy();
   });
 });
 
 describe("Checkout fields", () => {
   it("a blank address says 'Enter a delivery address.' and sends nothing", async () => {
-    renderWithApp(<CheckoutScreen />);
+    await renderWithApp(<CheckoutScreen />);
     const address = await screen.findByLabelText("Delivery address, required");
-    fireEvent.changeText(address, "   ");
+    await fireEvent.changeText(address, "   ");
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Place order" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Place order" }));
     });
     expect(screen.getAllByText("Enter a delivery address.").length).toBeGreaterThan(0);
     expect(postCalls()).toHaveLength(0);
   });
 
   it("address and notes allow 500 characters and the counter starts at 400", async () => {
-    renderWithApp(<CheckoutScreen />);
+    await renderWithApp(<CheckoutScreen />);
     const address = await screen.findByLabelText("Delivery address, required");
     const notes = screen.getByLabelText("Notes");
     expect(address.props.maxLength).toBe(500);
@@ -629,21 +629,21 @@ describe("Checkout fields", () => {
     expect(address.props.multiline).toBe(true);
     expect(notes.props.multiline).toBe(true);
     expect(screen.queryByText(/ \/ 500$/)).toBeNull();
-    fireEvent.changeText(notes, "n".repeat(399));
+    await fireEvent.changeText(notes, "n".repeat(399));
     expect(screen.queryByText("399 / 500")).toBeNull();
-    fireEvent.changeText(notes, "n".repeat(400));
+    await fireEvent.changeText(notes, "n".repeat(400));
     expect(screen.getByText("400 / 500")).toBeTruthy();
-    fireEvent.changeText(address, "a".repeat(450));
+    await fireEvent.changeText(address, "a".repeat(450));
     expect(screen.getByText("450 / 500")).toBeTruthy();
   });
 
   it("sends the edited address and the notes", async () => {
-    renderWithApp(<CheckoutScreen />);
+    await renderWithApp(<CheckoutScreen />);
     const address = await screen.findByLabelText("Delivery address, required");
-    fireEvent.changeText(address, "Godown 4, Mount Road");
-    fireEvent.changeText(screen.getByLabelText("Notes"), "Deliver before noon");
+    await fireEvent.changeText(address, "Godown 4, Mount Road");
+    await fireEvent.changeText(screen.getByLabelText("Notes"), "Deliver before noon");
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Place order" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Place order" }));
     });
     await waitFor(() => expect(postCalls()).toHaveLength(1));
     expect(postCalls()[0].body).toEqual({
@@ -657,13 +657,13 @@ describe("Checkout fields", () => {
 describe("Place order errors", () => {
   async function place() {
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Place order" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Place order" }));
     });
   }
 
   it("cart_invalid returns to the Cart with the changed-cart notice", async () => {
     world.postErrors = [new ApiError(409, "cart_invalid", "x", { items: [{ product_id: "tea-id", reason: "off_step" }] })];
-    renderWithApp(<CheckoutScreen />);
+    await renderWithApp(<CheckoutScreen />);
     await screen.findByLabelText("Delivery address, required");
     await place();
     await waitFor(() =>
@@ -674,22 +674,22 @@ describe("Place order errors", () => {
 
   it("cart_empty says 'Your cart is empty.' with Browse products", async () => {
     world.postErrors = [new ApiError(409, "cart_empty", "x")];
-    renderWithApp(<CheckoutScreen />);
+    await renderWithApp(<CheckoutScreen />);
     await screen.findByLabelText("Delivery address, required");
     await place();
     expect(await screen.findByText("Your cart is empty.")).toBeTruthy();
-    fireEvent.press(screen.getByRole("button", { name: "Browse products" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Browse products" }));
     expect(mockRouter.replace).toHaveBeenCalledWith("/products");
   });
 
   it("busy_try_again keeps the order unplaced and the retry reuses the same key", async () => {
     world.postErrors = [new ApiError(503, "busy_try_again", "x")];
-    renderWithApp(<CheckoutScreen />);
+    await renderWithApp(<CheckoutScreen />);
     await screen.findByLabelText("Delivery address, required");
     await place();
     expect(await screen.findByText("The shop is busy right now. Nothing was ordered. Try placing the order again.")).toBeTruthy();
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Try placing order again" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Try placing order again" }));
     });
     await waitFor(() => expect(postCalls()).toHaveLength(2));
     expect(postCalls()[1].headers["Idempotency-Key"]).toBe(postCalls()[0].headers["Idempotency-Key"]);
@@ -698,14 +698,14 @@ describe("Place order errors", () => {
 
   it("a network error points to My orders and the safe retry uses the same key", async () => {
     world.postErrors = [new ApiError(0, "network_error", "Cannot reach the server.")];
-    renderWithApp(<CheckoutScreen />);
+    await renderWithApp(<CheckoutScreen />);
     await screen.findByLabelText("Delivery address, required");
     await place();
     expect(await screen.findByText("We could not confirm your order. Check My orders before you try again.")).toBeTruthy();
-    fireEvent.press(screen.getByRole("button", { name: "View my orders" }));
+    await fireEvent.press(screen.getByRole("button", { name: "View my orders" }));
     expect(mockRouter.push).toHaveBeenCalledWith("/orders");
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Try placing order again" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Try placing order again" }));
     });
     await waitFor(() => expect(postCalls()).toHaveLength(2));
     expect(postCalls()[1].headers["Idempotency-Key"]).toBe(postCalls()[0].headers["Idempotency-Key"]);
@@ -719,7 +719,7 @@ describe("Place order errors", () => {
     });
     const add = jest.spyOn(BackHandler, "addEventListener");
     try {
-      renderWithApp(<CheckoutScreen />);
+      await renderWithApp(<CheckoutScreen />);
       await screen.findByLabelText("Delivery address, required");
       const latest = () =>
         add.mock.calls.filter((call) => call[0] === "hardwareBackPress").at(-1)?.[1] as () => boolean;
@@ -742,7 +742,7 @@ describe("Place order errors", () => {
 
 describe("Payment options", () => {
   it("without credit: one selected read-only 'Pay online' row, no radio group, 'Place order', online, then Payment", async () => {
-    renderWithApp(<CheckoutScreen />);
+    await renderWithApp(<CheckoutScreen />);
     await screen.findByLabelText("Delivery address, required");
     expect(await screen.findByTestId("payment-option-readonly")).toBeTruthy();
     expect(screen.getByText("Pay online")).toBeTruthy();
@@ -755,7 +755,7 @@ describe("Payment options", () => {
     expect(screen.queryByRole("button", { name: "Place order on credit" })).toBeNull();
 
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Place order" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Place order" }));
     });
     await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith(`/payment/${ORDER.id}`));
     expect(postCalls()[0].body).toMatchObject({ payment_method: "online" });
@@ -763,7 +763,7 @@ describe("Payment options", () => {
 
   it("with credit: two radio rows, Pay online selected by default, checked state follows the choice, the note changes", async () => {
     world.creditAllowed = true;
-    renderWithApp(<CheckoutScreen />);
+    await renderWithApp(<CheckoutScreen />);
     await screen.findByLabelText("Delivery address, required");
     const online = await screen.findByRole("radio", { name: /Pay online/ });
     const credit = screen.getByRole("radio", { name: /Pay later on credit/ });
@@ -775,27 +775,27 @@ describe("Payment options", () => {
       screen.getByText("You pay on the next screen. If you do not pay in time, the order is cancelled and the items go back on the shelf."),
     ).toBeTruthy();
 
-    fireEvent.press(credit);
+    await fireEvent.press(credit);
     expect(screen.getByRole("radio", { name: /Pay later on credit/ }).props.accessibilityState.checked).toBe(true);
     expect(screen.getByRole("radio", { name: /Pay online/ }).props.accessibilityState.checked).toBe(false);
     expect(screen.getByText("The shop confirms credit orders before it sends them.")).toBeTruthy();
     expect(screen.queryByText(/You pay on the next screen/)).toBeNull();
 
-    fireEvent.press(screen.getByRole("radio", { name: /Pay online/ }));
+    await fireEvent.press(screen.getByRole("radio", { name: /Pay online/ }));
     expect(screen.getByRole("button", { name: "Place order" })).toBeTruthy();
   });
 
   it("the choice survives editing the address and the notes", async () => {
     world.creditAllowed = true;
-    renderWithApp(<CheckoutScreen />);
+    await renderWithApp(<CheckoutScreen />);
     const address = await screen.findByLabelText("Delivery address, required");
-    fireEvent.press(await screen.findByRole("radio", { name: /Pay later on credit/ }));
-    fireEvent.changeText(address, "Godown 4, Mount Road");
-    fireEvent.changeText(screen.getByLabelText("Notes"), "Deliver before noon");
+    await fireEvent.press(await screen.findByRole("radio", { name: /Pay later on credit/ }));
+    await fireEvent.changeText(address, "Godown 4, Mount Road");
+    await fireEvent.changeText(screen.getByLabelText("Notes"), "Deliver before noon");
     expect(screen.getByRole("radio", { name: /Pay later on credit/ }).props.accessibilityState.checked).toBe(true);
     expect(screen.getByRole("button", { name: "Place order on credit" })).toBeTruthy();
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Place order on credit" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Place order on credit" }));
     });
     await waitFor(() => expect(postCalls()).toHaveLength(1));
     expect(postCalls()[0].body).toEqual({
@@ -811,11 +811,11 @@ describe("Payment options", () => {
     world.postGate = new Promise<void>((resolve) => {
       open = resolve;
     });
-    renderWithApp(<CheckoutScreen />);
+    await renderWithApp(<CheckoutScreen />);
     await screen.findByLabelText("Delivery address, required");
-    fireEvent.press(await screen.findByRole("radio", { name: /Pay later on credit/ }));
+    await fireEvent.press(await screen.findByRole("radio", { name: /Pay later on credit/ }));
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Place order on credit" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Place order on credit" }));
     });
     expect(screen.getByLabelText("Placing order…", { includeHiddenElements: true })).toBeTruthy();
     await act(async () => {
@@ -827,11 +827,11 @@ describe("Payment options", () => {
   it("403 credit_not_allowed shows the refusal, resets to Pay online and the retry keeps the key and asks for online", async () => {
     world.creditAllowed = true;
     world.postErrors = [new ApiError(403, "credit_not_allowed", "Credit is not allowed")];
-    renderWithApp(<CheckoutScreen />);
+    await renderWithApp(<CheckoutScreen />);
     await screen.findByLabelText("Delivery address, required");
-    fireEvent.press(await screen.findByRole("radio", { name: /Pay later on credit/ }));
+    await fireEvent.press(await screen.findByRole("radio", { name: /Pay later on credit/ }));
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Place order on credit" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Place order on credit" }));
     });
     expect(
       await screen.findByText("Pay later on credit is not available for your account. Choose Pay online."),
@@ -841,7 +841,7 @@ describe("Payment options", () => {
     expect(mockRouter.replace).not.toHaveBeenCalled();
 
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Place order" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Place order" }));
     });
     await waitFor(() => expect(postCalls()).toHaveLength(2));
     expect(postCalls()[0].body).toMatchObject({ payment_method: "credit" });
@@ -852,9 +852,9 @@ describe("Payment options", () => {
 
   it("when /me later says credit is off, the credit row goes and a credit choice falls back to online", async () => {
     world.creditAllowed = true;
-    const { queryClient } = renderWithApp(<CheckoutScreen />);
+    const { queryClient } = await renderWithApp(<CheckoutScreen />);
     await screen.findByLabelText("Delivery address, required");
-    fireEvent.press(await screen.findByRole("radio", { name: /Pay later on credit/ }));
+    await fireEvent.press(await screen.findByRole("radio", { name: /Pay later on credit/ }));
     expect(screen.getByRole("button", { name: "Place order on credit" })).toBeTruthy();
     world.creditAllowed = false;
     await act(async () => {
@@ -870,7 +870,7 @@ describe("Payment options", () => {
 describe("Confirmation variants", () => {
   it("an online order still unpaid goes to the Payment screen", async () => {
     mockParams = { orderId: ORDER.id };
-    renderWithApp(<ConfirmationScreen />);
+    await renderWithApp(<ConfirmationScreen />);
     await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith(`/payment/${ORDER.id}`));
     expect(screen.queryByText("Order placed")).toBeNull();
   });
@@ -878,14 +878,14 @@ describe("Confirmation variants", () => {
   it("an online order whose payment failed also goes to the Payment screen", async () => {
     world.order = { ...ORDER, payment_status: "failed", payment_state: "failed" };
     mockParams = { orderId: ORDER.id };
-    renderWithApp(<ConfirmationScreen />);
+    await renderWithApp(<ConfirmationScreen />);
     await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith(`/payment/${ORDER.id}`));
   });
 
   it("a paid online order stays on Confirmation with the Paid chip and no redirect", async () => {
     world.order = PAID;
     mockParams = { orderId: ORDER.id };
-    renderWithApp(<ConfirmationScreen />);
+    await renderWithApp(<ConfirmationScreen />);
     expect(await screen.findByText("Paid")).toBeTruthy();
     expect(screen.getByText("Payment received. The shop has your order. Your invoice is in My orders.")).toBeTruthy();
     expect(mockRouter.replace).not.toHaveBeenCalled();
@@ -893,7 +893,7 @@ describe("Confirmation variants", () => {
 
   it("a credit order shows 'Credit · unpaid' and never redirects to Payment", async () => {
     mockParams = { orderId: CREDIT.id };
-    renderWithApp(<ConfirmationScreen />);
+    await renderWithApp(<ConfirmationScreen />);
     expect(await screen.findByText("Credit · unpaid")).toBeTruthy();
     expect(screen.getByText("The shop has your order. You will pay the shop later, as agreed.")).toBeTruthy();
     expect(mockRouter.replace).not.toHaveBeenCalled();
@@ -910,7 +910,7 @@ describe("Android back after placing", () => {
     mockParams = { orderId: ORDER.id };
     const add = jest.spyOn(BackHandler, "addEventListener");
     try {
-      renderWithApp(<Screen />);
+      await renderWithApp(<Screen />);
       await screen.findByText("Order ORD/26-27/00001");
       const handler = add.mock.calls.find((call) => call[0] === "hardwareBackPress")?.[1] as () => boolean;
       expect(handler()).toBe(true);
@@ -923,7 +923,7 @@ describe("Android back after placing", () => {
 
   it("Payment has no back button", async () => {
     mockParams = { orderId: ORDER.id };
-    renderWithApp(<PaymentScreen />);
+    await renderWithApp(<PaymentScreen />);
     await screen.findByText("Order ORD/26-27/00001");
     expect(screen.queryByRole("button", { name: /^Back/ })).toBeNull();
   });
@@ -953,7 +953,7 @@ describe("Offline", () => {
   });
 
   it("a network failure marks the app offline, shows the banner and keeps the cart on screen", async () => {
-    renderWithApp(
+    await renderWithApp(
       <>
         <OfflineBanner />
         <CartScreen />
@@ -1019,7 +1019,7 @@ describe("Offline", () => {
 
   it("offline, GET /health runs every 10 s with a 5 s timeout; the first 200 clears the banner", async () => {
     jest.useFakeTimers();
-    renderWithApp(<OfflineBanner />);
+    await renderWithApp(<OfflineBanner />);
     const reconnected = jest.fn();
     onReconnect(reconnected);
     const stop = startHealthPolling();
@@ -1102,7 +1102,7 @@ describe("Offline", () => {
   it("the member layout polls while offline and refetches the screens when the server answers", async () => {
     jest.useFakeTimers();
     // The banner frame now lives in the root layout (03-16), so the test supplies it around the member layout.
-    const { queryClient } = renderWithApp(
+    const { queryClient } = await renderWithApp(
       <OfflineFrame>
         <AppLayout />
       </OfflineFrame>,
@@ -1122,7 +1122,7 @@ describe("Offline", () => {
   });
 
   it("Cart: Continue to checkout is disabled with 'You are offline.'", async () => {
-    renderWithApp(<CartScreen />);
+    await renderWithApp(<CartScreen />);
     await screen.findByText("Premium Tea 250 g");
     await act(async () => {
       markOffline();
@@ -1130,12 +1130,12 @@ describe("Offline", () => {
     expect(screen.getByText("You are offline.")).toBeTruthy();
     const next = screen.getByRole("button", { name: "Continue to checkout" });
     expect(next.props.accessibilityState.disabled).toBe(true);
-    fireEvent.press(next);
+    await fireEvent.press(next);
     expect(mockRouter.push).not.toHaveBeenCalled();
   });
 
   it("Checkout: Place order is disabled with the offline sentence and sends nothing", async () => {
-    renderWithApp(<CheckoutScreen />);
+    await renderWithApp(<CheckoutScreen />);
     await screen.findByLabelText("Delivery address, required");
     await act(async () => {
       markOffline();
@@ -1143,17 +1143,17 @@ describe("Offline", () => {
     expect(screen.getByText("You are offline. Connect to the internet to place your order.")).toBeTruthy();
     const place = screen.getByRole("button", { name: "Place order" });
     expect(place.props.accessibilityState.disabled).toBe(true);
-    fireEvent.press(place);
+    await fireEvent.press(place);
     expect(postCalls()).toHaveLength(0);
   });
 
   it("a stepper change refused as offline shows the offline toast", async () => {
-    renderWithApp(<CartScreen />);
+    await renderWithApp(<CartScreen />);
     await screen.findByText("Premium Tea 250 g");
     world.putError = new ApiError(0, "offline", "You are offline. Connect to the internet and try again.");
     jest.useFakeTimers();
     try {
-      fireEvent.press(screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Increase quantity of Premium Tea 250 g by 12" }));
       await act(async () => {
         jest.advanceTimersByTime(450);
       });

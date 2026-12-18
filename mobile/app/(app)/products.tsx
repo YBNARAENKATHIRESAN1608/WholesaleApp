@@ -170,6 +170,7 @@ export default function ProductsScreen() {
     body = (
       <View style={{ flex: 1, opacity: isPlaceholderData ? 0.6 : 1 }} testID="product-list">
         <FlatList
+          testID="product-list-items"
           data={items}
           keyExtractor={(product) => product.id}
           keyboardShouldPersistTaps="handled"

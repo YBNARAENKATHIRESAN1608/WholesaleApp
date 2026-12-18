@@ -92,8 +92,8 @@ function secureStore(): Map<string, string> {
   return (SecureStore as unknown as { __store: Map<string, string> }).__store;
 }
 
-function renderWithToasts(node: ReactNode) {
-  return render(<ToastProvider>{node}</ToastProvider>);
+async function renderWithToasts(node: ReactNode) {
+  return await render(<ToastProvider>{node}</ToastProvider>);
 }
 
 function postCalls() {
@@ -144,8 +144,8 @@ const FIELDS = {
 const PRIVACY_BOX = "I agree to share these details with the shop.";
 
 async function chooseOption(select: string, option: string) {
-  fireEvent.press(screen.getByRole("button", { name: select }));
-  fireEvent.press(await screen.findByRole("radio", { name: option }));
+  await fireEvent.press(screen.getByRole("button", { name: select }));
+  await fireEvent.press(await screen.findByRole("radio", { name: option }));
 }
 
 /** Fills every field. A GSTIN in `over` answers "Yes" to GST registered, otherwise "No". */
@@ -169,19 +169,19 @@ async function fillForm(over: Partial<Record<keyof typeof FIELDS, string>> = {},
   await chooseOption("GST registered?, required", values.gstin ? "Yes, GST registered" : "No, not GST registered");
   for (const key of Object.keys(FIELDS) as (keyof typeof FIELDS)[]) {
     if (key === "gstin" && !values.gstin) continue;
-    fireEvent.changeText(screen.getByLabelText(FIELDS[key]), values[key]);
+    await fireEvent.changeText(screen.getByLabelText(FIELDS[key]), values[key]);
   }
-  if (tick) fireEvent.press(screen.getByRole("checkbox", { name: PRIVACY_BOX }));
+  if (tick) await fireEvent.press(screen.getByRole("checkbox", { name: PRIVACY_BOX }));
 }
 
 async function chooseState(name: string) {
-  fireEvent.press(screen.getByRole("button", { name: "State, required" }));
-  fireEvent.press(await screen.findByRole("radio", { name }));
+  await fireEvent.press(screen.getByRole("button", { name: "State, required" }));
+  await fireEvent.press(await screen.findByRole("radio", { name }));
 }
 
 async function send() {
   await act(async () => {
-    fireEvent.press(screen.getByRole("button", { name: "Send request" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Send request" }));
   });
 }
 
@@ -190,7 +190,7 @@ describe("Request an account: the tracer", () => {
     mockFetch.mockImplementation((url: string, init: RequestInit) =>
       init.method === "POST" ? reply(201, { status: "pending", token: TOKEN }) : reply(200, { status: "pending", reason: null }),
     );
-    renderWithToasts(<RequestAccountScreen />);
+    await renderWithToasts(<RequestAccountScreen />);
     await fillForm();
     await chooseState("Tamil Nadu");
     await send();
@@ -249,7 +249,7 @@ describe("Request an account: the tracer", () => {
     expect([...secureStore().values()].some((value) => value.includes(PASSWORD))).toBe(false);
 
     // Request status: pending, then approved
-    renderWithToasts(<RequestStatusScreen />);
+    await renderWithToasts(<RequestStatusScreen />);
     expect(await screen.findByText("Request sent")).toBeTruthy();
     expect(screen.getByLabelText("Pending")).toBeTruthy();
     const statusCall = mockFetch.mock.calls.find(([target]) => String(target).endsWith("/account-requests/status"));
@@ -258,11 +258,11 @@ describe("Request an account: the tracer", () => {
 
     mockFetch.mockImplementation(() => reply(200, { status: "approved", reason: null }));
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Check status again" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Check status again" }));
     });
     expect(await screen.findByText("Your account is ready")).toBeTruthy();
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Log in now" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Log in now" }));
     });
     expect(mockRouter.dismissTo).toHaveBeenCalledWith({ pathname: "/login", params: { username: "newshop" } });
     expect(await getSavedToken()).toBeNull();
@@ -270,12 +270,12 @@ describe("Request an account: the tracer", () => {
 
     // Login opens with the username already filled in
     mockParams = { username: "newshop" };
-    renderWithToasts(<LoginScreen />);
+    await renderWithToasts(<LoginScreen />);
     expect(screen.getByLabelText("Username").props.value).toBe("newshop");
   });
 
-  it("never draws, focuses or announces the honeypot", () => {
-    renderWithToasts(<RequestAccountScreen />);
+  it("never draws, focuses or announces the honeypot", async () => {
+    await renderWithToasts(<RequestAccountScreen />);
     expect(screen.queryByLabelText(/website/i)).toBeNull();
     expect(screen.queryByText(/website/i)).toBeNull();
     expect(screen.queryByPlaceholderText(/website/i)).toBeNull();
@@ -284,7 +284,7 @@ describe("Request an account: the tracer", () => {
 
 describe("Request an account: checks before sending", () => {
   it("empty form: asks for each field, names the state, sends nothing", async () => {
-    renderWithToasts(<RequestAccountScreen />);
+    await renderWithToasts(<RequestAccountScreen />);
     await send();
     for (const text of [
       "Enter business name.",
@@ -308,46 +308,46 @@ describe("Request an account: checks before sending", () => {
   });
 
   it("phone: 12345 is refused, +91 98400 00001 is accepted", async () => {
-    renderWithToasts(<RequestAccountScreen />);
+    await renderWithToasts(<RequestAccountScreen />);
     await fillForm({ phone: "12345" });
     await send();
     expect(screen.getByText("A mobile number has exactly 10 digits. You typed 5.")).toBeTruthy();
-    fireEvent.changeText(screen.getByLabelText(FIELDS.phone), "+91 98400 00001");
+    await fireEvent.changeText(screen.getByLabelText(FIELDS.phone), "+91 98400 00001");
     expect(screen.queryByText(/A mobile number has exactly 10 digits/)).toBeNull(); // cleared while typing
   });
 
-  it("a field is checked as soon as the person leaves it", () => {
-    renderWithToasts(<RequestAccountScreen />);
+  it("a field is checked as soon as the person leaves it", async () => {
+    await renderWithToasts(<RequestAccountScreen />);
     const phone = screen.getByLabelText(FIELDS.phone);
-    fireEvent.changeText(phone, "98400");
-    fireEvent(phone, "blur");
+    await fireEvent.changeText(phone, "98400");
+    await fireEvent(phone, "blur");
     expect(screen.getByText("A mobile number has exactly 10 digits. You typed 5.")).toBeTruthy();
     const contact = screen.getByLabelText(FIELDS.contact_name);
-    fireEvent.changeText(contact, "9840012345");
-    fireEvent(contact, "blur");
+    await fireEvent.changeText(contact, "9840012345");
+    await fireEvent(contact, "blur");
     expect(screen.getByText("Use letters only. Spaces, dots ( . ), apostrophes and hyphens are fine.")).toBeTruthy();
     const pincode = screen.getByLabelText(FIELDS.pincode);
-    fireEvent.changeText(pincode, "60001");
-    fireEvent(pincode, "blur");
+    await fireEvent.changeText(pincode, "60001");
+    await fireEvent(pincode, "blur");
     expect(screen.getByText("A PIN code has exactly 6 digits and does not start with 0.")).toBeTruthy();
     const username = screen.getByLabelText(FIELDS.username);
-    fireEvent.changeText(username, "my shop");
-    fireEvent(username, "blur");
+    await fireEvent.changeText(username, "my shop");
+    await fireEvent(username, "blur");
     expect(screen.getByText("A username cannot have spaces.")).toBeTruthy();
-    fireEvent.changeText(username, "9shop");
+    await fireEvent.changeText(username, "9shop");
     expect(screen.getByText("A username must start with a letter.")).toBeTruthy();
-    fireEvent.changeText(username, "abc");
+    await fireEvent.changeText(username, "abc");
     expect(screen.getByText("A username has 4 to 30 characters. You typed 3.")).toBeTruthy();
-    fireEvent.changeText(username, "Kumar_Store");
+    await fireEvent.changeText(username, "Kumar_Store");
     expect(screen.queryByText(/A username/)).toBeNull(); // capitals are fine
     const email = screen.getByLabelText(FIELDS.email);
-    fireEvent.changeText(email, "rebuild6774@gmail.comHHHHHH");
-    fireEvent(email, "blur");
+    await fireEvent.changeText(email, "rebuild6774@gmail.comHHHHHH");
+    await fireEvent(email, "blur");
     expect(screen.getByText("Did you mean rebuild6774@gmail.com?")).toBeTruthy();
   });
 
   it("GST registered Yes without a GSTIN asks for it; No hides the field", async () => {
-    renderWithToasts(<RequestAccountScreen />);
+    await renderWithToasts(<RequestAccountScreen />);
     await fillForm();
     await chooseState("Tamil Nadu");
     await chooseOption("GST registered?, required", "Yes, GST registered");
@@ -359,7 +359,7 @@ describe("Request an account: checks before sending", () => {
   });
 
   it("nothing is sent until the privacy box is ticked", async () => {
-    renderWithToasts(<RequestAccountScreen />);
+    await renderWithToasts(<RequestAccountScreen />);
     await fillForm({}, { tick: false });
     await chooseState("Tamil Nadu");
     await send();
@@ -367,18 +367,18 @@ describe("Request an account: checks before sending", () => {
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
-  it("a business name with symbols like @ is refused, & and . are fine", () => {
-    renderWithToasts(<RequestAccountScreen />);
+  it("a business name with symbols like @ is refused, & and . are fine", async () => {
+    await renderWithToasts(<RequestAccountScreen />);
     const name = screen.getByLabelText(FIELDS.business_name);
-    fireEvent.changeText(name, "Shop@Home");
-    fireEvent(name, "blur");
+    await fireEvent.changeText(name, "Shop@Home");
+    await fireEvent(name, "blur");
     expect(screen.getByText("Use letters, numbers, spaces and & . - ' / , ( ) only.")).toBeTruthy();
-    fireEvent.changeText(name, "S.K. Wholesale & Distributors");
+    await fireEvent.changeText(name, "S.K. Wholesale & Distributors");
     expect(screen.queryByText(/Use letters, numbers, spaces/)).toBeNull();
   });
 
   it("a number that does not start with 6 to 9 is refused", async () => {
-    renderWithToasts(<RequestAccountScreen />);
+    await renderWithToasts(<RequestAccountScreen />);
     await fillForm({ phone: "1234567890" });
     await send();
     expect(screen.getByText("A mobile number starts with 6, 7, 8 or 9.")).toBeTruthy();
@@ -386,19 +386,19 @@ describe("Request an account: checks before sending", () => {
   });
 
   it("a random GSTIN gets a clear message and a valid one fills in the state", async () => {
-    renderWithToasts(<RequestAccountScreen />);
+    await renderWithToasts(<RequestAccountScreen />);
     await chooseOption("GST registered?, required", "Yes, GST registered");
     const gstin = screen.getByLabelText(FIELDS.gstin);
-    fireEvent.changeText(gstin, "64368368763875");
-    fireEvent(gstin, "blur");
+    await fireEvent.changeText(gstin, "64368368763875");
+    await fireEvent(gstin, "blur");
     expect(screen.getByText("A GSTIN has exactly 15 letters and numbers. You typed 14.")).toBeTruthy();
-    fireEvent.changeText(gstin, VALID_GSTIN);
+    await fireEvent.changeText(gstin, VALID_GSTIN);
     expect(screen.getByRole("button", { name: /State, required/ })).toBeTruthy();
     expect(screen.getByText("Tamil Nadu")).toBeTruthy();
   });
 
   it("e-mail: name@ shows the e-mail message", async () => {
-    renderWithToasts(<RequestAccountScreen />);
+    await renderWithToasts(<RequestAccountScreen />);
     await fillForm({ email: "name@" });
     await send();
     expect(screen.getByText("Enter an e-mail address like name@example.com.")).toBeTruthy();
@@ -406,21 +406,21 @@ describe("Request an account: checks before sending", () => {
 
   it("GSTIN: a wrong check letter shows the check-letter message, a right one passes", async () => {
     mockFetch.mockImplementation(() => reply(201, { status: "pending", token: TOKEN }));
-    renderWithToasts(<RequestAccountScreen />);
+    await renderWithToasts(<RequestAccountScreen />);
     await fillForm({ gstin: "33ABCDE1234F1Z5" });
     await chooseState("Tamil Nadu");
     await send();
     expect(screen.getByText("This GSTIN's last character does not match the rest. Check each character for a typo.")).toBeTruthy();
     expect(mockFetch).not.toHaveBeenCalled();
 
-    fireEvent.changeText(screen.getByLabelText(FIELDS.gstin), VALID_GSTIN.toLowerCase()); // upper-cased by the field
+    await fireEvent.changeText(screen.getByLabelText(FIELDS.gstin), VALID_GSTIN.toLowerCase()); // upper-cased by the field
     expect(screen.getByLabelText(FIELDS.gstin).props.value).toBe(VALID_GSTIN);
     await send();
     expect(sentBody().gstin).toBe(VALID_GSTIN);
   });
 
   it("GSTIN whose first two digits are not the chosen state is refused", async () => {
-    renderWithToasts(<RequestAccountScreen />);
+    await renderWithToasts(<RequestAccountScreen />);
     await fillForm({ gstin: VALID_GSTIN });
     await chooseState("Karnataka");
     await send();
@@ -433,27 +433,27 @@ describe("Request an account: checks before sending", () => {
   });
 
   it("passwords: a mismatch and a 9-character password get their own messages", async () => {
-    renderWithToasts(<RequestAccountScreen />);
+    await renderWithToasts(<RequestAccountScreen />);
     await fillForm({ password: "abcdefghi", confirm: "abcdefghi" });
     await send();
     expect(screen.getByText("At least 10 characters.")).toBeTruthy();
-    fireEvent.changeText(screen.getByLabelText(FIELDS.password), PASSWORD);
-    fireEvent.changeText(screen.getByLabelText(FIELDS.confirm), "something-else-1");
+    await fireEvent.changeText(screen.getByLabelText(FIELDS.password), PASSWORD);
+    await fireEvent.changeText(screen.getByLabelText(FIELDS.confirm), "something-else-1");
     await send();
     expect(screen.getByText("The two passwords do not match.")).toBeTruthy();
     expect(mockFetch).not.toHaveBeenCalled();
   });
 
   it("the State list has 38 states and a search box", async () => {
-    renderWithToasts(<RequestAccountScreen />);
-    fireEvent.press(screen.getByRole("button", { name: "State, required" }));
+    await renderWithToasts(<RequestAccountScreen />);
+    await fireEvent.press(screen.getByRole("button", { name: "State, required" }));
     expect(await screen.findAllByRole("radio")).toHaveLength(38);
-    fireEvent.changeText(screen.getByLabelText("Search states"), "tamil");
+    await fireEvent.changeText(screen.getByLabelText("Search states"), "tamil");
     expect(screen.getAllByRole("radio")).toHaveLength(1);
   });
 
   it("offline: Send request is blocked with the offline toast and nothing is sent", async () => {
-    renderWithToasts(<RequestAccountScreen />);
+    await renderWithToasts(<RequestAccountScreen />);
     await fillForm();
     await chooseState("Tamil Nadu");
     await act(async () => {
@@ -469,7 +469,7 @@ describe("Request an account: checks before sending", () => {
 describe("Request an account: what the server refuses", () => {
   async function submitWith(status: number, body: unknown) {
     mockFetch.mockImplementation(() => reply(status, body));
-    renderWithToasts(<RequestAccountScreen />);
+    await renderWithToasts(<RequestAccountScreen />);
     await fillForm();
     await chooseState("Tamil Nadu");
     await send();
@@ -534,7 +534,7 @@ describe("Request an account: what the server refuses", () => {
   it("a retry after a lost answer sends the same Idempotency-Key and keeps the new token (WR-03)", async () => {
     mockFetch.mockImplementationOnce(() => Promise.reject(new TypeError("Network request failed")));
     mockFetch.mockImplementation(() => reply(201, { status: "pending", token: TOKEN }));
-    renderWithToasts(<RequestAccountScreen />);
+    await renderWithToasts(<RequestAccountScreen />);
     await fillForm();
     await chooseState("Tamil Nadu");
     await send();
@@ -552,7 +552,7 @@ describe("Request an account: what the server refuses", () => {
 
   it("a network failure shows the network sentence and keeps the form", async () => {
     mockFetch.mockRejectedValue(new TypeError("Network request failed"));
-    renderWithToasts(<RequestAccountScreen />);
+    await renderWithToasts(<RequestAccountScreen />);
     await fillForm();
     await chooseState("Tamil Nadu");
     await send();
@@ -591,11 +591,11 @@ describe("Request status", () => {
     await saveRequest();
     const reason = "We could not match your GSTIN with the register. ".repeat(12).trim();
     mockFetch.mockImplementation(() => reply(200, { status: "rejected", reason }));
-    renderWithToasts(<RequestStatusScreen />);
+    await renderWithToasts(<RequestStatusScreen />);
     expect(await screen.findByText("Request not accepted")).toBeTruthy();
     expect(screen.getByText("Reason from the shop")).toBeTruthy();
     expect(screen.getByText(reason).props.numberOfLines).toBeUndefined(); // wraps, never cut off
-    fireEvent.press(screen.getByRole("button", { name: "Apply again" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Apply again" }));
     expect(mockRouter.replace).toHaveBeenCalledWith({ pathname: "/request-account", params: { prefill: "1" } });
     expect(await getSavedToken()).toBe(TOKEN); // kept: the shop may still be asked about it
   });
@@ -603,14 +603,14 @@ describe("Request status", () => {
   it("rejected without a reason says so", async () => {
     await saveRequest();
     mockFetch.mockImplementation(() => reply(200, { status: "rejected", reason: null }));
-    renderWithToasts(<RequestStatusScreen />);
+    await renderWithToasts(<RequestStatusScreen />);
     expect(await screen.findByText("No reason was given.")).toBeTruthy();
   });
 
   it("Apply again opens the form filled from the phone with both passwords blank", async () => {
     await saveRequest();
     mockParams = { prefill: "1" };
-    renderWithToasts(<RequestAccountScreen />);
+    await renderWithToasts(<RequestAccountScreen />);
     await waitFor(() => expect(screen.getByLabelText(FIELDS.business_name).props.value).toBe("Sri Lakshmi Stores"));
     expect(screen.getByLabelText(FIELDS.contact_name).props.value).toBe("Lakshmi");
     expect(screen.getByLabelText(FIELDS.phone).props.value).toBe("9840000001");
@@ -629,17 +629,17 @@ describe("Request status", () => {
     await saveRequest();
     mockParams = { prefill: "1" };
     mockFetch.mockImplementation(() => reply(201, { status: "pending", token: TOKEN }));
-    renderWithToasts(<RequestAccountScreen />);
+    await renderWithToasts(<RequestAccountScreen />);
     await waitFor(() => expect(screen.getByLabelText(FIELDS.business_name).props.value).toBe("Sri Lakshmi Stores"));
     expect(screen.getByRole("checkbox", { name: PRIVACY_BOX }).props.accessibilityState.checked).toBe(false);
 
     // Sending with the box still blank sends nothing.
-    fireEvent.changeText(screen.getByLabelText(FIELDS.password), PASSWORD);
-    fireEvent.changeText(screen.getByLabelText(FIELDS.confirm), PASSWORD);
+    await fireEvent.changeText(screen.getByLabelText(FIELDS.password), PASSWORD);
+    await fireEvent.changeText(screen.getByLabelText(FIELDS.confirm), PASSWORD);
     await send();
     expect(postCalls()).toHaveLength(0);
 
-    fireEvent.press(screen.getByRole("checkbox", { name: PRIVACY_BOX }));
+    await fireEvent.press(screen.getByRole("checkbox", { name: PRIVACY_BOX }));
     await send();
     expect(postCalls()).toHaveLength(1);
     expect(sentBody()).toMatchObject({ privacy_accepted: true, privacy_notice_version: "2026-12-10" });
@@ -647,7 +647,7 @@ describe("Request status", () => {
 
   it("without Apply again the form starts empty", async () => {
     await saveRequest();
-    renderWithToasts(<RequestAccountScreen />);
+    await renderWithToasts(<RequestAccountScreen />);
     await act(async () => undefined);
     expect(screen.getByLabelText(FIELDS.business_name).props.value).toBe("");
   });
@@ -655,12 +655,12 @@ describe("Request status", () => {
   it("unknown token (401): says so, removes the token, and Request an account opens a new form", async () => {
     await saveRequest();
     mockFetch.mockImplementation(() => reply(401, { detail: "Invalid status token", code: "invalid_status_token" }));
-    renderWithToasts(<RequestStatusScreen />);
+    await renderWithToasts(<RequestStatusScreen />);
     expect(await screen.findByText("We could not find your request")).toBeTruthy();
     expect(screen.getByText("Please send a new request.")).toBeTruthy();
     expect(await getSavedToken()).toBeNull();
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Request an account" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Request an account" }));
     });
     expect(mockRouter.replace).toHaveBeenCalledWith("/request-account");
   });
@@ -668,11 +668,11 @@ describe("Request status", () => {
   it("network failure: the error state, and Try loading again asks again", async () => {
     await saveRequest();
     mockFetch.mockRejectedValue(new TypeError("Network request failed"));
-    renderWithToasts(<RequestStatusScreen />);
+    await renderWithToasts(<RequestStatusScreen />);
     expect(await screen.findByText("We could not check your request")).toBeTruthy();
     mockFetch.mockImplementation(() => reply(200, { status: "pending", reason: null }));
     await act(async () => {
-      fireEvent.press(screen.getByRole("button", { name: "Try loading again" }));
+      await fireEvent.press(screen.getByRole("button", { name: "Try loading again" }));
     });
     expect(await screen.findByText("Request sent")).toBeTruthy();
   });
@@ -680,12 +680,12 @@ describe("Request status", () => {
   it("a server error shows the same error state", async () => {
     await saveRequest();
     mockFetch.mockImplementation(() => reply(500, { detail: "Internal server error", code: "internal_error" }));
-    renderWithToasts(<RequestStatusScreen />);
+    await renderWithToasts(<RequestStatusScreen />);
     expect(await screen.findByText("We could not check your request")).toBeTruthy();
   });
 
   it("no saved token: goes to Login without asking the server", async () => {
-    renderWithToasts(<RequestStatusScreen />);
+    await renderWithToasts(<RequestStatusScreen />);
     await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith("/login"));
     expect(mockFetch).not.toHaveBeenCalled();
   });
@@ -695,7 +695,7 @@ describe("Request status", () => {
     jest.useFakeTimers();
     try {
       mockFetch.mockImplementation(() => reply(200, { status: "pending", reason: null }));
-      const view = renderWithToasts(<RequestStatusScreen />);
+      const view = await renderWithToasts(<RequestStatusScreen />);
       await act(async () => {
         await jest.advanceTimersByTimeAsync(0);
       });
@@ -704,7 +704,7 @@ describe("Request status", () => {
         await jest.advanceTimersByTimeAsync(POLL_MS);
       });
       expect(mockFetch).toHaveBeenCalledTimes(2);
-      view.unmount();
+      await view.unmount();
       await act(async () => {
         await jest.advanceTimersByTimeAsync(POLL_MS * 3);
       });
@@ -719,7 +719,7 @@ describe("Request status", () => {
     jest.useFakeTimers();
     try {
       mockFetch.mockImplementationOnce(() => reply(200, { status: "pending", reason: null }));
-      renderWithToasts(<RequestStatusScreen />);
+      await renderWithToasts(<RequestStatusScreen />);
       await act(async () => {
         await jest.advanceTimersByTimeAsync(0);
       });
@@ -740,23 +740,23 @@ describe("Request status", () => {
 
 describe("Login and the request", () => {
   it("shows the request Callout only when the phone holds a token", async () => {
-    renderWithToasts(<LoginScreen />);
+    await renderWithToasts(<LoginScreen />);
     await act(async () => undefined);
     expect(screen.queryByText("You have an account request waiting.")).toBeNull();
     expect(screen.getByText("New shop? Ask for an account here.")).toBeTruthy();
 
     await chunkedSecureStorage.setItem(TOKEN_KEY, TOKEN);
-    const second = renderWithToasts(<LoginScreen />);
+    const second = await renderWithToasts(<LoginScreen />);
     expect(await screen.findByText("You have an account request waiting.")).toBeTruthy();
-    fireEvent.press(screen.getByRole("button", { name: "Check request status" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Check request status" }));
     expect(mockRouter.push).toHaveBeenCalledWith("/request-status");
-    second.unmount();
+    await second.unmount();
   });
 
   it("'Request an account' opens the form", async () => {
-    renderWithToasts(<LoginScreen />);
+    await renderWithToasts(<LoginScreen />);
     await act(async () => undefined);
-    fireEvent.press(screen.getByRole("button", { name: "Request an account" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Request an account" }));
     expect(mockRouter.push).toHaveBeenCalledWith("/request-account");
   });
 
@@ -764,12 +764,12 @@ describe("Login and the request", () => {
     const notActive =
       "This account is not active yet. If you applied for an account, check your request status. Otherwise call the shop.";
     signIn.mockRejectedValue(new SignInError(notActive));
-    renderWithToasts(<LoginScreen />);
+    await renderWithToasts(<LoginScreen />);
     const submit = async () => {
-      fireEvent.changeText(screen.getByLabelText("Username"), "newshop");
-      fireEvent.changeText(screen.getByLabelText("Password"), PASSWORD);
+      await fireEvent.changeText(screen.getByLabelText("Username"), "newshop");
+      await fireEvent.changeText(screen.getByLabelText("Password"), PASSWORD);
       await act(async () => {
-        fireEvent.press(screen.getByRole("button", { name: "Log in" }));
+        await fireEvent.press(screen.getByRole("button", { name: "Log in" }));
       });
     };
     await submit();
@@ -786,7 +786,7 @@ describe("Offline banner on the signed-out screens", () => {
   it("is mounted in the root layout and clears when the server answers", async () => {
     jest.useFakeTimers();
     try {
-      render(<RootLayout />);
+      await render(<RootLayout />);
       expect(screen.getByTestId("root-stack")).toBeTruthy();
       expect(screen.queryByTestId("offline-banner")).toBeNull();
       await act(async () => {

@@ -64,6 +64,7 @@ function ImageArea({ product }: { product: ProductDetailData }) {
     content = (
       <>
         <FlatList
+          testID="photo-list"
           horizontal
           pagingEnabled
           showsHorizontalScrollIndicator={false}

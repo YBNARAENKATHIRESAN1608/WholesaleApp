@@ -121,8 +121,8 @@ function Probe() {
   return <RNText testID="status">{`${auth.status}|${auth.notice ?? ""}`}</RNText>;
 }
 
-function mount(queryClient = new QueryClient()) {
-  const view = render(
+async function mount(queryClient = new QueryClient()) {
+  const view = await render(
     <QueryClientProvider client={queryClient}>
       <AuthProvider>
         <Probe />
@@ -175,7 +175,7 @@ describe("session storage (AUTH-06)", () => {
 
 describe("tracer: sign in, close, reopen (AUTH-02, AUTH-06)", () => {
   it("signs in with a trimmed, lower-cased username mapped to username@members.invalid", async () => {
-    const first = mount();
+    const first = await mount();
     await waitFor(() => expect(statusText()).toBe("signed-out|"));
 
     await act(async () => {
@@ -190,19 +190,19 @@ describe("tracer: sign in, close, reopen (AUTH-02, AUTH-06)", () => {
 
     // The 10 KB session is in secure storage, split into parts.
     expect(await chunkedSecureStorage.getItem(KEY)).not.toBeNull();
-    first.unmount();
+    await first.unmount();
   });
 
   it("a second mount with the stored session reaches member without signing in again", async () => {
-    const first = mount();
+    const first = await mount();
     await waitFor(() => expect(statusText()).toBe("signed-out|"));
     await act(async () => {
       await auth.signIn("ramesh", "a-long-password");
     });
-    first.unmount();
+    await first.unmount();
     (supabase.auth.signInWithPassword as jest.Mock).mockClear();
 
-    mount(); // the app is reopened
+    await mount(); // the app is reopened
     await waitFor(() => expect(statusText()).toBe("member|"));
     expect(supabase.auth.signInWithPassword).not.toHaveBeenCalled();
     const [url, init] = fetchMock.mock.calls[fetchMock.mock.calls.length - 1];
@@ -213,7 +213,7 @@ describe("tracer: sign in, close, reopen (AUTH-02, AUTH-06)", () => {
 
 describe("one endSession for every way out (AR-09 / IN-03)", () => {
   async function signedInMember() {
-    const view = mount();
+    const view = await mount();
     await waitFor(() => expect(statusText()).toBe("signed-out|"));
     await act(async () => {
       await auth.signIn("ramesh", "a-long-password");
@@ -327,14 +327,14 @@ describe("one endSession for every way out (AR-09 / IN-03)", () => {
   it("403 account_inactive from /me on start ends the session with the deactivated notice", async () => {
     await chunkedSecureStorage.setItem(KEY, JSON.stringify({ access_token: "tok-x" }));
     reply({ status: 403, body: { code: "account_inactive", detail: "x" } });
-    const { queryClient } = mount();
+    const { queryClient } = await mount();
     await expectEnded(queryClient, "This account has been deactivated. Please call the shop.");
   });
 
   it("/me answering 200 with role admin ends the session", async () => {
     await chunkedSecureStorage.setItem(KEY, JSON.stringify({ access_token: "tok-x" }));
     reply({ status: 200, body: { ...ME, role: "admin" } });
-    const { queryClient } = mount();
+    const { queryClient } = await mount();
     await expectEnded(queryClient, "This account cannot use this app. Please call the shop.");
   });
 
@@ -351,7 +351,7 @@ describe("one endSession for every way out (AR-09 / IN-03)", () => {
   it("403 password_change_required leads to needs-password-change, not a session end", async () => {
     await chunkedSecureStorage.setItem(KEY, JSON.stringify({ access_token: "tok-x" }));
     reply({ status: 403, body: { code: "password_change_required", detail: "x" } });
-    mount();
+    await mount();
     await waitFor(() => expect(statusText()).toBe("needs-password-change|"));
     expect(supabase.auth.signOut).not.toHaveBeenCalled();
   });
@@ -380,7 +380,7 @@ describe("one endSession for every way out (AR-09 / IN-03)", () => {
 
 describe("sign-in failures (UI-SPEC Login errors)", () => {
   async function failWith(error: unknown, rejects = false) {
-    mount();
+    await mount();
     await waitFor(() => expect(statusText()).toBe("signed-out|"));
     if (rejects) (supabase.auth.signInWithPassword as jest.Mock).mockRejectedValueOnce(error);
     else (supabase.auth.signInWithPassword as jest.Mock).mockResolvedValueOnce({ data: {}, error });

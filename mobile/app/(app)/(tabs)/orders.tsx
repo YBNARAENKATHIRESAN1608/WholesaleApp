@@ -107,6 +107,7 @@ export default function OrdersScreen() {
     body = (
       <View style={{ flex: 1, opacity: refreshing ? 0.6 : 1 }} testID="order-list">
         <FlatList
+          testID="order-list-items"
           data={items}
           keyExtractor={(order) => order.id}
           refreshing={query.isRefetching && !isFetchingNextPage}
