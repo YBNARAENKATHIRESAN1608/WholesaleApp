@@ -3,7 +3,7 @@
 // scrim choose the safe option. While the action is on its way both buttons are disabled and back
 // and the scrim do nothing (T-03-80).
 import { useEffect, useRef } from "react";
-import { AccessibilityInfo, Modal, Pressable, View } from "react-native";
+import { AccessibilityInfo, Modal, Pressable, View, type ViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { colors, radius, space } from "../theme/tokens";
@@ -39,7 +39,7 @@ export function ConfirmSheet({
   onDestructive,
 }: ConfirmSheetProps) {
   const insets = useSafeAreaInsets();
-  const safeRef = useRef<View>(null);
+  const safeRef = useRef<ViewInstance>(null);
 
   useEffect(() => {
     if (!visible) return;

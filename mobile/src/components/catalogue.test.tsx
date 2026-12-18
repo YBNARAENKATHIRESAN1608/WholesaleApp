@@ -127,6 +127,8 @@ interface World {
   home: unknown;
   /** Thrown by GET /home when set. */
   homeError: unknown;
+  /** GET /home never answers while set (the loading state stays on screen). */
+  homeHeld: boolean;
   /** How many times GET /home was called. */
   homeCalls: number;
   products: unknown;
@@ -149,6 +151,7 @@ function resetWorld() {
   world = {
     home: { banners: [], product_of_the_day: null, featured: [], categories: [] },
     homeError: null,
+    homeHeld: false,
     homeCalls: 0,
     products: { items: [TEA], page: 1, page_size: 8, total: 1 },
     cart: EMPTY_CART,
@@ -173,6 +176,7 @@ mockApiJson.mockImplementation(async (path: string, init?: RequestInit) => {
   if (world.failing.has(path)) throw new ApiError(0, "network_error", "Cannot reach the server.");
   if (path === "/home") {
     world.homeCalls += 1;
+    if (world.homeHeld) return new Promise(() => undefined);
     if (world.homeError) throw world.homeError;
     return world.home;
   }
@@ -258,7 +262,7 @@ describe("tracer: Home, ADD, the server cart and the cart bar", () => {
 
 describe("Home states (A5)", () => {
   it("shows the header at once with skeletons while loading, then the sections", async () => {
-    mockApiJson.mockImplementationOnce(() => new Promise(() => undefined)); // /home never answers
+    world.homeHeld = true; // /home never answers
     await renderWithApp(<HomeScreen />);
     expect(screen.getByLabelText("Delivering to Ramesh Traders")).toBeTruthy();
     expect(screen.getAllByTestId("skeleton-tile")).toHaveLength(5);
@@ -647,7 +651,7 @@ describe("Featured products (A6, D-16)", () => {
 
 describe("Home loading, refresh and error (A6)", () => {
   it("adds one 144-high banner skeleton block on the first load", async () => {
-    mockApiJson.mockImplementationOnce(() => new Promise(() => undefined)); // /home never answers
+    world.homeHeld = true; // /home never answers
     await renderWithApp(<HomeScreen />);
     const block = screen.getByTestId("skeleton-banner");
     expect(StyleSheet.flatten(block.props.style).height).toBe(144);

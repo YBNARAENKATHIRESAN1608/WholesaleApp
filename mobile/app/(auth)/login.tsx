@@ -2,7 +2,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { KeyboardAvoidingView, Platform, ScrollView, View, type TextInput } from "react-native";
+import { KeyboardAvoidingView, Platform, ScrollView, View, type TextInputInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { getSavedToken } from "../../src/api/requests";
@@ -16,7 +16,7 @@ export default function LoginScreen() {
   const router = useRouter();
   // "Log in now" on Request status hands the chosen username over, so only the password is typed.
   const { username: usernameParam } = useLocalSearchParams<{ username?: string }>();
-  const passwordInput = useRef<TextInput | null>(null);
+  const passwordInput = useRef<TextInputInstance | null>(null);
   const [hasRequest, setHasRequest] = useState(false);
   const [username, setUsername] = useState(usernameParam ?? "");
   const [password, setPassword] = useState("");

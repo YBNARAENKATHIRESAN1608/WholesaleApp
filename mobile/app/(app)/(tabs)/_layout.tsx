@@ -96,9 +96,9 @@ export default function TabsLayout() {
                 {tab.title}
               </Text>
             ),
-            tabBarIcon: ({ focused, color }) => (
+            tabBarIcon: ({ focused }) => (
               <View>
-                <Ionicons name={focused ? tab.iconActive : tab.icon} size={24} color={color} />
+                <Ionicons name={focused ? tab.iconActive : tab.icon} size={24} color={focused ? colors.accent : colors.muted} />
                 {tab.name === "cart" ? <CartBadge count={cartCount} /> : null}
               </View>
             ),

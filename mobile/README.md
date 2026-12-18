@@ -54,9 +54,15 @@ apart from each other will not work.
    npm --prefix mobile start
    ```
 
-6. On the phone, open Expo Go and scan the QR code. Expo Go must show **SDK 57**; the project uses
-   SDK 57, and a different Expo Go version says "incompatible". If Expo Go asks you to sign in, make a
-   free Expo account and sign in with it on the phone and on the computer.
+6. On the phone, open Expo Go and scan the QR code. Expo Go must show **SDK 58**, and the project
+   uses SDK 58. Install or update Expo Go from the Play Store; the SDK 58 Android build is Expo Go
+   58.0.7 or newer. An Expo Go that shows a different SDK says "incompatible". If Expo Go asks you to
+   sign in, make a free Expo account and sign in with it on the phone and on the computer.
+
+   When the app server starts it may print a yellow list of "expected version" packages. This is
+   expected: those versions are younger than the project's 14-day safety rule and are taken after the
+   dates in the approvals record (`.planning/quick/261218-ins-upgrade-mobile-app-from-expo-sdk-57-to-s/261218-ins-APPROVALS.md`).
+   It does not stop the app.
 
 7. Sign in with a member username and password. The first time, the app asks for a new password.
 
@@ -170,16 +176,22 @@ npm --prefix mobile run doctor:deps
 - `check:approved` confirms that only the approved packages are installed. It must print
   `approved: ok`. The three packages added for payments (`expo-web-browser`, `expo-file-system`,
   `expo-sharing`) are on that list, at exact versions.
-- `npm --prefix mobile audit` may show the one recorded exception (`decode-uri-component` through
-  `query-string` and `expo-router`, see `03-APPROVALS.md`). Any other high or critical finding is a
-  stop.
+- `doctor:deps` compares the installed packages with the SDK 58 list that ships inside the installed
+  `expo` package, so it does not ask for newer versions than the 14-day rule allows. It must print
+  `Dependencies are up to date`. The newer versions Expo's online list names, and the date each one
+  becomes allowed, are in the approvals record.
+- `npm --prefix mobile audit --audit-level=high` must show 0 high and 0 critical findings. The old
+  exception (`decode-uri-component` through `query-string` and `expo-router`) is closed by SDK 58.
+  Moderate findings are accepted only in dev tooling (`glob`, `minimatch`), as listed in the approvals
+  record.
 
 ## Adding a package
 
 Do not add any npm package without the owner's approval first. Approved packages are listed in
-`.planning/phases/03-member-app-cart-checkout-orders/03-APPROVALS.md`. Installs use exact versions and
+`.planning/phases/03-member-app-cart-checkout-orders/03-APPROVALS.md` and, for the SDK 58 upgrade, in
+`.planning/quick/261218-ins-upgrade-mobile-app-from-expo-sdk-57-to-s/261218-ins-APPROVALS.md`. Installs use exact versions and
 skip install scripts (`mobile/.npmrc`).
 
 ---
 
-Last checked: 2026-12-10, all checks passed. Still to do by the owner: run `write_mobile_env.py` once (step 2 above).
+Last checked: 2026-12-18, all checks passed, SDK 58. Still to do by the owner: run `write_mobile_env.py` once (step 2 above).

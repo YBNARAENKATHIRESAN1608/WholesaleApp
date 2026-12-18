@@ -6,7 +6,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { randomUUID } from "expo-crypto";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View, type TextInput } from "react-native";
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, View, type ScrollViewInstance, type TextInputInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { getSavedForm, submitRequest, type RequestSubmission } from "../../src/api/requests";
@@ -341,8 +341,8 @@ export default function RequestAccountScreen() {
   // a request whose answer was lost on a slow network is answered again instead of "username taken".
   const submissionKey = useRef<string>(randomUUID());
 
-  const scrollRef = useRef<ScrollView>(null);
-  const inputs = useRef<Partial<Record<FieldKey, TextInput | null>>>({});
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const inputs = useRef<Partial<Record<FieldKey, TextInputInstance | null>>>({});
   const positions = useRef<Partial<Record<FieldKey, number>>>({});
 
   // "Apply again": fill the form from the phone. The passwords and the privacy tick are never
@@ -456,7 +456,7 @@ export default function RequestAccountScreen() {
     value: values[key],
     onChangeText: set(key),
     error: errors[key],
-    inputRef: (el: TextInput | null) => {
+    inputRef: (el: TextInputInstance | null) => {
       inputs.current[key] = el;
     },
     onFocus: () => scrollTo(key),

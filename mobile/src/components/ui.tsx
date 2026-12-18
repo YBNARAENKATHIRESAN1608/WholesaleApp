@@ -11,7 +11,9 @@ import {
   TextInput,
   View,
   type AccessibilityState,
+  type TextInputInstance,
   type TextInputProps,
+  type ViewInstance,
   type StyleProp,
   type TextProps,
   type TextStyle,
@@ -79,7 +81,7 @@ export interface ButtonProps {
   onPress?: () => void;
   style?: StyleProp<ViewStyle>;
   /** The button's view, for moving accessibility focus to it (ConfirmSheet). */
-  buttonRef?: Ref<View>;
+  buttonRef?: Ref<ViewInstance>;
 }
 
 const BUTTON_HEIGHT = 52;
@@ -195,7 +197,7 @@ export interface TextFieldProps extends Omit<TextInputProps, "style" | "value" |
   /** A trailing control inside the field (used by PasswordField). */
   right?: ReactNode;
   /** The input itself, so a form can move focus to the next field when Next is pressed. */
-  inputRef?: Ref<TextInput>;
+  inputRef?: Ref<TextInputInstance>;
 }
 
 // React Native's AccessibilityState has no "invalid" key, but TalkBack and VoiceOver read it.

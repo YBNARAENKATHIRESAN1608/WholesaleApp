@@ -6,7 +6,7 @@
 import { randomUUID } from "expo-crypto";
 import { useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, BackHandler, ScrollView, View } from "react-native";
+import { ActivityIndicator, BackHandler, ScrollView, View, type ScrollViewInstance } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQueryClient } from "@tanstack/react-query";
 
@@ -86,7 +86,7 @@ export default function CheckoutScreen() {
   const placed = placeOrder.isSuccess;
 
   // The focused field scrolls into view above the keyboard.
-  const scroll = useRef<ScrollView>(null);
+  const scroll = useRef<ScrollViewInstance>(null);
   const addressY = useRef(0);
   const notesY = useRef(0);
   const scrollTo = (y: number) => scroll.current?.scrollTo({ y: Math.max(0, y - space.md), animated: true });

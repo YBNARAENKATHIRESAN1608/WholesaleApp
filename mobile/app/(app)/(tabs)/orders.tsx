@@ -129,7 +129,7 @@ export default function OrdersScreen() {
                 </Text>
                 <Button label="Load more orders" variant="secondary" onPress={() => void fetchNextPage()} />
               </View>
-            ) : null
+            ) : undefined
           }
         />
       </View>
