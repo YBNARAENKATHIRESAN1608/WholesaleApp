@@ -74,8 +74,9 @@ jest.mock("expo-file-system", () => ({
     create(...args: unknown[]) {
       mockCreate(...args);
     }
+    // SDK 58: File.write returns a Promise
     write(...args: unknown[]) {
-      mockWrite(...args);
+      return mockWrite(...args);
     }
   },
 }));
@@ -300,6 +301,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockParams = {};
   mockFiles.length = 0;
+  mockWrite.mockResolvedValue(undefined);
   mockShareAvailable.mockResolvedValue(true);
   mockShare.mockResolvedValue(undefined);
   mockApiFetch.mockImplementation(async (path: string) => {
@@ -1068,6 +1070,25 @@ describe("Invoice download errors (D-14, UI-43)", () => {
     });
     await waitFor(() => expect(mockShare).toHaveBeenCalledTimes(1));
     expect(screen.getByRole("button", { name: "Download invoice" })).toBeTruthy();
+  });
+
+  it("waits for the asynchronous file write before it opens the share sheet", async () => {
+    const hold = gate();
+    mockWrite.mockReturnValueOnce(hold.promise);
+    await openDetail(PAID_FIELDS);
+    await press();
+    await waitFor(() => expect(mockWrite).toHaveBeenCalledTimes(1));
+    await act(async () => {}); // let anything that is not waiting for the write run first
+    expect(mockShare).not.toHaveBeenCalled();
+    await act(async () => {
+      hold.open();
+    });
+    await waitFor(() => expect(mockShare).toHaveBeenCalledTimes(1));
+    expect(mockShare).toHaveBeenCalledWith("file:///cache/Invoice-INV-26-27-0001.pdf", {
+      mimeType: "application/pdf",
+      UTI: "com.adobe.pdf",
+      dialogTitle: "INV/26-27/0001",
+    });
   });
 
   it("offline: the standard offline toast and no request", async () => {
