@@ -113,7 +113,18 @@ Full list: `.planning/phases/*/NN-CONTEXT.md` (decisions sections). Highlights:
 
 ## 6. Current status (update every session)
 
-**Last updated:** 2026-12-15
+**Last updated:** 2026-12-18
+
+**Session 2026-12-18:** The owner's phone has Play Store Expo Go for SDK 58, and Expo Go for SDK 57 would not
+install. With the owner's approval, the app was upgraded to **Expo SDK 58** (quick task `261218-ins`, branch
+`gsd/quick-261218-expo-sdk-58`, **not merged yet**; merge after the owner's phone test). Versions: expo 58.1.1,
+react-native 0.88.1, Jest 30, RNTL 14. All 7 mobile checks pass, with 384 tests and no high or critical audit
+findings. Details and pins are in `.planning/quick/261218-ins-*/` (SUMMARY, APPROVALS). The newer SDK 58 patches
+become allowed under the 14-day rule from 2026-12-21 to 2026-12-30; re-pin after that. Expo's yellow
+"expected version" / "update available" notice at start-up is expected. `expo start` rewrites
+`mobile/tsconfig.json` include; revert it with `git checkout -- mobile/tsconfig.json`; never commit
+that change. **Next:** the owner scans the QR (`exp://<PC IP>:8081`), takes screenshots and runs the
+04-UAT phone checks. Then merge the SDK 58 branch, then the Razorpay test keys, then Phase 5 when the owner says.
 
 | Phase | Name | State |
 |---|---|---|

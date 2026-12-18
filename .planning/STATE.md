@@ -4,10 +4,10 @@ current_phase: 4
 current_phase_name: Payments, GST Invoices, Promotions & Dashboard
 status: executing
 stopped_at: Phase 4 context gathered
-last_updated: "2026-12-11T05:23:58.770Z"
-last_activity: 2026-12-11
+last_updated: "2026-12-18T11:29:05.274Z"
+last_activity: 2026-12-18
 last_activity_desc: Phase 3 complete, transitioned to Phase 4
-state_head: 31d3f0cdcec59b3ba24baf207304dd2005f9eb7c
+state_head: 2b46a52b7d6406af43347c05f67d30ea5851d69b
 progress:
   total_phases: 5
   completed_phases: 3
@@ -27,10 +27,10 @@ See: .planning/PROJECT.md (updated 2026-12-08)
 
 ## Current Position
 
-Phase: 4 (Payments, GST Invoices, Promotions & Dashboard) — READY TO EXECUTE
-Plan: Not started
-Status: Ready to execute
-Last activity: 2026-12-11 — Phase 3 complete, transitioned to Phase 4
+Phase: 4 (Payments, GST Invoices, Promotions & Dashboard) — complete, merged into master 2026-12-15 (owner phone tests 04-UAT.md pending)
+Plan: —
+Status: Waiting for owner phone tests; Phase 5 not started
+Last activity: 2026-12-18 - Completed quick task 261218-ins: Upgrade mobile app from Expo SDK 57 to SDK 58
 
 Progress: [██████░░░░] 60%
 
@@ -180,6 +180,12 @@ None yet.
 - [Phase 4] Invoices need real business details from the user (legal name, GSTIN, address, state, prefix).
 - [Phase 5] Contabo VPS, domain, an off-server backup store and an Apple Developer account are not in place yet. There is no Docker on the dev PC, so the compose setup is only fully verified on the VPS.
 - [Open] The mentor has not yet confirmed: prices ex-GST, stock reserved at order placement, credit switch off by default, and no delivery charge. These are kept as settings.
+
+### Quick Tasks Completed
+
+| # | Description | Date | Commit | Directory |
+|---|-------------|------|--------|-----------|
+| 261218-ins | Upgrade mobile app from Expo SDK 57 to SDK 58 (owner approved; Play Store Expo Go) | 2026-12-18 | 2b46a52 | [261218-ins-upgrade-mobile-app-from-expo-sdk-57-to-s](./quick/261218-ins-upgrade-mobile-app-from-expo-sdk-57-to-s/) |
 
 ## Deferred Items
 
