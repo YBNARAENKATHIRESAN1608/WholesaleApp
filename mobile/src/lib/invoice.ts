@@ -28,7 +28,7 @@ export async function downloadAndShareInvoice(orderId: string, invoiceNo: string
 
   const file = new File(Paths.cache, invoiceFileName(invoiceNo));
   file.create({ overwrite: true });
-  file.write(bytes);
+  await file.write(bytes); // SDK 58: File.write is asynchronous, share only after the PDF is fully written
 
   if (!(await Sharing.isAvailableAsync())) {
     throw new ApiError(0, INVOICE_UNAVAILABLE_CODE, "Sharing is not available on this phone.");
