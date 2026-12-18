@@ -1,6 +1,7 @@
 // Enforces the approved npm pins for the member app (Phase 3, D-01, D-16).
 // Source of truth: .planning/phases/03-member-app-cart-checkout-orders/03-APPROVALS.md
 // (sections c and d, and the "Addendum (plan 03-11)" with the resolved pins).
+// SDK 58 upgrade (quick 261218-ins): .planning/quick/261218-ins-upgrade-mobile-app-from-expo-sdk-57-to-s/261218-ins-APPROVALS.md
 // Run: npm run check:approved   (prints "approved: ok" on success)
 // Scope: direct dependencies only. Transitive packages are covered by `npm audit`.
 import { readFileSync } from "node:fs";
@@ -11,49 +12,46 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 // Every direct pin (runtime and dev). Nothing else may be installed directly.
 const APPROVED = [
-  // Section (c): runtime
-  "expo@57.0.34",
-  "react@19.2.3",
-  "react-native@0.86.3",
-  "expo-router@57.0.32",
-  "expo-linking@57.0.14",
-  "expo-constants@57.0.25",
-  "expo-status-bar@57.0.1",
-  "expo-linear-gradient@57.0.2",
-  "expo-secure-store@57.0.4",
-  "expo-image@57.0.5",
-  "expo-notifications@57.0.26",
-  "expo-device@57.0.2",
-  "expo-crypto@57.0.4",
-  "expo-splash-screen@57.0.12",
-  "expo-font@57.0.4",
-  "@expo/metro-runtime@57.0.19",
-  "react-native-screens@4.26.2",
-  "react-native-safe-area-context@5.7.0",
-  "@tanstack/react-query@5.108.4",
-  "@supabase/supabase-js@2.119.2",
-  // Section (d) addendum: runtime
-  "@expo/vector-icons@15.1.1", // icon font (Ionicons)
-  "react-native-reanimated@4.5.1", // required peer of expo-router's react-native-drawer-layout; SDK 57 pin
-  "react-native-worklets@0.10.1", // required peer of reanimated and expo-modules-core; SDK 57 pin
-  "react-native-gesture-handler@2.32.0", // required peer of react-native-drawer-layout; SDK 57 range ~2.32.0
-  "expo-asset@57.0.22", // hard dependency of expo, pinned directly so it is hoisted where expo-font can resolve it (icon font loading)
-  "react-dom@19.2.3", // peer of expo-router and @expo/metro-runtime; equals react (SDK 57 pin)
-  // Phase 4, 04-APPROVALS section (c): runtime, SDK 57 bundled pins (plan 04-17)
-  "expo-web-browser@57.0.3", // in-app checkout browser for the Razorpay page (D-01), works in Expo Go
-  "expo-file-system@57.0.7", // writes the downloaded invoice PDF to the app's cache
-  "expo-sharing@57.0.27", // share/open sheet for the invoice PDF
-  // Section (c): dev
-  "jest-expo@57.0.6",
+  // Runtime: Expo SDK 58 pins (expo@58.1.1 bundledNativeModules.json; all published 14+ days before 2026-12-18)
+  "expo@58.1.1",
+  "react@19.3.0",
+  "react-native@0.88.1",
+  "expo-router@58.0.34",
+  "expo-linking@58.0.17",
+  "expo-constants@58.0.16",
+  "expo-status-bar@58.0.5",
+  "expo-linear-gradient@58.0.4",
+  "expo-secure-store@58.0.3",
+  "expo-image@58.0.19",
+  "expo-notifications@58.1.11",
+  "expo-device@58.0.5",
+  "expo-crypto@58.0.9",
+  "expo-splash-screen@58.0.15",
+  "expo-font@58.0.12",
+  "@expo/metro-runtime@58.0.18",
+  "react-native-screens@4.30.1",
+  "react-native-safe-area-context@5.11.1",
+  "@tanstack/react-query@5.108.4", // not part of the Expo SDK
+  "@supabase/supabase-js@2.119.2", // not part of the Expo SDK
+  "@expo/vector-icons@15.1.1", // icon font (Ionicons); expo@58.1.1 range ^15.0.2
+  "react-native-reanimated@4.7.1", // required peer of expo-router's react-native-drawer-layout; SDK 58 pin
+  "react-native-worklets@0.13.0", // required peer of reanimated and expo-modules-core; SDK 58 pin
+  "react-native-gesture-handler@3.3.0", // required peer of react-native-drawer-layout; SDK 58 range ~3.3.0
+  "expo-asset@58.0.21", // hard dependency of expo, pinned directly so it is hoisted where expo-font can resolve it (icon font loading)
+  "react-dom@19.3.0", // peer of expo-router and @expo/metro-runtime; equals react (SDK 58 pin)
+  "expo-web-browser@58.1.0", // in-app checkout browser for the Razorpay page, works in Expo Go
+  "expo-file-system@58.0.16", // writes the downloaded invoice PDF to the app's cache
+  "expo-sharing@58.0.24", // share/open sheet for the invoice PDF
+  // Dev
+  "jest-expo@58.0.16",
   "typescript@6.0.3",
   "oxlint@1.95.0",
-  // Section (d) addendum: dev
-  "jest@29.7.0", // jest-expo 57 is built on Jest 29
-  "@types/jest@29.5.14", // types for Jest 29
-  "@types/react@19.2.18", // jest-expo devDependency range ~19.2.0
-  "@testing-library/react-native@13.3.3", // component tests (v14 needs the unapproved test-renderer)
-  "@react-native/jest-preset@0.86.3", // required peer of jest-expo@57.0.6
-  "react-test-renderer@19.2.3", // required peer of @testing-library/react-native; equals react
+  "jest@30.5.2", // jest-expo 58 is built on Jest 30 (babel-jest, @jest/globals and environments at ^30)
+  "@types/jest@30.0.0", // types for Jest 30
+  "@types/react@19.3.3", // jest-expo@58.0.16 devDependency range ~19.3.0
+  "@testing-library/react-native@14.1.1", // component tests; v14 because expo-router@58.0.34 declares the optional peer >= 14.0.0 (v13 gives ERESOLVE)
+  "@react-native/jest-preset@0.88.1", // required peer of jest-expo@58.0.16 (^0.88.1); 0.88.2 is under 14 days old
+  "test-renderer@1.3.0", // required peer of @testing-library/react-native 14; equals jest-expo@58.0.16's own dependency
 ];
 
 // The only packages allowed to declare an install script, each with a reason.
