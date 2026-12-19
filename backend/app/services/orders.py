@@ -462,6 +462,9 @@ def _cancel_order(
         str(order.id),
         {"order_no": order.order_no, "by": "member" if member_id is not None else "admin"},
     )
+    if member_id is None:
+        # The shop cancelled it. A member's own cancel writes nothing: they already know.
+        inbox.order_status_changed(db, order)
     db.commit()
     db.refresh(order)
     return order

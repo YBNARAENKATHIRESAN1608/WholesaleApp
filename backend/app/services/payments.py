@@ -27,7 +27,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.core.errors import ApiError
 from app.models import BusinessSettings, Order, Payment, PaymentSession
-from app.services import audit, invoices
+from app.services import audit, inbox, invoices
 from app.services.catalogue import now_utc
 from app.services.orders import _busy, _is_lock_timeout, _set_lock_timeout
 from app.services.razorpay import (
@@ -523,6 +523,7 @@ def _mark_paid(
     order.payment_status = "paid"
     invoices.issue_for_order(db, order, None, now=paid_at, provider="razorpay")
     audit.record(db, None, "payment.paid", "payment", str(order.id), details)
+    inbox.payment_received(db, order, offline=False)
     db.commit()
     return "paid"
 
@@ -638,6 +639,7 @@ def _mark_paid_offline(
         str(order.id),
         {"order_no": order.order_no, "amount": order.total, "note": note},
     )
+    inbox.payment_received(db, order, offline=True)
     db.commit()
     db.refresh(order)
     return order
@@ -698,6 +700,7 @@ def _mark_refunded(
         str(order.id),
         {"order_no": order.order_no, "amount": order.total, "note": note},
     )
+    inbox.refund_recorded(db, order)
     db.commit()
     db.refresh(order)
     return order
@@ -793,6 +796,7 @@ def _refund_from_webhook(
     )
     if not still_paid:
         order.payment_status = "refunded"
+        inbox.refund_recorded(db, order)
     audit.record(
         db,
         None,

@@ -31,7 +31,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from starlette.concurrency import run_in_threadpool
 
 from app.models import Order, OrderItem, StockMovement
-from app.services import audit, payments
+from app.services import audit, inbox, payments
 from app.services.catalogue import now_utc
 from app.services.orders import _lock_products, _set_lock_timeout
 
@@ -112,6 +112,7 @@ def expire_due_orders(db: Session, *, now: datetime | None = None, limit: int = 
             str(order.id),
             {"order_no": order.order_no, "timeout_minutes": minutes},
         )
+        inbox.order_status_changed(db, order)
     db.commit()
     return len(due)
 

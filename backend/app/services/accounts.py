@@ -22,7 +22,7 @@ from app.core.errors import ApiError
 from app.core.pagination import Page, PageParams, like_escape, paginate, parse_sort
 from app.models import DeviceToken, Profile
 from app.models.profile import AccountRequest
-from app.services import audit
+from app.services import audit, inbox
 from app.services.auth_admin import (
     AuthAdmin,
     AuthAdminError,
@@ -444,6 +444,7 @@ def set_credit_allowed(db: Session, actor: Principal, member_id: UUID, allowed: 
             "profile", str(target.id),
             {"username": target.username, "business_name": target.business_name},
         )
+        inbox.credit_changed(db, target.id, allowed)
     db.commit()
     db.refresh(target)
     return target

@@ -63,6 +63,12 @@ Only the "before" run uses `--allow-pending-upgrade`. With that flag, a live sch
 code is an `INFO db_lockdown: ... upgrade pending` line instead of a failure. The "after" run
 has no flag, so a skipped or half-done upgrade fails.
 
+**Migration 0006 (`member_notifications`) is pending on the live database.** It is tested on
+throwaway `test_` schemas only. The orchestrator applies it live only after the owner's OK, with
+`check_supabase.py --allow-pending-upgrade` before, `alembic upgrade head`, and `check_supabase.py`
+after (the three commands above). Until then `check_supabase.py` reports the live database as
+behind head, which is expected.
+
 All 17 tables are locked against Supabase's public REST API: row level security is on, there
 are no policies and no access is granted to the `anon`, `authenticated` or `service_role`
 roles. Only this backend (which connects as the table owner) can read or write them.
@@ -160,6 +166,28 @@ access tokens are self-contained and live at most the project's JWT expiry, 1 ho
 
 Every other route answers `403 password_change_required` until a member who was given a
 temporary password has changed it.
+
+### In-app notifications (member inbox)
+
+Members only (an admin gets `403`, no token gets `401`, and a member who must still change a
+temporary password gets `403 password_change_required`). Every query is the caller's own rows. The
+default rate limit applies; there is no public route.
+
+| Route | Answer |
+|---|---|
+| `GET /me/notifications?limit=&before=` | `{"items": [...], "unread_count": 3, "next_before": "<id>" or null}`, newest first. `limit` is 1 to 50 (default 20). `before` is the id of the last row already shown; an id that is not the caller's gives `404`. |
+| `GET /me/notifications/unread-count` | `{"unread_count": 3}` for the bell badge. |
+| `POST /me/notifications/read` | Body `{"ids": ["<id>", ...]}` (1 to 100 ids) marks those rows read; `{}` marks all of the caller's rows read. Answers `{"unread_count": n}`. Any id that is not the caller's, or does not exist, answers `404` and changes nothing. An empty `ids` list, more than 100 ids, or an unknown field answers `422`. |
+
+Each item is `{id, kind, title, body, order_id, created_at, read_at}`; `kind` is `order_status`,
+`payment` or `account`, and `read_at` is `null` while unread.
+
+A row is written, in the same database commit as the event, when: the shop confirms, packs,
+dispatches, delivers or cancels the member's order; an unpaid online order expires; a payment is
+received (Razorpay, or recorded by the shop); a refund is recorded (by the shop, or a full refund
+from the Razorpay webhook); or the shop switches "Pay later on credit" on or off for the member.
+No row is written for the member's own cancel, a failed Razorpay attempt, a late or duplicate
+payment, a partial refund, a replayed webhook, or a credit switch that changes nothing.
 
 ### Rate limits
 
