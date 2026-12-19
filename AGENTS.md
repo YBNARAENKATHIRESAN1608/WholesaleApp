@@ -133,7 +133,7 @@ Full list: `.planning/phases/*/NN-CONTEXT.md` (decisions sections). Highlights:
   - Checks: test_inbox 25 passed; test_schema 41 passed; combined backend 390 passed; ruff clean; mobile 404 tests, typecheck, lint, bundle and secrets all pass.
   - The bell appears on Home, and the Notifications screen opens orders.
   - A row is written when the shop confirms, packs, dispatches, delivers or cancels an order, when an order expires, when a payment is received, when a refund is recorded, and when credit is switched on or off.
-  - **Migration 0006 is still NOT live.** Waiting for the owner's OK. Until then, the live API's `/me/notifications*` routes error.
+  - Migration 0006 is now live (applied 2026-12-19; see below).
   - Live apply steps, in order:
     1. `check_supabase.py --allow-pending-upgrade`
     2. `alembic -c backend\alembic.ini upgrade head`
@@ -147,8 +147,9 @@ Full list: `.planning/phases/*/NN-CONTEXT.md` (decisions sections). Highlights:
   - Short-stock lines are added at the largest valid amount and reported as `reduced`; the old reason `insufficient_stock` is removed from the reorder reasons. The route is unchanged.
   - Checks: backend 124 passed (reorder, orders, cart, deny-by-default); ruff clean; mobile 409 tests, typecheck, lint, bundle and secrets all pass.
 
-**Waiting on the owner (2026-12-19)**
-- OK to apply migration 0006 live (bell table). Asked on 2026-12-19.
+- 2026-12-19: **Migration 0006 applied LIVE** with the owner's OK.
+  - check_supabase passed before (live at 0005, upgrade pending) and after (0006 head, ALL CHECKS PASSED).
+  - The owner must restart the API window so it loads the new code.
 
 **In progress (2026-12-19)**
 - Quick task `261219-cur`: **notification bell**, built; see Done.
