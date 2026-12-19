@@ -2,6 +2,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { FlatList, Pressable, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useCart } from "../../../src/api/cart";
 import { useCategories, type CategoryNode } from "../../../src/api/catalogue";
@@ -32,6 +33,7 @@ function SearchButton({ onPress }: { onPress: () => void }) {
 }
 
 export default function BrowseScreen() {
+  const insets = useSafeAreaInsets();
   const router = useRouter();
   const categories = useCategories();
   const { data: cart } = useCart();
@@ -43,7 +45,7 @@ export default function BrowseScreen() {
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.cream }}>
+    <View style={{ flex: 1, backgroundColor: colors.cream, paddingTop: insets.top }}>
       <ScreenHeader
         title="Categories"
         right={<SearchButton onPress={() => router.push({ pathname: "/products", params: { autofocus: "1" } })} />}

@@ -1,6 +1,7 @@
 // Category (UI-SPEC A6): "All in {category}" first, then each active sub-category.
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { FlatList, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useCart } from "../../../src/api/cart";
 import { useCategories } from "../../../src/api/catalogue";
@@ -10,6 +11,7 @@ import { Button, EmptyState, ErrorState, ScreenHeader, Skeleton } from "../../..
 import { colors, space } from "../../../src/theme/tokens";
 
 export default function CategoryScreen() {
+  const insets = useSafeAreaInsets();
   const router = useRouter();
   const { id } = useLocalSearchParams<{ id: string }>();
   const categories = useCategories();
@@ -25,7 +27,7 @@ export default function CategoryScreen() {
     : [];
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.cream }}>
+    <View style={{ flex: 1, backgroundColor: colors.cream, paddingTop: insets.top }}>
       <ScreenHeader title={category?.name ?? "Category"} backLabel="Categories" onBack={() => router.back()} />
       {categories.isError ? (
         <ErrorState things="categories" onRetry={() => void categories.refetch()} />

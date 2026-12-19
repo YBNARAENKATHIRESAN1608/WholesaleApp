@@ -2,6 +2,7 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ActivityIndicator, FlatList, PixelRatio, Pressable, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { quantityInCart, useCart } from "../../src/api/cart";
 import { useCategories, useProducts, type ProductCardData } from "../../src/api/catalogue";
@@ -62,6 +63,7 @@ function FilterChips({ chips, selected, onSelect }: { chips: Chip[]; selected: s
 }
 
 export default function ProductsScreen() {
+  const insets = useSafeAreaInsets();
   const router = useRouter();
   const params = useLocalSearchParams<{ categoryId?: string; title?: string; autofocus?: string }>();
   const categories = useCategories();
@@ -216,7 +218,7 @@ export default function ProductsScreen() {
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: colors.cream }}>
+    <View style={{ flex: 1, backgroundColor: colors.cream, paddingTop: insets.top }}>
       <ScreenHeader title={title} backLabel={params.categoryId ? "Categories" : "Home"} onBack={() => router.back()} />
       <View style={{ paddingHorizontal: space.md, paddingBottom: space.sm }}>
         <SearchField
