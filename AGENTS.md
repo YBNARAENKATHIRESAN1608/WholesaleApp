@@ -129,8 +129,29 @@ Full list: `.planning/phases/*/NN-CONTEXT.md` (decisions sections). Highlights:
   - No favourites heart and no demo-login box.
   - **Add a notification bell** and **add a Re-order option** (both owner-requested).
 
+- 2026-12-19: **Bell built** (`261219-cur`; commits 372975b, d711157, cb2bfd2).
+  - Checks: test_inbox 25 passed; test_schema 41 passed; combined backend 390 passed; ruff clean; mobile 404 tests, typecheck, lint, bundle and secrets all pass.
+  - The bell appears on Home, and the Notifications screen opens orders.
+  - A row is written when the shop confirms, packs, dispatches, delivers or cancels an order, when an order expires, when a payment is received, when a refund is recorded, and when credit is switched on or off.
+  - **Migration 0006 is still NOT live.** Waiting for the owner's OK. Until then, the live API's `/me/notifications*` routes error.
+  - Live apply steps, in order:
+    1. `check_supabase.py --allow-pending-upgrade`
+    2. `alembic -c backend\alembic.ini upgrade head`
+    3. `check_supabase.py`; it must end with ALL CHECKS PASSED.
+- 2026-12-19: Found that Re-order **already exists** since Phase 3 ("Reorder items" on order details, `POST /cart/reorder/{id}`). The scope was reduced to:
+  - a "Reorder" button on each My orders row;
+  - adding as much as stock allows (`reduced`) instead of skipping the item.
+
+- 2026-12-19: **Re-order improvements built** (`261219-cut`; commits 457f412, 19030f2, b336a14, 6a41166).
+  - Every My orders row now has a "Reorder" button.
+  - Short-stock lines are added at the largest valid amount and reported as `reduced`; the old reason `insufficient_stock` is removed from the reorder reasons. The route is unchanged.
+  - Checks: backend 124 passed (reorder, orders, cart, deny-by-default); ruff clean; mobile 409 tests, typecheck, lint, bundle and secrets all pass.
+
+**Waiting on the owner (2026-12-19)**
+- OK to apply migration 0006 live (bell table). Asked on 2026-12-19.
+
 **In progress (2026-12-19)**
-- Quick task `261219-cur`: **notification bell** with an in-app inbox.
+- Quick task `261219-cur`: **notification bell**, built; see Done.
   - Bell with an unread badge on the Home header; Notifications screen; tapping a notification opens the order.
   - Backend: migration **0006** `member_notifications` (test schema only); `GET /me/notifications`, `POST /me/notifications/read`.
   - Rows are written on order status and payment events.
