@@ -6,10 +6,11 @@ import { useState, type ReactNode } from "react";
 import { ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { isOrderId, useCancelOrder, useOrder, useReorder, type OrderItem, type OrderOut } from "../../../src/api/orders";
+import { isOrderId, useCancelOrder, useOrder, type OrderItem, type OrderOut } from "../../../src/api/orders";
 import { SummaryCard } from "../../../src/components/cart";
 import { ConfirmSheet } from "../../../src/components/ConfirmSheet";
 import { InvoiceButton } from "../../../src/components/payment";
+import { useReorderAction } from "../../../src/components/reorder";
 import { OrderTimeline, PaymentChip, StatusChip } from "../../../src/components/status";
 import { useToast } from "../../../src/components/Toast";
 import {
@@ -24,7 +25,7 @@ import {
   Text,
 } from "../../../src/components/ui";
 import { ApiError, errorMessage } from "../../../src/lib/api";
-import { formatDate, formatDateTime, formatDeadline, formatMoney, formatQty, plural } from "../../../src/lib/format";
+import { formatDate, formatDateTime, formatDeadline, formatMoney, formatQty } from "../../../src/lib/format";
 import { colors, space } from "../../../src/theme/tokens";
 
 const ALREADY_CONFIRMED =
@@ -159,7 +160,7 @@ export default function OrderDetailScreen() {
   const orderQuery = useOrder(isOrderId(id) ? id : undefined); // no request for a non-UUID id
   const order = orderQuery.data;
   const cancelOrder = useCancelOrder();
-  const reorder = useReorder();
+  const reorder = useReorderAction(() => router.dismissTo("/cart"));
   const [confirming, setConfirming] = useState(false);
 
   const toOrders = () => router.dismissTo("/orders");
@@ -178,24 +179,6 @@ export default function OrderDetailScreen() {
         if (status === 409 || status === 404) void orderQuery.refetch();
         toast.show(status === 409 ? ALREADY_CONFIRMED : errorMessage(error), { tone: "error" });
       },
-    });
-  };
-
-  const reorderItems = () => {
-    if (!order) return;
-    reorder.mutate(order.id, {
-      onSuccess: (result) => {
-        const skipped = result.skipped.length;
-        const message =
-          result.added === 0
-            ? `Nothing could be added to your cart. ${skipped} could not be added.`
-            : skipped > 0
-              ? `Added ${plural(result.added, "item")} to your cart. ${skipped} could not be added.`
-              : `Added ${plural(result.added, "item")} to your cart.`;
-        toast.show(message, { tone: skipped > 0 ? "info" : "success" });
-        router.dismissTo("/cart");
-      },
-      onError: (error) => toast.show(errorMessage(error), { tone: "error" }),
     });
   };
 
@@ -249,8 +232,8 @@ export default function OrderDetailScreen() {
             variant={order.can_pay ? "secondary" : "primary"}
             label="Reorder items"
             pendingLabel="Adding to cart"
-            pending={reorder.isPending}
-            onPress={reorderItems}
+            pending={reorder.pendingId === order.id}
+            onPress={() => reorder.reorderOrder(order.id)}
           />
           {order.invoice ? <InvoiceButton orderId={order.id} invoiceNo={order.invoice.number} /> : null}
           {order.can_cancel ? (

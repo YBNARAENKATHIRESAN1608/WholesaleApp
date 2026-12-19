@@ -5,6 +5,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { ApiError, apiJson } from "../lib/api";
+import { plural } from "../lib/format";
 import { returnUrl } from "../lib/payment";
 import { cartKey, type CartOut } from "./cart";
 
@@ -208,7 +209,8 @@ export function useCancelOrder() {
   });
 }
 
-export type ReorderSkipReason = "unavailable" | "out_of_stock" | "quantity_rules_changed" | "insufficient_stock";
+/** "reduced" means the line WAS added, in a smaller quantity because the stock is short. */
+export type ReorderSkipReason = "unavailable" | "out_of_stock" | "quantity_rules_changed" | "reduced";
 
 export interface ReorderSkipped {
   product_id: string;
@@ -229,13 +231,39 @@ const SKIP_COPY: Record<ReorderSkipReason, string> = {
   unavailable: "no longer sold",
   out_of_stock: "out of stock",
   quantity_rules_changed: "quantity rules changed",
-  insufficient_stock: "not enough stock",
+  reduced: "not enough stock",
 };
 
-/** "Not added: Mango Juice (no longer sold), Basmati Rice (out of stock)." */
+/**
+ * "Not added: Mango Juice (no longer sold), Basmati Rice (out of stock). Added in a smaller quantity
+ * (not enough stock): Premium Tea." Either sentence is left out when it has no items. No numbers: members
+ * never see stock numbers.
+ */
 export function reorderNoticeText(skipped: ReorderSkipped[]): string {
-  const parts = skipped.map((item) => `${item.name} (${SKIP_COPY[item.reason] ?? "not available"})`);
-  return `Not added: ${parts.join(", ")}.`;
+  const notAdded = skipped.filter((item) => item.reason !== "reduced");
+  const reduced = skipped.filter((item) => item.reason === "reduced");
+  const sentences: string[] = [];
+  if (notAdded.length > 0) {
+    const parts = notAdded.map((item) => `${item.name} (${SKIP_COPY[item.reason] ?? "not available"})`);
+    sentences.push(`Not added: ${parts.join(", ")}.`);
+  }
+  if (reduced.length > 0) {
+    sentences.push(`Added in a smaller quantity (${SKIP_COPY.reduced}): ${reduced.map((item) => item.name).join(", ")}.`);
+  }
+  return sentences.join(" ");
+}
+
+/** The toast after a reorder: what was added, how many could not be, and how many came in smaller. */
+export function reorderToast(result: ReorderOut): { message: string; tone: "success" | "info" } {
+  const notAdded = result.skipped.filter((item) => item.reason !== "reduced").length;
+  const reduced = result.skipped.length - notAdded;
+  if (result.added === 0) {
+    return { message: `Nothing could be added to your cart. ${notAdded} could not be added.`, tone: result.skipped.length > 0 ? "info" : "success" };
+  }
+  let message = `Added ${plural(result.added, "item")} to your cart.`;
+  if (notAdded > 0) message += ` ${notAdded} could not be added.`;
+  if (reduced > 0) message += ` ${reduced} added in a smaller quantity.`;
+  return { message, tone: result.skipped.length > 0 ? "info" : "success" };
 }
 
 /**
@@ -251,6 +279,7 @@ export function useReorder() {
     onSuccess: (result) => {
       queryClient.setQueryData(cartKey, result.cart);
       queryClient.setQueryData(reorderNoticeKey, result.skipped);
+      void queryClient.invalidateQueries({ queryKey: cartKey });
     },
   });
 }

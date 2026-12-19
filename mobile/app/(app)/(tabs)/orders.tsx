@@ -6,6 +6,7 @@ import { ActivityIndicator, FlatList, Pressable, useWindowDimensions, View } fro
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useOrders, type OrderSummary } from "../../../src/api/orders";
+import { useReorderAction } from "../../../src/components/reorder";
 import { PaymentChip, StatusChip } from "../../../src/components/status";
 import { Button, EmptyState, ErrorState, ScreenHeader, Skeleton, Text } from "../../../src/components/ui";
 import { formatDate, formatMoney, plural } from "../../../src/lib/format";
@@ -14,7 +15,19 @@ import { colors, radius, shadow, space } from "../../../src/theme/tokens";
 /** From this font scale the card stacks its parts so "ORD/26-27/00001" is never squeezed or clipped. */
 const STACK_FROM_FONT_SCALE = 1.15;
 
-function OrderCard({ order, stacked, onOpen }: { order: OrderSummary; stacked: boolean; onOpen: (order: OrderSummary) => void }) {
+function OrderCard({
+  order,
+  stacked,
+  onOpen,
+  pendingId,
+  onReorder,
+}: {
+  order: OrderSummary;
+  stacked: boolean;
+  onOpen: (order: OrderSummary) => void;
+  pendingId: string | null;
+  onReorder: (order: OrderSummary) => void;
+}) {
   const itemsAndDate = `${formatDate(order.placed_at)} · ${plural(order.item_count, "item")}`;
   const who = (
     <View style={{ flexShrink: 1, gap: space.xs }}>
@@ -33,36 +46,57 @@ function OrderCard({ order, stacked, onOpen }: { order: OrderSummary; stacked: b
       <StatusChip status={order.status} />
     </View>
   );
+  // The Reorder button is a sibling of the tappable area, not inside it: a nested button would be hidden
+  // from screen readers and would also open the order.
   return (
-    <Pressable
-      testID="order-card"
-      accessibilityRole="button"
-      accessibilityLabel={`Order ${order.order_no}, ${itemsAndDate}, total ${formatMoney(order.total)}`}
-      onPress={() => onOpen(order)}
-      android_ripple={{ color: colors.hairline }}
-      style={({ pressed }) => [
-        {
+    <View style={[{ borderRadius: radius.lg, backgroundColor: colors.card }, shadow.card]}>
+      <Pressable
+        testID="order-card"
+        accessibilityRole="button"
+        accessibilityLabel={`Order ${order.order_no}, ${itemsAndDate}, total ${formatMoney(order.total)}`}
+        onPress={() => onOpen(order)}
+        android_ripple={{ color: colors.hairline }}
+        style={({ pressed }) => ({
           minHeight: order.payment_state === "none" ? 72 : 96, // two chips: taller, and it grows with the font
-          borderRadius: radius.lg,
-          backgroundColor: colors.card,
+          borderTopLeftRadius: radius.lg,
+          borderTopRightRadius: radius.lg,
           padding: space.md,
           opacity: pressed ? 0.85 : 1,
-        },
-        shadow.card,
-      ]}
-    >
-      {stacked ? (
-        <View style={{ gap: space.sm }}>
-          {who}
-          {money}
-        </View>
-      ) : (
-        <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: space.md }}>
-          {who}
-          {money}
-        </View>
-      )}
-    </Pressable>
+        })}
+      >
+        {stacked ? (
+          <View style={{ gap: space.sm }}>
+            {who}
+            {money}
+          </View>
+        ) : (
+          <View style={{ flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", gap: space.md }}>
+            {who}
+            {money}
+          </View>
+        )}
+      </Pressable>
+      <View
+        style={{
+          borderTopWidth: 1,
+          borderTopColor: colors.hairline,
+          flexDirection: "row",
+          justifyContent: "flex-end",
+          paddingHorizontal: space.sm,
+        }}
+      >
+        <Button
+          variant="text"
+          icon="repeat-outline"
+          label="Reorder"
+          pendingLabel="Adding to cart"
+          accessibilityLabel={`Reorder items from ${order.order_no}`}
+          pending={pendingId === order.id}
+          disabled={pendingId !== null && pendingId !== order.id}
+          onPress={() => onReorder(order)}
+        />
+      </View>
+    </View>
   );
 }
 
@@ -77,6 +111,8 @@ export default function OrdersScreen() {
   const { hasNextPage, isFetchingNextPage, isFetchNextPageError, fetchNextPage } = query;
 
   const open = useCallback((order: OrderSummary) => router.push(`/order/${order.id}`), [router]);
+  // navigate (not push) switches to the Cart tab.
+  const reorder = useReorderAction(() => router.navigate("/cart"));
 
   const loadMore = useCallback(() => {
     if (hasNextPage && !isFetchingNextPage && !isFetchNextPageError) void fetchNextPage();
@@ -109,6 +145,7 @@ export default function OrdersScreen() {
         <FlatList
           testID="order-list-items"
           data={items}
+          extraData={reorder.pendingId}
           keyExtractor={(order) => order.id}
           refreshing={query.isRefetching && !isFetchingNextPage}
           onRefresh={() => void query.refetch()}
@@ -116,7 +153,15 @@ export default function OrdersScreen() {
           onEndReachedThreshold={0.5}
           contentContainerStyle={{ paddingHorizontal: space.md, paddingTop: space.xs, paddingBottom: space.lg }}
           ItemSeparatorComponent={() => <View style={{ height: space.md }} />}
-          renderItem={({ item }) => <OrderCard order={item} stacked={stacked} onOpen={open} />}
+          renderItem={({ item }) => (
+            <OrderCard
+              order={item}
+              stacked={stacked}
+              onOpen={open}
+              pendingId={reorder.pendingId}
+              onReorder={(order) => reorder.reorderOrder(order.id)}
+            />
+          )}
           ListFooterComponent={
             isFetchingNextPage ? (
               <View style={{ paddingVertical: space.md, alignItems: "center" }}>
