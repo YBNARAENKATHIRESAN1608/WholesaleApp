@@ -3,7 +3,9 @@
 import { Ionicons } from "@expo/vector-icons";
 import { Pressable, View } from "react-native";
 
-import { colors, radius } from "../theme/tokens";
+import type { InboxItem } from "../api/notifications";
+import { formatDate, formatDateTime } from "../lib/format";
+import { colors, radius, shadow, space } from "../theme/tokens";
 import { Text } from "./ui";
 
 /** The text on the badge: nothing at 0, the number up to 9, then "9+". */
@@ -58,6 +60,79 @@ export function NotificationBell({ count, onPress }: NotificationBellProps) {
           </Text>
         </View>
       ) : null}
+    </Pressable>
+  );
+}
+
+export interface InboxSection {
+  title: string;
+  data: InboxItem[];
+}
+
+/**
+ * Rows grouped under "Today", "Yesterday" or the date, in the order given (newest first). Days are India
+ * days, the same way every date in the app is shown. `now` is only for tests.
+ */
+export function groupByDay(items: InboxItem[], now: Date = new Date()): InboxSection[] {
+  const today = formatDate(now.toISOString());
+  const yesterday = formatDate(new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString());
+  const sections: InboxSection[] = [];
+  for (const item of items) {
+    const day = formatDate(item.created_at);
+    const title = day === today ? "Today" : day === yesterday ? "Yesterday" : day;
+    const last = sections[sections.length - 1];
+    if (last && last.title === title) last.data.push(item);
+    else sections.push({ title, data: [item] });
+  }
+  return sections;
+}
+
+export interface NotificationRowProps {
+  item: InboxItem;
+  onPress: (item: InboxItem) => void;
+}
+
+/** One inbox row: a dot and a bold title while unread, then the words and the time. */
+export function NotificationRow({ item, onPress }: NotificationRowProps) {
+  const unread = item.read_at === null;
+  return (
+    <Pressable
+      testID="notification-row"
+      accessibilityRole="button"
+      accessibilityLabel={`${item.title}. ${item.body}. ${unread ? "Unread" : "Read"}`}
+      onPress={() => onPress(item)}
+      android_ripple={{ color: colors.hairline }}
+      style={({ pressed }) => [
+        {
+          minHeight: 64,
+          flexDirection: "row",
+          alignItems: "flex-start",
+          gap: space.sm,
+          borderRadius: radius.lg,
+          backgroundColor: colors.card,
+          padding: space.md,
+          opacity: pressed ? 0.85 : 1,
+        },
+        shadow.card,
+      ]}
+    >
+      <View style={{ width: 8, paddingTop: space.sm }}>
+        {unread ? (
+          <View
+            testID="unread-dot"
+            style={{ width: 8, height: 8, borderRadius: radius.pill, backgroundColor: colors.accent }}
+          />
+        ) : null}
+      </View>
+      <View style={{ flex: 1, gap: space.xs }}>
+        <Text role={unread ? "bodyStrong" : "body"}>{item.title}</Text>
+        <Text role="small" muted>
+          {item.body}
+        </Text>
+        <Text role="small" muted>
+          {formatDateTime(item.created_at)}
+        </Text>
+      </View>
     </Pressable>
   );
 }

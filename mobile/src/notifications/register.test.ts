@@ -4,6 +4,7 @@ import { Platform } from "react-native";
 
 import {
   PUSH_TOKEN_KEY,
+  attachNotificationReceived,
   attachNotificationTaps,
   registerForPush,
   setNotificationsLoaderForTests,
@@ -28,7 +29,9 @@ const mockTaps: {
   last: Response | null;
   handler: (() => Promise<Record<string, boolean>>) | null;
   removed: boolean;
-} = { listener: null, last: null, handler: null, removed: false };
+  received: (() => void) | null;
+  receivedRemoved: boolean;
+} = { listener: null, last: null, handler: null, removed: false, received: null, receivedRemoved: false };
 
 jest.mock("expo", () => ({ isRunningInExpoGo: () => mockState.expoGo }));
 jest.mock("expo-device", () => ({
@@ -71,6 +74,14 @@ jest.mock("expo-notifications", () => {
         },
       };
     },
+    addNotificationReceivedListener: (listener: () => void) => {
+      mockTaps.received = listener;
+      return {
+        remove: () => {
+          mockTaps.receivedRemoved = true;
+        },
+      };
+    },
     getLastNotificationResponseAsync: async () => mockTaps.last,
   };
 });
@@ -103,6 +114,8 @@ beforeEach(() => {
   mockTaps.last = null;
   mockTaps.handler = null;
   mockTaps.removed = false;
+  mockTaps.received = null;
+  mockTaps.receivedRemoved = false;
   mockApiFetch.mockReset();
   mockApiFetch.mockResolvedValue({ status: 204 });
   restorePlatform = jest.replaceProperty(Platform, "OS", "android").restore;
@@ -288,5 +301,48 @@ describe("attachNotificationTaps", () => {
     await settle();
     unsubscribe();
     expect(mockTaps.removed).toBe(true);
+  });
+});
+
+describe("attachNotificationReceived", () => {
+  it("calls back when a notification arrives, without reading its content", async () => {
+    const onReceive = jest.fn();
+    attachNotificationReceived(onReceive);
+    await settle();
+
+    mockTaps.received?.();
+
+    expect(onReceive).toHaveBeenCalledTimes(1);
+    expect(onReceive).toHaveBeenCalledWith();
+  });
+
+  it("stops listening when the unsubscribe function is called", async () => {
+    const unsubscribe = attachNotificationReceived(jest.fn());
+    await settle();
+    unsubscribe();
+    expect(mockTaps.receivedRemoved).toBe(true);
+  });
+
+  it("subscribes nothing when it is unsubscribed before the module has loaded", async () => {
+    const unsubscribe = attachNotificationReceived(jest.fn());
+    unsubscribe();
+    await settle();
+    expect(mockTaps.received).toBeNull();
+  });
+
+  it("in Expo Go returns a no-op and loads nothing", async () => {
+    let unsubscribe: (() => void) | undefined;
+    await jest.isolateModulesAsync(async () => {
+      mockState.notificationsEvaluated = false;
+      mockState.expoGo = true;
+      const fresh = require("./register") as typeof import("./register");
+      fresh.setNotificationsLoaderForTests(async () => require("expo-notifications"));
+      unsubscribe = fresh.attachNotificationReceived(jest.fn());
+      await settle();
+    });
+    expect(typeof unsubscribe).toBe("function");
+    expect(() => unsubscribe?.()).not.toThrow();
+    expect(mockState.notificationsEvaluated).toBe(false);
+    expect(mockTaps.received).toBeNull();
   });
 });

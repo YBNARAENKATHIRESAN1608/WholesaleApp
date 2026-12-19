@@ -1,7 +1,7 @@
 // The member's in-app inbox (NTF-01): the bell badge and the Notifications screen. The shop's order,
 // payment and credit events each leave one short row on the server; the app only reads them and marks
 // them read. Every request is the caller's own (another member's row is a 404 on the server).
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { apiJson } from "../lib/api";
 
@@ -40,5 +40,40 @@ export function useUnreadCount() {
     queryKey: unreadCountKey,
     queryFn: () => apiJson<UnreadCount>("/me/notifications/unread-count"),
     staleTime: 0,
+  });
+}
+
+export const NOTIFICATIONS_PAGE_SIZE = 20;
+const notificationsListKey = [...notificationsKey, "list"] as const;
+
+/** The Notifications screen: 20 rows a page, newest first, the next page by the last row's id. */
+export function useNotifications() {
+  return useInfiniteQuery({
+    queryKey: notificationsListKey,
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) =>
+      apiJson<InboxPage>(
+        `/me/notifications?limit=${NOTIFICATIONS_PAGE_SIZE}` +
+          (pageParam ? `&before=${encodeURIComponent(pageParam)}` : ""),
+      ),
+    getNextPageParam: (last) => last.next_before ?? undefined,
+    staleTime: 0,
+  });
+}
+
+/** Mark some rows read (`ids`) or every row read (no ids). The answer is the new unread count. */
+export function useMarkRead() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (ids?: string[]) =>
+      apiJson<UnreadCount>("/me/notifications/read", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(ids ? { ids } : {}),
+      }),
+    onSuccess: (result) => {
+      queryClient.setQueryData(unreadCountKey, result);
+      void queryClient.invalidateQueries({ queryKey: notificationsListKey });
+    },
   });
 }

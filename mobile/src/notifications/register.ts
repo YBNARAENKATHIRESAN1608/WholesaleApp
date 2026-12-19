@@ -179,3 +179,31 @@ export function attachNotificationTaps(onOpenOrder: (orderId: string) => void): 
     subscription = null;
   };
 }
+
+/**
+ * Tell the app when a notification arrives while it is open, so the Home bell can ask for its new count.
+ * The content of the push is never trusted or read: it only triggers a refetch. Returns an unsubscribe
+ * function. In Expo Go this does nothing and loads nothing. Never logs.
+ */
+export function attachNotificationReceived(onReceive: () => void): () => void {
+  if (pushUnavailable()) return () => {};
+
+  let cancelled = false;
+  let subscription: { remove: () => void } | null = null;
+
+  void (async () => {
+    try {
+      const Notifications = await loadNotifications();
+      if (cancelled) return;
+      subscription = Notifications.addNotificationReceivedListener(() => onReceive());
+    } catch {
+      // Push is optional; a failure here must never break the app.
+    }
+  })();
+
+  return () => {
+    cancelled = true;
+    subscription?.remove();
+    subscription = null;
+  };
+}
