@@ -8,7 +8,7 @@ import OrdersScreen from "../../app/(app)/(tabs)/orders";
 import OrderDetailScreen from "../../app/(app)/order/[id]";
 
 import { cartKey } from "../api/cart";
-import { reorderNoticeKey, type OrderOut } from "../api/orders";
+import { reorderNoticeKey, reorderNoticeText, type OrderOut } from "../api/orders";
 import { ApiError } from "../lib/api";
 import { markOffline, resetOnlineForTests } from "../lib/online";
 import { ConfirmSheet } from "./ConfirmSheet";
@@ -667,14 +667,45 @@ describe("Reorder items (ORD-04)", () => {
     queryClient.setQueryData(reorderNoticeKey, [
       { product_id: "a", name: "Mango Juice", reason: "out_of_stock" },
       { product_id: "b", name: "Basmati Rice", reason: "quantity_rules_changed" },
-      { product_id: "c", name: "Premium Tea", reason: "insufficient_stock" },
+      { product_id: "c", name: "Premium Tea", reason: "reduced" },
     ]);
     await renderWithApp(<CartScreen />, queryClient);
     expect(
       await screen.findByText(
-        "Not added: Mango Juice (out of stock), Basmati Rice (quantity rules changed), Premium Tea (not enough stock).",
+        "Not added: Mango Juice (out of stock), Basmati Rice (quantity rules changed). Added in a smaller quantity (not enough stock): Premium Tea.",
       ),
     ).toBeTruthy();
+  });
+
+  it("says a reduced line was added in a smaller quantity, with no stock number", async () => {
+    mockParams = { id: "22222222-2222-4222-8222-222222222222" };
+    world.reorder = {
+      added: 1,
+      skipped: [{ product_id: "tea-id", name: "Premium Tea", reason: "reduced" }],
+      cart: MANGO_CART,
+    };
+    await renderWithApp(<OrderDetailScreen />);
+    await screen.findByText("ORD/26-27/00002");
+    await act(async () => {
+      await fireEvent.press(screen.getByRole("button", { name: "Reorder items" }));
+    });
+    await waitFor(() => expect(screen.getByText("Added 1 item to your cart. 1 added in a smaller quantity.")).toBeTruthy());
+    expect(reorderNoticeText([{ product_id: "tea-id", name: "Premium Tea", reason: "reduced" }])).toBe(
+      "Added in a smaller quantity (not enough stock): Premium Tea.",
+    );
+  });
+
+  it("refreshes the cart after a reorder", async () => {
+    mockParams = { id: "22222222-2222-4222-8222-222222222222" };
+    const queryClient = newClient();
+    const spy = jest.spyOn(queryClient, "invalidateQueries");
+    await renderWithApp(<OrderDetailScreen />, queryClient);
+    await screen.findByText("ORD/26-27/00002");
+    await act(async () => {
+      await fireEvent.press(screen.getByRole("button", { name: "Reorder items" }));
+    });
+    await waitFor(() => expect(mockRouter.dismissTo).toHaveBeenCalledWith("/cart"));
+    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: cartKey }));
   });
 
   it("toasts the error and stays on the order when the reorder fails", async () => {
@@ -696,6 +727,72 @@ describe("Reorder items (ORD-04)", () => {
       expect(mockRouter.dismissTo).not.toHaveBeenCalled();
     } finally {
       mockApiJson.mockImplementation(failing);
+    }
+  });
+});
+
+describe("Reorder from My orders", () => {
+  it("puts a Reorder button on every row that adds the order to the cart and opens the Cart", async () => {
+    await renderWithApp(<OrdersScreen />);
+    const cards = await screen.findAllByTestId("order-card");
+    expect(cards).toHaveLength(2);
+    const newest = screen.getByRole("button", { name: "Reorder items from ORD/26-27/00002" });
+    expect(within(newest).getByText("Reorder")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Reorder items from ORD/26-27/00001" })).toBeTruthy();
+
+    await act(async () => {
+      await fireEvent.press(newest);
+    });
+    await waitFor(() => expect(mockRouter.navigate).toHaveBeenCalledWith("/cart"));
+    expect(postCalls()).toEqual([{ method: "POST", path: "/cart/reorder/22222222-2222-4222-8222-222222222222" }]);
+    expect(screen.getByText("Added 1 item to your cart.")).toBeTruthy();
+    expect(mockRouter.push).not.toHaveBeenCalled(); // the card itself did not open
+  });
+
+  it("shows Adding to cart on the pressed row, blocks the other row and sends one request", async () => {
+    const hold = gate();
+    const original = mockApiJson.getMockImplementation();
+    mockApiJson.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path.startsWith("/cart/reorder/")) await hold.promise;
+      return original?.(path, init);
+    });
+    try {
+      await renderWithApp(<OrdersScreen />);
+      await screen.findAllByTestId("order-card");
+      await act(async () => {
+        await fireEvent.press(screen.getByRole("button", { name: "Reorder items from ORD/26-27/00002" }));
+      });
+      await waitFor(() => expect(screen.getByRole("button", { name: "Adding to cart" })).toBeTruthy());
+      expect(screen.getByRole("button", { name: "Reorder items from ORD/26-27/00001" }).props.accessibilityState.disabled).toBe(true);
+      await fireEvent.press(screen.getByRole("button", { name: "Reorder items from ORD/26-27/00001" }));
+      await act(async () => {
+        hold.open();
+      });
+      await waitFor(() => expect(mockRouter.navigate).toHaveBeenCalledWith("/cart"));
+      expect(postCalls()).toHaveLength(1);
+    } finally {
+      mockApiJson.mockImplementation(original);
+    }
+  });
+
+  it("toasts the error and stays on My orders when the reorder fails", async () => {
+    const original = mockApiJson.getMockImplementation();
+    mockApiJson.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path.startsWith("/cart/reorder/")) throw new ApiError(500, "http_500", "boom");
+      return original?.(path, init);
+    });
+    try {
+      await renderWithApp(<OrdersScreen />);
+      await screen.findAllByTestId("order-card");
+      await act(async () => {
+        await fireEvent.press(screen.getByRole("button", { name: "Reorder items from ORD/26-27/00002" }));
+      });
+      await waitFor(() =>
+        expect(screen.getByText("Something went wrong on our side. Nothing was changed. Try again in a moment.")).toBeTruthy(),
+      );
+      expect(mockRouter.navigate).not.toHaveBeenCalled();
+    } finally {
+      mockApiJson.mockImplementation(original);
     }
   });
 });
