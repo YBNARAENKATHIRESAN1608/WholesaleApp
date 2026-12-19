@@ -303,6 +303,9 @@ def test_the_walkers_see_every_known_route(app):
         ("GET", "/pay/{token}"),
         ("POST", "/pay/{token}/confirm"),
         ("POST", "/orders/{order_id}/payment-session"),
+        ("GET", "/me/notifications"),
+        ("GET", "/me/notifications/unread-count"),
+        ("POST", "/me/notifications/read"),
     }
 
 

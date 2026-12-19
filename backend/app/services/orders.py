@@ -24,7 +24,16 @@ from app.core.errors import ApiError
 from app.core.pagination import Page, PageParams, like_escape, paginate, parse_sort
 from app.models import Cart, CartItem, Invoice, Order, OrderItem, Product, Profile, StockMovement
 from app.models.profile import AccountRequest
-from app.services import audit, cart, catalogue, invoices, money, numbering, order_states
+from app.services import (
+    audit,
+    cart,
+    catalogue,
+    inbox,
+    invoices,
+    money,
+    numbering,
+    order_states,
+)
 from app.services.catalogue import now_utc
 from app.services.profiles import Principal
 
@@ -520,6 +529,7 @@ def _transition_order(db: Session, actor_id: UUID, order_id: UUID, target: str) 
     if target == "confirmed" and order.payment_method == "credit":
         # A credit order is invoiced when the owner confirms it, in the same commit (D-10).
         invoices.issue_for_order(db, order, actor_id)
+    inbox.order_status_changed(db, order)
     db.commit()
     db.refresh(order)
     return order

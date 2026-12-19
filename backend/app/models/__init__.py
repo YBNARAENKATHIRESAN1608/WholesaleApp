@@ -15,6 +15,7 @@ from app.models.engagement import (
     BusinessSettings,
     DeviceToken,
     FeaturedProduct,
+    MemberNotification,
     Promotion,
 )
 from app.models.profile import Profile
@@ -29,6 +30,7 @@ __all__ = [
     "DeviceToken",
     "FeaturedProduct",
     "Invoice",
+    "MemberNotification",
     "MemberPrice",
     "Order",
     "OrderItem",

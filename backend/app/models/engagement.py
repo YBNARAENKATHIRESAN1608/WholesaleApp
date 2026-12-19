@@ -88,6 +88,40 @@ class DeviceToken(TimestampMixin, Base):
     )
 
 
+class MemberNotification(TimestampMixin, Base):
+    """One short inbox row for a member-facing order, payment or account event (NTF-01)."""
+
+    __tablename__ = "member_notifications"
+    __table_args__ = (
+        CheckConstraint(
+            "kind IN ('order_status', 'payment', 'account')", name="ck_member_notifications_kind"
+        ),
+        CheckConstraint(
+            "length(title) BETWEEN 1 AND 120", name="ck_member_notifications_title_length"
+        ),
+        CheckConstraint("length(body) <= 300", name="ck_member_notifications_body_length"),
+    )
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    member_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("profiles.id", ondelete="CASCADE"), nullable=False
+    )
+    kind: Mapped[str] = mapped_column(Text, nullable=False)
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    body: Mapped[str] = mapped_column(Text, nullable=False)
+    order_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid, ForeignKey("orders.id", ondelete="SET NULL")
+    )
+    read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+Index(
+    "ix_member_notifications_member_id_created_at",
+    MemberNotification.member_id,
+    MemberNotification.created_at.desc(),
+)
+
+
 class AuditLog(TimestampMixin, Base):
     __tablename__ = "audit_log"
     __table_args__ = (

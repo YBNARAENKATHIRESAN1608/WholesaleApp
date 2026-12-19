@@ -1,11 +1,12 @@
 // Home (UI-SPEC A5 and Phase 4 A6): gradient header with search, the owner's banners, the product of
 // the day, category icons, then featured products (or the first 8 products when none are featured).
-import { useRouter } from "expo-router";
+import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
 import { Pressable, RefreshControl, ScrollView, useWindowDimensions, View } from "react-native";
 
 import { quantityInCart, useCart } from "../../../src/api/cart";
 import { useHome, useHomeProducts, type BannerData, type ProductCardData } from "../../../src/api/catalogue";
+import { useUnreadCount } from "../../../src/api/notifications";
 import { useAuth } from "../../../src/auth/AuthProvider";
 import {
   BannerSlot,
@@ -17,6 +18,7 @@ import {
   useQuickAdd,
 } from "../../../src/components/catalogue";
 import { CART_BAR_CLEARANCE, FloatingCartBar } from "../../../src/components/cart";
+import { NotificationBell } from "../../../src/components/inbox";
 import { Button, EmptyState, ErrorState, Text } from "../../../src/components/ui";
 import { colors, radius, space } from "../../../src/theme/tokens";
 
@@ -59,20 +61,29 @@ export default function HomeScreen() {
   const home = useHome();
   const products = useHomeProducts();
   const { data: cart } = useCart();
+  const unread = useUnreadCount();
+  const refetchUnread = unread.refetch;
   const { add, pendingId } = useQuickAdd();
   const [refreshing, setRefreshing] = useState(false);
 
   const cardWidth = Math.floor((width - space.md * 2 - space.md) / 2);
   const hasBar = Boolean(cart && cart.lines.length > 0);
 
+  // The bell badge is asked again every time Home comes into view (and when a push arrives).
+  useFocusEffect(
+    useCallback(() => {
+      void refetchUnread();
+    }, [refetchUnread]),
+  );
+
   const refresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      await Promise.all([home.refetch(), products.refetch()]);
+      await Promise.all([home.refetch(), products.refetch(), refetchUnread()]);
     } finally {
       setRefreshing(false);
     }
-  }, [home, products]);
+  }, [home, products, refetchUnread]);
 
   const open = useCallback((product: ProductCardData) => router.push(`/product/${product.id}`), [router]);
 
@@ -114,7 +125,10 @@ export default function HomeScreen() {
         }
         contentContainerStyle={{ paddingBottom: hasBar ? CART_BAR_CLEARANCE : space.lg }}
       >
-        <GradientHeader businessName={me?.business_name ?? "Wholesale"}>
+        <GradientHeader
+          businessName={me?.business_name ?? "Wholesale"}
+          right={<NotificationBell count={unread.data?.unread_count ?? 0} onPress={() => router.push("/notifications")} />}
+        >
           <SearchField onPress={() => router.push({ pathname: "/products", params: { autofocus: "1" } })} />
         </GradientHeader>
 

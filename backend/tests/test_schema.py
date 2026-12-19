@@ -38,12 +38,18 @@ EXPECTED_TABLES = {
     "account_requests",
     "number_counters",
     "payment_sessions",
+    "member_notifications",
 }
 
 MIGRATION_0004_TABLES = {"account_requests", "number_counters"}
 MIGRATION_0005_TABLES = {"payment_sessions"}
+MIGRATION_0006_TABLES = {"member_notifications"}
 MIGRATION_0002_TABLES = (
-    EXPECTED_TABLES - {"profiles"} - MIGRATION_0004_TABLES - MIGRATION_0005_TABLES
+    EXPECTED_TABLES
+    - {"profiles"}
+    - MIGRATION_0004_TABLES
+    - MIGRATION_0005_TABLES
+    - MIGRATION_0006_TABLES
 )
 
 MONEY_COLUMNS = [
@@ -92,7 +98,7 @@ def _trgm_schema(conn) -> str:
 # ---- (a) tables and revision -------------------------------------------------------------
 
 
-def test_all_20_tables_exist_and_revision_is_head(db_engine, db_schema):
+def test_all_21_tables_exist_and_revision_is_head(db_engine, db_schema):
     with db_engine.connect() as conn:
         assert EXPECTED_TABLES <= _tables(conn, db_schema)
         current = conn.execute(
@@ -344,7 +350,13 @@ def test_downgrade_to_0001_and_upgrade_again(test_database_url):
             dbutil.downgrade(conn, schema, "0001")
             after = _tables(conn, schema)
             assert not (
-                after & (MIGRATION_0002_TABLES | MIGRATION_0004_TABLES | MIGRATION_0005_TABLES)
+                after
+                & (
+                    MIGRATION_0002_TABLES
+                    | MIGRATION_0004_TABLES
+                    | MIGRATION_0005_TABLES
+                    | MIGRATION_0006_TABLES
+                )
             )
             assert "profiles" in after
             conn.rollback()
@@ -362,7 +374,7 @@ def test_downgrade_to_0001_and_upgrade_again(test_database_url):
 # ---- (i) models and migrations agree ----------------------------------------------------
 
 
-def test_models_match_the_20_tables():
+def test_models_match_the_21_tables():
     assert set(Base.metadata.tables) == EXPECTED_TABLES
 
 
@@ -661,11 +673,10 @@ def test_downgrade_to_0003_and_upgrade_again(test_database_url):
 # ---- (l) migration 0005 ------------------------------------------------------------------
 
 
-def test_revision_0005_follows_0004_and_is_head():
+def test_revision_0005_follows_0004():
     revision = _script().get_revision("0005")
     assert revision is not None
     assert revision.down_revision == "0004"
-    assert _script().get_current_head() == "0005"
 
 
 def test_0005_columns_exist_with_the_right_nullability(db_engine, db_schema):
@@ -842,7 +853,7 @@ def test_downgrade_to_0004_and_upgrade_again(test_database_url):
             assert _tables(conn, schema) >= EXPECTED_TABLES
 
             dbutil.downgrade(conn, schema, "0004")
-            assert not (_tables(conn, schema) & MIGRATION_0005_TABLES)
+            assert not (_tables(conn, schema) & (MIGRATION_0005_TABLES | MIGRATION_0006_TABLES))
             columns = {
                 (row[0], row[1])
                 for row in conn.execute(
@@ -872,6 +883,141 @@ def test_downgrade_to_0004_and_upgrade_again(test_database_url):
             _insert_movement(conn, "new_delivery")
             with pytest.raises(IntegrityError):
                 _insert_movement(conn, "order_expired")
+            conn.rollback()
+
+            dbutil.migrate(conn, schema)
+            assert _tables(conn, schema) >= EXPECTED_TABLES
+            assert lockdown_violations(conn, schema) == []
+            conn.rollback()
+    finally:
+        with engine.connect() as conn:
+            dbutil.drop_schema(conn, schema)
+        engine.dispose()
+
+
+# ---- (m) migration 0006 ------------------------------------------------------------------
+
+
+def test_revision_0006_follows_0005_and_is_head():
+    revision = _script().get_revision("0006")
+    assert revision is not None
+    assert revision.down_revision == "0005"
+    assert _script().get_current_head() == "0006"
+
+
+def test_0006_columns_checks_and_index(db_engine, db_schema):
+    with db_engine.connect() as conn:
+        columns = {
+            row[0]: (row[1], row[2])
+            for row in conn.execute(
+                text(
+                    "SELECT column_name, data_type, is_nullable FROM information_schema.columns "
+                    "WHERE table_schema = :s AND table_name = 'member_notifications'"
+                ),
+                {"s": db_schema},
+            )
+        }
+        checks = {
+            row[0]
+            for row in conn.execute(
+                text(
+                    "SELECT conname FROM pg_constraint c JOIN pg_class t ON t.oid = c.conrelid "
+                    "JOIN pg_namespace n ON n.oid = t.relnamespace "
+                    "WHERE n.nspname = :s AND t.relname = 'member_notifications' "
+                    "AND c.contype = 'c'"
+                ),
+                {"s": db_schema},
+            )
+        }
+        index = conn.execute(
+            text(
+                "SELECT indexdef FROM pg_indexes WHERE schemaname = :s "
+                "AND indexname = 'ix_member_notifications_member_id_created_at'"
+            ),
+            {"s": db_schema},
+        ).scalar_one()
+        conn.rollback()
+    assert columns == {
+        "id": ("uuid", "NO"),
+        "member_id": ("uuid", "NO"),
+        "kind": ("text", "NO"),
+        "title": ("text", "NO"),
+        "body": ("text", "NO"),
+        "order_id": ("uuid", "YES"),
+        "read_at": ("timestamp with time zone", "YES"),
+        "created_at": ("timestamp with time zone", "NO"),
+        "updated_at": ("timestamp with time zone", "NO"),
+    }
+    assert checks == {
+        "ck_member_notifications_kind",
+        "ck_member_notifications_title_length",
+        "ck_member_notifications_body_length",
+    }
+    assert "member_id" in index and "created_at DESC" in index
+
+
+def _notification(member_id, **fields):
+    from app.models import MemberNotification
+
+    fields.setdefault("kind", "order_status")
+    fields.setdefault("title", "Order confirmed")
+    fields.setdefault("body", "The shop has confirmed your order.")
+    return MemberNotification(member_id=member_id, **fields)
+
+
+def test_member_notification_checks_refuse_bad_rows(db_session, make_member):
+    member = make_member()
+    for bad in (
+        {"kind": "promo"},
+        {"title": ""},
+        {"title": "t" * 121},
+        {"body": "b" * 301},
+    ):
+        with pytest.raises(IntegrityError), db_session.begin_nested():
+            db_session.add(_notification(member.id, **bad))
+            db_session.flush()
+    with db_session.begin_nested():
+        db_session.add(_notification(member.id, title="t" * 120, body="b" * 300, kind="account"))
+        db_session.flush()
+
+
+def test_deleting_an_order_keeps_the_notification_and_a_member_removes_theirs(
+    db_session, make_member
+):
+    member = make_member()
+    order = _order(member.id, "ORD-N-1")
+    db_session.add(order)
+    db_session.flush()
+    row = _notification(member.id, order_id=order.id)
+    db_session.add(row)
+    db_session.flush()
+
+    db_session.execute(text("DELETE FROM orders WHERE id = :i"), {"i": order.id})
+    db_session.refresh(row)
+    assert row.order_id is None
+
+    db_session.execute(text("DELETE FROM profiles WHERE id = :i"), {"i": member.id})
+    count = db_session.execute(
+        text("SELECT count(*) FROM member_notifications WHERE member_id = :i"), {"i": member.id}
+    ).scalar_one()
+    assert count == 0
+
+
+def test_downgrade_to_0005_and_upgrade_again(test_database_url):
+    from app.core.db import make_engine
+
+    schema = dbutil.new_schema_name()
+    engine = make_engine(test_database_url, schema, pool_size=1, max_overflow=0)
+    try:
+        with engine.connect() as conn:
+            dbutil.create_schema(conn, schema)
+            dbutil.migrate(conn, schema)
+            assert _tables(conn, schema) >= EXPECTED_TABLES
+
+            dbutil.downgrade(conn, schema, "0005")
+            after = _tables(conn, schema)
+            assert not (after & MIGRATION_0006_TABLES)
+            assert after >= EXPECTED_TABLES - MIGRATION_0006_TABLES  # nothing else removed
             conn.rollback()
 
             dbutil.migrate(conn, schema)

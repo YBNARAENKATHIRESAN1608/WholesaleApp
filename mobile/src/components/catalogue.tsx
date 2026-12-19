@@ -152,11 +152,13 @@ const HEADER_GRADIENT = ["#ff9a3c", "#f26a1b", "#e2491a"] as const;
 
 export interface GradientHeaderProps {
   businessName: string;
+  /** Top right of the header: the notification bell. */
+  right?: ReactNode;
   children?: ReactNode;
 }
 
 /** Home only. No small white text on the gradient (D-22): only the business name, in Heading size. */
-export function GradientHeader({ businessName, children }: GradientHeaderProps) {
+export function GradientHeader({ businessName, right, children }: GradientHeaderProps) {
   const insets = useSafeAreaInsets();
   return (
     <LinearGradient
@@ -174,7 +176,7 @@ export function GradientHeader({ businessName, children }: GradientHeaderProps) 
       }}
     >
       <StatusBar style="dark" />
-      <View style={{ minHeight: 48, justifyContent: "center" }}>
+      <View style={{ minHeight: 48, flexDirection: "row", alignItems: "center", gap: space.sm }}>
         <Text
           role="heading"
           color={colors.white}
@@ -182,9 +184,11 @@ export function GradientHeader({ businessName, children }: GradientHeaderProps) 
           ellipsizeMode="tail"
           accessibilityLabel={`Delivering to ${businessName}`}
           accessibilityRole="header"
+          style={{ flex: 1 }}
         >
           {businessName}
         </Text>
+        {right}
       </View>
       {children}
     </LinearGradient>

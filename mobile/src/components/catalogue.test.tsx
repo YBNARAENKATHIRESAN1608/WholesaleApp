@@ -43,6 +43,7 @@ let mockParams: Record<string, string> = {};
 jest.mock("expo-router", () => ({
   useRouter: () => mockRouter,
   useLocalSearchParams: () => mockParams,
+  useFocusEffect: (effect: () => void | (() => void)) => jest.requireActual("react").useEffect(effect, [effect]),
 }));
 
 jest.mock("../auth/AuthProvider", () => ({
@@ -191,6 +192,7 @@ mockApiJson.mockImplementation(async (path: string, init?: RequestInit) => {
     return world.list(new URLSearchParams(path.split("?")[1]));
   }
   if (path === "/cart") return world.cart;
+  if (path === "/me/notifications/unread-count") return { unread_count: 0 };
   throw new Error(`unexpected request ${path}`);
 });
 

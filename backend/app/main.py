@@ -48,6 +48,7 @@ from app.routers import (
     devices,
     health,
     home,
+    inbox,
     invoices,
     me,
     media,
@@ -187,6 +188,7 @@ def create_app(
     protected = APIRouter(dependencies=[Depends(get_current_user)])
     protected.include_router(me.router)
     protected.include_router(devices.router, dependencies=[Depends(require_member)])  # members only
+    protected.include_router(inbox.router, dependencies=[Depends(require_member)])  # members only
     protected.include_router(catalogue.router)  # member routes: get_current_user only
     protected.include_router(home.router)  # any signed-in user, like the catalogue
     protected.include_router(media.router)  # any signed-in user; members see visible products only
