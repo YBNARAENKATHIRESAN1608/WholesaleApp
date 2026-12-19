@@ -70,7 +70,7 @@ class CartOut(BaseModel):
 class ReorderSkippedOut(BaseModel):
     product_id: UUID
     name: str
-    reason: Literal["unavailable", "out_of_stock", "quantity_rules_changed", "insufficient_stock"]
+    reason: Literal["unavailable", "out_of_stock", "quantity_rules_changed", "reduced"]
 
 
 class ReorderOut(BaseModel):

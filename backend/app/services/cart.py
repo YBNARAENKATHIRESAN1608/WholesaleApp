@@ -35,6 +35,15 @@ def valid_quantity(quantity: int, moq: int, qty_step: int) -> str | None:
     return None
 
 
+def largest_valid_quantity(stock_qty: int, moq: int, qty_step: int) -> int:
+    """The largest amount at or under the stock (and MAX_QTY) that is moq + k x step.
+
+    Only meaningful when ``stock_qty >= moq``; callers check that first (below that there is no
+    valid amount at all).
+    """
+    return moq + ((min(stock_qty, MAX_QTY) - moq) // qty_step) * qty_step
+
+
 def get_or_create_cart(db: Session, member_id: UUID) -> Cart:
     db.execute(
         postgresql.insert(Cart)
@@ -132,8 +141,10 @@ class ReorderResult:
 def reorder_into_cart(db: Session, member_id: UUID, order_id: UUID) -> ReorderResult:
     """Copy a past order's lines into the cart at ``max(existing, ordered)`` quantity.
 
-    The order must be the caller's own (anyone else's is a 404, D-10). Lines that can no longer
-    be ordered today are skipped and reported with a reason; nothing else is touched.
+    The order must be the caller's own (anyone else's is a 404, D-10). When that amount is more
+    than the stock, the line is added at the largest valid amount within stock and reported as
+    ``reduced``. Lines that cannot be ordered at all today are skipped and reported with a reason;
+    nothing else is touched.
     """
     owned = db.scalar(select(Order.id).where(Order.id == order_id, Order.member_id == member_id))
     if owned is None:
@@ -173,7 +184,8 @@ def reorder_into_cart(db: Session, member_id: UUID, order_id: UUID) -> ReorderRe
             if kept > ordered and valid_quantity(kept, product.moq, product.qty_step) is None:
                 target = kept
             if target > product.stock_qty:
-                reason = "insufficient_stock"
+                target = largest_valid_quantity(product.stock_qty, product.moq, product.qty_step)
+                skipped.append({"product_id": str(product_id), "name": name, "reason": "reduced"})
         if reason is not None:
             skipped.append({"product_id": str(product_id), "name": name, "reason": reason})
             continue
