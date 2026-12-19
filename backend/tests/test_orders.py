@@ -411,17 +411,18 @@ def test_reorder_copies_valid_lines_and_reports_the_rest(
     response = db_client.post(f"/cart/reorder/{order.id}", headers=headers)
     assert response.status_code == 200, response.text
     body = response.json()
-    assert body["added"] == 2
+    assert body["added"] == 3
     skipped = {item["product_id"]: item for item in body["skipped"]}
     assert {pid: item["reason"] for pid, item in skipped.items()} == {
         str(hidden.id): "unavailable",
         str(moved.id): "quantity_rules_changed",
         str(gone.id): "out_of_stock",
-        str(short.id): "insufficient_stock",
+        str(short.id): "reduced",
     }
     assert skipped[str(hidden.id)]["name"] == "Hidden Item"
     lines = {line["name"]: line["quantity"] for line in body["cart"]["lines"]}
-    assert lines == {"Premium Tea": 36, "Basmati Rice": 24}  # max(existing, ordered)
+    # max(existing, ordered); the short line is clamped to the stock it can be supplied from
+    assert lines == {"Premium Tea": 36, "Basmati Rice": 24, "Short Stock Item": 24}
     assert body["cart"]["has_issues"] is False
 
 
