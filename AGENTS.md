@@ -113,7 +113,44 @@ Full list: `.planning/phases/*/NN-CONTEXT.md` (decisions sections). Highlights:
 
 ## 6. Current status (update every session)
 
-**Last updated:** 2026-12-18
+**Last updated:** 2026-12-19
+
+### Work log: done / in progress / next (keep this list current while working)
+
+**Branches waiting for merge into `master`, in order. Merge only after the owner's phone test:**
+1. `gsd/quick-261218-expo-sdk-58`: SDK 58 upgrade (261218-ins) + status-bar header fix (658a46c).
+2. `gsd/quick-261219-bell-reorder`: branched from (1); holds the bell and re-order work below.
+
+**Done**
+- 2026-12-18: App upgraded to Expo SDK 58 (details below). The owner ran the app on their Android phone via Expo Go and signed in as `ramesh`.
+- 2026-12-19: Owner phone test found the Browse/Category/Products titles under the status bar. Fixed in commit 658a46c (top safe-area padding); typecheck, lint and 384 tests pass; the owner confirmed it on the phone.
+- 2026-12-19: Owner decisions on the prototype-v5 differences:
+  - Keep the darker colours, the "Browse" tab name, text of at least 14px, and no "Delivering to" header line.
+  - No favourites heart and no demo-login box.
+  - **Add a notification bell** and **add a Re-order option** (both owner-requested).
+
+**In progress (2026-12-19)**
+- Quick task `261219-cur`: **notification bell** with an in-app inbox.
+  - Bell with an unread badge on the Home header; Notifications screen; tapping a notification opens the order.
+  - Backend: migration **0006** `member_notifications` (test schema only); `GET /me/notifications`, `POST /me/notifications/read`.
+  - Rows are written on order status and payment events.
+  - **Migration 0006 is NOT applied live.** Applying it to live Supabase needs the owner's OK, with `check_supabase.py` run before and after.
+- Quick task `261219-cut`: **Re-order**.
+  - `POST /orders/{id}/reorder` copies a past order into the cart at today's prices, with stock clamping, and returns the skipped items.
+  - The button is on the order details screen (and in the Orders list if it fits). Afterwards the app opens the Cart with a toast.
+- Plans: `.planning/quick/261219-cur-*/` and `.planning/quick/261219-cut-*/`.
+
+**Next**
+1. Build both quick tasks, run all backend and mobile checks, then ask the owner's OK to apply migration 0006 live.
+2. Owner phone test of the bell and re-order, plus the remaining screens (Home, product, cart, checkout, orders, account, admin Orders).
+3. Merge both branches into `master`.
+4. Owner: business details in admin Settings; Razorpay test keys, then a test payment (04-UAT); print an invoice.
+5. Phase 5 (security hardening and deployment) when the owner says.
+6. After 2026-12-30: re-pin the newer SDK 58 patches (14-day rule; list in `261218-ins-APPROVALS.md`).
+
+**Running the app for the owner:** The PC's Wi-Fi IP can change (it was .6, now .4). Each time it changes, the
+owner runs `write_mobile_env.py` (owner-only). The API must run with `--host 0.0.0.0`. The owner should run the
+servers in their own PowerShell windows, because Claude Code background servers can be stopped when memory is low.
 
 **Session 2026-12-18:** The owner's phone has Play Store Expo Go for SDK 58, and Expo Go for SDK 57 would not
 install. With the owner's approval, the app was upgraded to **Expo SDK 58** (quick task `261218-ins`, branch
