@@ -23,3 +23,7 @@ backend/private/
 # Local test auth mode (never committed)
 backend/.local_keys/
 backend/.local_auth/
+
+# Local tooling: assistant wiki and downloaded tools (cloudflared.exe etc.), never committed
+.qoder/
+tools/

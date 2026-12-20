@@ -113,7 +113,7 @@ Full list: `.planning/phases/*/NN-CONTEXT.md` (decisions sections). Highlights:
 
 ## 6. Current status (update every session)
 
-**Last updated:** 2026-12-19
+**Last updated:** 2026-12-20
 
 ### Work log: done / in progress / next (keep this list current while working)
 
@@ -151,6 +151,14 @@ Full list: `.planning/phases/*/NN-CONTEXT.md` (decisions sections). Highlights:
   - check_supabase passed before (live at 0005, upgrade pending) and after (0006 head, ALL CHECKS PASSED).
   - The owner must restart the API window so it loads the new code.
 
+- 2026-12-20: Owner Razorpay test-mode payment run and fixes (committed 2026-12-20 on `gsd/quick-261219-bell-reorder`; owner confirmed the failed-then-success flow on the phone, "all work perfectly fine"):
+  - `mobile/app/(app)/order/[id].tsx` + `orders.test.tsx`: the order screen now explains a pending online payment whose time ran out or whose order was confirmed before paying ("Payment pending" with no message is gone).
+  - **Payment failure never reached the app**: Razorpay recorded the failed test attempts (order `attempted`, `attempts 1`), but no `payment.failed` webhook was ever applied (webhook exists, active, right URL, secret set; a locally signed test event through the tunnel got 200, so the code and tunnel work). With no webhook the order stayed `pending` and the Payment screen polled 30 s and ended on "We have not heard from the bank yet".
+  - **Fix — pull sync from Razorpay (works without the webhook):** new `RazorpayGateway.order_payments` (`GET /v1/orders/{id}/payments`), `payments.sync_payment` (asks Razorpay for the order's attempts, applies `mark_paid`/`mark_failed` with source `sync`; amount and currency must match; own order only, 404 otherwise; Razorpay call runs with no DB lock), new member route `POST /orders/{id}/payment-sync`. The Payment screen calls it before each order read while checking and stops at once when the sync records the failure ("The payment did not go through" + "Try payment again").
+  - In Expo Go the page's "Return to the app" link does not hand back to the app; closing the tab manually works and the app now syncs on return.
+  - Checks: ruff clean; backend 201 passed (test_payments, test_pay_page, test_deny_by_default, test_payment_status, test_orders) + 85 passed (test_hardening, test_audit_log); mobile 412 tests, typecheck and lint pass.
+  - A free Cloudflare quick tunnel was used for the webhook (`tools\cloudflared.exe`, owner-run; `tools/` is not yet gitignored). The webhook itself stays useful in production; it is no longer needed for the phone test.
+
 **In progress (2026-12-19)**
 - Quick task `261219-cur`: **notification bell**, built; see Done.
   - Bell with an unread badge on the Home header; Notifications screen; tapping a notification opens the order.
@@ -163,12 +171,11 @@ Full list: `.planning/phases/*/NN-CONTEXT.md` (decisions sections). Highlights:
 - Plans: `.planning/quick/261219-cur-*/` and `.planning/quick/261219-cut-*/`.
 
 **Next**
-1. Build both quick tasks, run all backend and mobile checks, then ask the owner's OK to apply migration 0006 live.
-2. Owner phone test of the bell and re-order, plus the remaining screens (Home, product, cart, checkout, orders, account, admin Orders).
-3. Merge both branches into `master`.
-4. Owner: business details in admin Settings; Razorpay test keys, then a test payment (04-UAT); print an invoice.
-5. Phase 5 (security hardening and deployment) when the owner says.
-6. After 2026-12-30: re-pin the newer SDK 58 patches (14-day rule; list in `261218-ins-APPROVALS.md`).
+1. Owner restarts the API window (new sync route) and reloads the app in Expo Go, then retests a failed test-mode payment: close the checkout tab by hand; the order should turn "Payment failed" within seconds, then "Try payment again" → successful → Paid + invoice.
+2. Owner phone test of the remaining screens and 04-UAT checks (bell, re-order, admin panel widths, duplicate/late payment wording).
+3. Commit the uncommitted payment-message fix and the sync backstop; add `.qoder/` and `tools/` to `.gitignore`; revert `mobile/tsconfig.json`; update 04-UAT.md; merge both branches into `master` (owner's OK).
+4. Phase 5 (security hardening and deployment) when the owner says; real webhook delivery to be confirmed at deploy time.
+5. After 2026-12-30: re-pin the newer SDK 58 patches (14-day rule; list in `261218-ins-APPROVALS.md`).
 
 **Running the app for the owner:** The PC's Wi-Fi IP can change (it was .6, now .4). Each time it changes, the
 owner runs `write_mobile_env.py` (owner-only). The API must run with `--host 0.0.0.0`. The owner should run the

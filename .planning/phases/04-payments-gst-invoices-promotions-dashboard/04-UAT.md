@@ -3,22 +3,22 @@ status: testing
 phase: 04-payments-gst-invoices-promotions-dashboard
 source: [04-VERIFICATION.md]
 started: 2026-12-11T16:24:35Z
-updated: 2026-12-11T16:24:35Z
+updated: 2026-12-20T17:30:00Z
 ---
 
 ## Current Test
 
-number: 1
-name: Real Razorpay test-mode payment on a phone
+number: 2
+name: Invoice PDF visual and print check
 expected: |
-  Card, UPI and a failed card all end in the right state; closing the checkout without paying leaves the order payable
+  Correct GST tax invoice, readable in black and white
 awaiting: user response
 
 ## Tests
 
 ### 1. Real Razorpay test-mode payment on a phone (card, UPI, closing the checkout, failed card)
 expected: Paid orders show Paid with an invoice; a closed checkout or failed card leaves the order payable; no double charge
-result: [pending]
+result: [passed] 2026-12-20 — owner tested on the phone: failed test card shows "The payment did not go through" with Payment failed and Try payment again; success shows Paid with the next invoice; closing the checkout leaves the order payable. Note: the Razorpay webhook never reached the local tunnel; the failure state came from the server's `payment-sync` look at Razorpay (`POST /orders/{id}/payment-sync`). Real webhook delivery still to be confirmed when deployed (Phase 5).
 
 ### 2. Invoice PDF visual and print check (rupee sign, layout, intra-state and inter-state)
 expected: Correct GST tax invoice, readable in black and white
@@ -30,7 +30,7 @@ result: [pending]
 
 ### 4. App Home banners, product of the day and featured products
 expected: Look matches prototype v5; tapping a banner or card opens the right screen
-result: [pending]
+result: [passed] 2026-12-20 — owner confirmed on the phone
 
 ### 5. Owner sanity check of the review-fix money logic (duplicate payment, partial refund)
 expected: A second payment or a partial refund is flagged under Payments to review and never closes the order by itself
@@ -43,9 +43,9 @@ result: [pending]
 ## Summary
 
 total: 6
-passed: 0
+passed: 2
 issues: 0
-pending: 6
+pending: 4
 skipped: 0
 blocked: 0
 
