@@ -24,6 +24,7 @@ function member(overrides: Partial<MemberOut> = {}): MemberOut {
     business_name: "Sita Stores",
     contact_name: "Sita Devi",
     phone: "9840000001",
+    email: null,
     gstin: null,
     address: "12 Market Road",
     state: "Tamil Nadu",

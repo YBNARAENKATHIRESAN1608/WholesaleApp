@@ -30,6 +30,7 @@ from app.services.auth_admin import (
     AuthAdminWeakPassword,
     member_email,
 )
+from app.services.emailcheck import check_email
 from app.services.gst_states import GSTIN_RE, gstin_checksum_ok, state_name
 from app.services.passwords import generate_temporary_password
 from app.services.profiles import Principal
@@ -165,6 +166,7 @@ def create_account(
     try:
         username = normalise_username(data.username)
         phone = normalise_phone(data.phone) if data.phone else None
+        contact_email = check_email(data.email) if getattr(data, "email", None) else None
         gstin = normalise_gstin(data.gstin, data.state_code) if data.gstin else None
     except ValueError as exc:
         raise _invalid(exc) from None
@@ -199,6 +201,7 @@ def create_account(
             business_name=data.business_name,
             contact_name=data.contact_name,
             phone=phone,
+            email=contact_email,
             gstin=gstin,
             address=data.address,
             state_code=data.state_code,
@@ -291,6 +294,7 @@ EDITABLE = (
     "business_name",
     "contact_name",
     "phone",
+    "email",
     "gstin",
     "address",
     "state_code",
@@ -477,6 +481,8 @@ def update_account(db: Session, actor: Principal, member_id: UUID, data: Any) ->
     try:
         if values.get("phone"):
             values["phone"] = normalise_phone(values["phone"])
+        if values.get("email"):
+            values["email"] = check_email(values["email"])
         state_code = values.get("state_code", target.state_code)
         if "state_code" in values:
             values["state"] = state_name(state_code) if state_code else None

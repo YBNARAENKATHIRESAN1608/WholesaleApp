@@ -11,19 +11,22 @@ from __future__ import annotations
 import secrets
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Path, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, Path, Request, Response
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
 from app.core.ratelimit import enforce_payment_page_rate_limit
+from app.models.commerce import Payment
 from app.services import payments
 from app.services.checkout_page import (
     STATE_HTTP_STATUS,
     content_security_policy,
     render_checkout_page,
 )
+from app.services.notifications import build_order_invoice_event, run_safely
 
 router = APIRouter(prefix="/pay", tags=["pay"])
 
@@ -81,6 +84,7 @@ def confirm_payment(
     body: ConfirmIn,
     request: Request,
     response: Response,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> ConfirmOut:
     result = payments.confirm_checkout(
@@ -91,5 +95,17 @@ def confirm_payment(
         razorpay_payment_id=body.razorpay_payment_id,
         razorpay_signature=body.razorpay_signature,
     )
+    if result == "paid":
+        notifier = getattr(request.app.state, "notifier", None)
+        if notifier is not None and notifier.email_configured:
+            order_id = db.scalar(
+                select(Payment.order_id).where(Payment.razorpay_order_id == body.razorpay_order_id)
+            )
+            if order_id is not None:
+                event = build_order_invoice_event(
+                    db, request.app.state.settings, order_id, notifier=notifier
+                )
+                if event is not None:
+                    background_tasks.add_task(run_safely, notifier.order_invoiced, event)
     response.headers["Cache-Control"] = "no-store"
     return ConfirmOut(result=result)

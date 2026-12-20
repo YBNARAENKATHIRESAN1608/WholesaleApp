@@ -245,6 +245,7 @@ def sync_payment(
     order_id: UUID,
     request: Request,
     response: Response,
+    background_tasks: BackgroundTasks,
     principal: Principal = Depends(require_member),
     db: Session = Depends(get_db),
 ) -> PaymentSyncOut:
@@ -256,5 +257,15 @@ def sync_payment(
     result = payments.sync_payment(
         db, request.app.state.razorpay, member_id=principal.user_id, order_id=order_id
     )
+    if result == "paid":
+        notifier = getattr(request.app.state, "notifier", None)
+        if notifier is not None and notifier.email_configured:
+            from app.services.notifications import build_order_invoice_event
+
+            mail_event = build_order_invoice_event(
+                db, request.app.state.settings, order_id, notifier=notifier
+            )
+            if mail_event is not None:
+                background_tasks.add_task(run_safely, notifier.order_invoiced, mail_event)
     response.headers["Cache-Control"] = "no-store"
     return PaymentSyncOut(result=result)

@@ -12,6 +12,7 @@ export interface MemberOut {
   business_name: string | null;
   contact_name: string | null;
   phone: string | null;
+  email: string | null;
   gstin: string | null;
   address: string | null;
   state: string | null;
@@ -77,6 +78,7 @@ export interface MemberFields {
   business_name?: string | null;
   contact_name?: string | null;
   phone?: string | null;
+  email?: string | null;
   gstin?: string | null;
   address?: string | null;
   state_code?: string | null;

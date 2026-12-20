@@ -14,6 +14,7 @@ from app.core.auth import require_admin
 from app.core.db import get_db
 from app.core.pagination import Page, PageParams, member_page_params
 from app.services import accounts
+from app.services.emailcheck import check_email
 from app.services.gst_states import GST_STATES
 from app.services.profiles import Principal
 
@@ -31,6 +32,7 @@ class MemberOut(BaseModel):
     business_name: str | None
     contact_name: str | None
     phone: str | None
+    email: str | None = None
     gstin: str | None
     address: str | None
     state: str | None
@@ -63,12 +65,20 @@ class _AccountFields(BaseModel):
     business_name: str | None = None
     contact_name: str | None = None
     phone: str | None = None
+    email: str | None = None
     address: str | None = None
     state_code: str | None = None
     gstin: str | None = None
 
     @field_validator(
-        "business_name", "contact_name", "phone", "address", "state_code", "gstin", mode="before"
+        "business_name",
+        "contact_name",
+        "phone",
+        "email",
+        "address",
+        "state_code",
+        "gstin",
+        mode="before",
     )
     @classmethod
     def _strip(cls, value: object) -> object:
@@ -93,6 +103,11 @@ class _AccountFields(BaseModel):
     @classmethod
     def _phone_valid(cls, value: str | None) -> str | None:
         return None if value is None else accounts.normalise_phone(value)
+
+    @field_validator("email")
+    @classmethod
+    def _email_valid(cls, value: str | None) -> str | None:
+        return None if value is None else check_email(value)
 
     @field_validator("state_code")
     @classmethod

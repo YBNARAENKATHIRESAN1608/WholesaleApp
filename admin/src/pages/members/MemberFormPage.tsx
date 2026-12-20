@@ -42,6 +42,7 @@ import {
 import { PaymentOptionsCard } from "./PaymentOptionsCard";
 
 const USERNAME_PATTERN = /^[a-z0-9_.-]{3,32}$/;
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const ADDRESS_MAX = 500;
 const ADDRESS_COUNTER_FROM = 400;
 
@@ -51,6 +52,8 @@ const COPY = {
   username: "Use 3 to 32 letters, numbers, dots, dashes or underscores.",
   usernameTaken: "That username is already taken. Choose another.",
   phone: "Enter a 10-digit mobile number.",
+  email: "Enter a valid email address.",
+  emailMax: "Email can have up to 254 characters.",
   addressMax: "Address can have up to 500 characters.",
   businessMax: "Business name can have up to 200 characters.",
   contactMax: "Contact person can have up to 120 characters.",
@@ -73,6 +76,7 @@ function buildSchema({ fixedRole, checkUsername, storedGstin }: SchemaOptions) {
       business_name: z.string().max(200, COPY.businessMax),
       contact_name: z.string().max(120, COPY.contactMax),
       phone: z.string(),
+      email: z.string().max(254, COPY.emailMax),
       gstin: z.string(),
       address: z.string().max(ADDRESS_MAX, COPY.addressMax),
       state_code: z.string(),
@@ -91,6 +95,10 @@ function buildSchema({ fixedRole, checkUsername, storedGstin }: SchemaOptions) {
         if (member) fail("phone", "Enter phone.");
       } else if (normalisePhone(values.phone) === null) {
         fail("phone", COPY.phone);
+      }
+      const email = values.email.trim();
+      if (email !== "" && !EMAIL_PATTERN.test(email)) {
+        fail("email", COPY.email);
       }
       if (member && values.address.trim() === "") fail("address", "Enter address.");
       if (member && values.state_code === "") fail("state_code", "Choose state.");
@@ -111,6 +119,7 @@ const FIELD_NAMES: readonly FieldName[] = [
   "business_name",
   "contact_name",
   "phone",
+  "email",
   "gstin",
   "address",
   "state_code",
@@ -122,6 +131,7 @@ const EMPTY: FormValues = {
   business_name: "",
   contact_name: "",
   phone: "",
+  email: "",
   gstin: "",
   address: "",
   state_code: "",
@@ -134,6 +144,7 @@ function valuesFrom(member: MemberOut): FormValues {
     business_name: member.business_name ?? "",
     contact_name: member.contact_name ?? "",
     phone: member.phone ?? "",
+    email: member.email ?? "",
     gstin: member.gstin ?? "",
     address: member.address ?? "",
     state_code: member.state_code ?? "",
@@ -147,6 +158,7 @@ function fieldsFrom(values: FormValues) {
     business_name: blankToNull(values.business_name),
     contact_name: blankToNull(values.contact_name),
     phone: values.phone.trim() === "" ? null : normalisePhone(values.phone),
+    email: values.email.trim() === "" ? null : values.email.trim().toLowerCase(),
     gstin: values.gstin.trim() === "" ? null : values.gstin.trim().toUpperCase(),
     address: blankToNull(values.address),
     state_code: values.state_code === "" ? null : values.state_code,
@@ -471,6 +483,23 @@ function MemberForm({ member: existing, onReload }: MemberFormProps) {
                   type="tel"
                   autoComplete="off"
                   {...register("phone")}
+                />
+              )}
+            </FormField>
+            <FormField
+              label="Email"
+              hint="Optional. Order thank-you and GST invoice emails are sent here."
+              error={errors.email?.message}
+            >
+              {(control) => (
+                <input
+                  {...control}
+                  className="input"
+                  type="email"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  {...register("email")}
                 />
               )}
             </FormField>

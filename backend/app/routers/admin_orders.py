@@ -216,6 +216,23 @@ def set_order_status(
         )
     except Exception as exc:  # noqa: BLE001 - the status change is already saved
         logger.warning("status push not queued: %s", type(exc).__name__)
+    if order.status == "confirmed" and order.payment_method == "credit":
+        try:
+            notifier = request.app.state.notifier
+            if notifier.email_configured:
+                from app.services.notifications import build_order_invoice_event
+
+                mail_event = build_order_invoice_event(
+                    db,
+                    request.app.state.settings,
+                    order.id,
+                    actor_id=principal.user_id,
+                    notifier=notifier,
+                )
+                if mail_event is not None:
+                    background_tasks.add_task(run_safely, notifier.order_invoiced, mail_event)
+        except Exception as exc:  # noqa: BLE001 - the status change is already saved
+            logger.warning("invoice e-mail not queued: %s", type(exc).__name__)
     return out
 
 
@@ -223,6 +240,8 @@ def set_order_status(
 def mark_order_paid(
     order_id: UUID,
     body: MarkPaymentIn,
+    request: Request,
+    background_tasks: BackgroundTasks,
     principal: Principal = Depends(require_admin),
     db: Session = Depends(get_db),
 ) -> AdminOrderOut:
@@ -234,6 +253,22 @@ def mark_order_paid(
         note=body.note,
         expected_state=body.expected_payment_state,
     )
+    try:
+        notifier = request.app.state.notifier
+        if notifier.email_configured:
+            from app.services.notifications import build_order_invoice_event
+
+            mail_event = build_order_invoice_event(
+                db,
+                request.app.state.settings,
+                order.id,
+                actor_id=principal.user_id,
+                notifier=notifier,
+            )
+            if mail_event is not None:
+                background_tasks.add_task(run_safely, notifier.order_invoiced, mail_event)
+    except Exception as exc:  # noqa: BLE001 - the payment is already saved
+        logger.warning("invoice e-mail not queued: %s", type(exc).__name__)
     return AdminOrderOut(**orders.admin_order_out(db, order))
 
 

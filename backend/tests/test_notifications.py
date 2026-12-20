@@ -777,3 +777,112 @@ def test_a_bad_from_address_is_refused_and_never_echoed(make_settings, value):
 def test_the_smtp_password_is_a_secret_in_the_settings_repr(smtp_settings):
     assert "mailer-secret-value" not in repr(smtp_settings)
     assert smtp_settings.smtp_configured is True
+
+
+def test_order_invoiced_sends_html_text_reply_to_and_pdf_attachment(fake_smtp, smtp_settings):
+    from app.services.notifications import InvoiceEmailLine, OrderInvoiceEvent
+
+    event = OrderInvoiceEvent(
+        to_email="buyer@example.test",
+        customer_name="<b>Ramesh</b>\nStore",
+        order_no="ORD/26-27/00010",
+        invoice_no="INV/26-27/0005",
+        issued_date="20 Dec 2026",
+        payment_label="Paid online (Razorpay)",
+        tax_type="cgst_sgst",
+        lines=(
+            InvoiceEmailLine(
+                description="Masala Tea 1kg",
+                quantity=2,
+                rate="500.00",
+                gst_rate="5",
+                amount="1050.00",
+            ),
+        ),
+        taxable_total="1000.00",
+        cgst_total="25.00",
+        sgst_total="25.00",
+        igst_total="0.00",
+        grand_total="1050.00",
+        delivery_address="12 Main Road, Chennai 600001",
+        shop_name="Sri Traders",
+        shop_gstin="33ABCDE1234F1Z5",
+        shop_address="45 Market Street, Chennai",
+        shop_email="shop@example.test",
+        pdf_bytes=b"%PDF-1.4 fake-pdf-bytes",
+        pdf_filename="INV/26-27/0005.pdf",
+    )
+
+    Notifier(SmtpEmailSender(smtp_settings)).order_invoiced(event)
+
+    (connection,) = fake_smtp.instances
+    (message,) = connection.messages
+    assert message["To"] == "buyer@example.test"
+    assert message["Reply-To"] == "shop@example.test"
+    assert message["Subject"] == "Thank you for your order ORD/26-27/00010 - Invoice INV/26-27/0005"
+
+    plain_part = message.get_body(preferencelist=("plain",))
+    html_part = message.get_body(preferencelist=("html",))
+    assert plain_part is not None and html_part is not None
+    plain_text = plain_part.get_content()
+    html_text = html_part.get_content()
+    assert "Thank you for ordering from Sri Traders!" in plain_text
+    assert "Masala Tea 1kg x 2" in plain_text
+    assert "CGST: ₹25.00" in plain_text and "SGST: ₹25.00" in plain_text
+    assert "Grand total: ₹1050.00" in plain_text
+    assert "12 Main Road, Chennai 600001" in plain_text
+    assert "<b>Ramesh</b>" not in html_text
+    assert "&lt;b&gt;Ramesh&lt;/b&gt;" in html_text
+    assert "Sri Traders" in html_text
+    assert "INV-26-27-0005.pdf" in html_text
+
+    attachments = list(message.iter_attachments())
+    assert len(attachments) == 1
+    assert attachments[0].get_filename() == "INV-26-27-0005.pdf"
+    assert attachments[0].get_content_type() == "application/pdf"
+    assert attachments[0].get_payload(decode=True) == b"%PDF-1.4 fake-pdf-bytes"
+
+
+def test_order_invoiced_without_pdf_still_sends_thank_you(fake_smtp, smtp_settings):
+    from app.services.notifications import InvoiceEmailLine, OrderInvoiceEvent
+
+    event = OrderInvoiceEvent(
+        to_email="buyer@example.test",
+        customer_name="Ramesh Store",
+        order_no="ORD/26-27/00011",
+        invoice_no="INV/26-27/0006",
+        issued_date="20 Dec 2026",
+        payment_label="On credit, to be settled with the shop",
+        tax_type="igst",
+        lines=(
+            InvoiceEmailLine(
+                description="Sugar 5kg",
+                quantity=1,
+                rate="200.00",
+                gst_rate="5",
+                amount="210.00",
+            ),
+        ),
+        taxable_total="200.00",
+        cgst_total="0.00",
+        sgst_total="0.00",
+        igst_total="10.00",
+        grand_total="210.00",
+        delivery_address=None,
+        shop_name="Sri Traders",
+        shop_gstin=None,
+        shop_address=None,
+        shop_email=None,
+        pdf_bytes=None,
+        pdf_filename=None,
+    )
+
+    Notifier(SmtpEmailSender(smtp_settings)).order_invoiced(event)
+
+    (connection,) = fake_smtp.instances
+    (message,) = connection.messages
+    assert message["Reply-To"] is None
+    assert list(message.iter_attachments()) == []
+    plain_text = message.get_body(preferencelist=("plain",)).get_content()
+    assert "IGST: ₹10.00" in plain_text
+    assert "once our business details are completed" in plain_text

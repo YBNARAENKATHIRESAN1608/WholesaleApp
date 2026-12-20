@@ -21,6 +21,7 @@ function member(overrides: Partial<MemberOut> = {}): MemberOut {
     business_name: "Ramesh Traders",
     contact_name: "Ramesh Kumar",
     phone: "9876543210",
+    email: null,
     gstin: null,
     address: null,
     state: null,

@@ -9,12 +9,15 @@ from __future__ import annotations
 import json
 import logging
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, BackgroundTasks, Depends, Request
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.db import get_db
 from app.core.errors import ApiError
+from app.models.commerce import Payment
 from app.services import payments, razorpay
+from app.services.notifications import build_order_invoice_event, run_safely
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +61,10 @@ async def verified_razorpay_body(request: Request) -> bytes:
 
 @router.post("/razorpay")
 def razorpay_webhook(
-    body: bytes = Depends(verified_razorpay_body), db: Session = Depends(get_db)
+    request: Request,
+    background_tasks: BackgroundTasks,
+    body: bytes = Depends(verified_razorpay_body),
+    db: Session = Depends(get_db),
 ) -> dict[str, str]:
     """Every verified delivery is answered 200 whatever the outcome, so Razorpay stops retrying;
     only a delivery that could not be stored (no database, busy) is a 5xx, so it retries."""
@@ -68,6 +74,34 @@ def razorpay_webhook(
         event = None
     name = event.get("event") if isinstance(event, dict) else None
     outcome = payments.apply_webhook_event(db, event) if isinstance(event, dict) else "ignored"
+    if outcome == "paid" and isinstance(event, dict):
+        notifier = getattr(request.app.state, "notifier", None)
+        if notifier is not None and notifier.email_configured:
+            payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
+            payment_entity = (
+                (payload.get("payment") or {}).get("entity")
+                if isinstance(payload.get("payment"), dict)
+                else {}
+            )
+            order_entity = (
+                (payload.get("order") or {}).get("entity")
+                if isinstance(payload.get("order"), dict)
+                else {}
+            )
+            rzp_order_id = (
+                (order_entity.get("id") if isinstance(order_entity, dict) else None)
+                or (payment_entity.get("order_id") if isinstance(payment_entity, dict) else None)
+            )
+            if isinstance(rzp_order_id, str) and rzp_order_id:
+                order_id = db.scalar(
+                    select(Payment.order_id).where(Payment.razorpay_order_id == rzp_order_id)
+                )
+                if order_id is not None:
+                    mail_event = build_order_invoice_event(
+                        db, request.app.state.settings, order_id, notifier=notifier
+                    )
+                    if mail_event is not None:
+                        background_tasks.add_task(run_safely, notifier.order_invoiced, mail_event)
     logger.info(
         "Razorpay webhook: event=%s outcome=%s", name if isinstance(name, str) else "?", outcome
     )
