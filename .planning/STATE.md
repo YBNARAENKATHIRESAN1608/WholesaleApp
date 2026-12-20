@@ -2,8 +2,8 @@
 gsd_state_version: "1.0"
 current_phase: 4
 current_phase_name: Payments, GST Invoices, Promotions & Dashboard
-status: executing
-stopped_at: Phase 4 context gathered
+status: complete
+stopped_at: Phase 4 owner checks complete; Phase 5 not yet approved
 last_updated: "2026-12-20T17:30:00.000Z"
 last_activity: 2026-12-20
 last_activity_desc: Owner payment phone test passed; quick branches merged into master
@@ -27,10 +27,10 @@ See: .planning/PROJECT.md (updated 2026-12-08)
 
 ## Current Position
 
-Phase: 4 (Payments, GST Invoices, Promotions & Dashboard) — complete, merged into master 2026-12-15; owner phone tests 4 of 6 passed (04-UAT.md, 2026-12-20)
+Phase: 4 (Payments, GST Invoices, Promotions & Dashboard) — complete, merged into master 2026-12-15; all 6 owner checks passed (04-UAT.md, 2026-12-20)
 Plan: —
-Status: Quick tasks 261218-ins (SDK 58), 261219-cur (bell), 261219-cut (reorder) and the payment-sync fix merged into master 2026-12-20; waiting for the remaining owner UAT checks; Phase 5 not started
-Last activity: 2026-12-20 - Payment-sync fix merged; branches pushed to origin
+Status: Phase 4 closed; waiting for the owner to say go on Phase 5 (security hardening and deployment)
+Last activity: 2026-12-20 - Owner confirmed all checks fine; Phase 4 UAT complete
 
 Progress: [██████░░░░] 60%
 

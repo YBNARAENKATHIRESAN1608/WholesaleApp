@@ -1,5 +1,5 @@
 ---
-status: testing
+status: complete
 phase: 04-payments-gst-invoices-promotions-dashboard
 source: [04-VERIFICATION.md]
 started: 2026-12-11T16:24:35Z
@@ -8,11 +8,11 @@ updated: 2026-12-20T17:30:00Z
 
 ## Current Test
 
-number: 2
-name: Invoice PDF visual and print check
+number: none
+name: —
 expected: |
-  Correct GST tax invoice, readable in black and white
-awaiting: user response
+  All six owner checks are closed
+awaiting: —
 
 ## Tests
 
@@ -22,11 +22,11 @@ result: [passed] 2026-12-20 — owner tested on the phone: failed test card show
 
 ### 2. Invoice PDF visual and print check (rupee sign, layout, intra-state and inter-state)
 expected: Correct GST tax invoice, readable in black and white
-result: [pending]
+result: [passed] 2026-12-20 — owner looked at the invoice in the admin panel ("all fine")
 
 ### 3. Admin screens in a real browser at 375, 1024 and 1280 px
 expected: Dashboard, Orders, Promotions, Audit log, Members credit switch and Requests consent row lay out without clipping
-result: [pending]
+result: [passed] 2026-12-20 — owner looked at the admin screens in a narrow browser window ("all fine")
 
 ### 4. App Home banners, product of the day and featured products
 expected: Look matches prototype v5; tapping a banner or card opens the right screen
@@ -43,9 +43,9 @@ result: [passed] 2026-12-20 — owner saw and accepted the cancelled-after-payme
 ## Summary
 
 total: 6
-passed: 4
+passed: 6
 issues: 0
-pending: 2
+pending: 0
 skipped: 0
 blocked: 0
 

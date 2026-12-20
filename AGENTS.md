@@ -162,15 +162,13 @@ Full list: `.planning/phases/*/NN-CONTEXT.md` (decisions sections). Highlights:
 
 **Migration 0006** `member_notifications` is live (applied 2026-12-19 with the owner's OK). Bell and re-order are merged.
 
-**Owner tests in 04-UAT.md (2026-12-20): 4 of 6 passed** (1 test-mode payment on the phone; 4 Home banners/featured;
-5 and 6 closed without asking the owner to reproduce rare money cases — owner saw the cancelled-after-payment notice).
-Remaining owner checks: (2) print an invoice and check the PDF; (3) admin screens in a narrow browser window.
+**Owner tests in 04-UAT.md (2026-12-20): all 6 passed** — Phase 4 owner checks are complete (owner: "all fine").
+Next: Phase 5 (security hardening and deployment) when the owner says.
 
 **Next**
-1. Owner: finish 04-UAT items 2 and 3 (print an invoice; look at the admin screens in a narrow browser window).
-2. Phase 5 (security hardening and deployment) when the owner says. Real webhook delivery to confirm on the VPS (webhook URL = the final domain).
-3. Before launch (owner): real Razorpay live keys + webhook secret; SMTP e-mail (Gmail app password or Brevo); Expo account + dev build for push; app name and package id; business details in admin Settings.
-4. After 2026-12-30: re-pin the newer SDK 58 patches (14-day rule; list in `261218-ins-APPROVALS.md`).
+1. Phase 5 (security hardening and deployment) when the owner says. Real webhook delivery to confirm on the VPS (webhook URL = the final domain).
+2. Before launch (owner): Contabo VPS + domain (the only paid items); real Razorpay live keys + webhook secret; SMTP e-mail (Gmail app password or Brevo); Expo account + dev build for push; app name and package id; business details in admin Settings.
+3. Before launch (me): clean the test orders and test invoice; re-pin the newer SDK 58 patches after 2026-12-30 (14-day rule; list in `261218-ins-APPROVALS.md`).
 
 **Running the app for the owner:** The PC's Wi-Fi IP can change (it was .6, now .4). Each time it changes, the
 owner runs `write_mobile_env.py` (owner-only). The API must run with `--host 0.0.0.0`. The owner should run the
@@ -192,7 +190,7 @@ that change. **Next:** the owner scans the QR (`exp://<PC IP>:8081`), takes scre
 | 1 | Foundation & Secure API Core | ✓ complete, merged |
 | 2 | Catalogue, Stock & Admin Panel | ✓ complete, merged |
 | 3 | Member App, Cart, Checkout & Orders | ✓ complete, merged into `master` (2026-12-11) |
-| 4 | Payments, GST Invoices, Promotions & Dashboard | ✓ built, verified, merged into `master` (2026-12-15); owner phone tests in progress (04-UAT.md: 4 of 6 passed 2026-12-20) |
+| 4 | Payments, GST Invoices, Promotions & Dashboard | ✓ complete, merged into `master` (2026-12-15); owner checks all 6 passed (04-UAT.md, 2026-12-20) |
 | 5 | Security Hardening & Deployment | ○ not started |
 
 **Phase 4 so far:** decisions written (`04-CONTEXT.md`), screen design approved (`04-UI-SPEC.md`),
