@@ -128,8 +128,9 @@ Full list: `.planning/phases/*/NN-CONTEXT.md` (decisions sections). Highlights:
 
 **Where things stand:** Phases 1–4 are built, tested, merged into `master` and pushed to `origin`.
 Phase 5 (Security Hardening & Deployment) has **not started** — it waits for the owner's
-"start Phase 5". The working tree is clean (`git status`; `git log -4` for the tip; last docs commit
-`377b18d`, code tip `b56d7f1`). All **6 of 6** owner checks in `04-UAT.md` passed on 2026-12-20.
+"start Phase 5". The working tree is clean (`git status`; `git log -5` for the tip; code tip is
+`b56d7f1`, this handover is the last docs commit). All **6 of 6** owner checks in `04-UAT.md` passed
+on 2026-12-20.
 
 | Phase | Name | State |
 |---|---|---|
