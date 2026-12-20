@@ -999,10 +999,28 @@ describe("Order detail payment states (UI-SPEC A5)", () => {
     expect(screen.getByRole("button", { name: "Pay ₹4,914.00 now" })).toBeTruthy();
   });
 
-  it("online, pending, but the server says it can no longer be paid: no Pay now and no warning", async () => {
+  it("online, pending, past the deadline: no Pay now and a time-ran-out warning", async () => {
     await openDetail({ can_pay: false });
     expect(screen.queryByRole("button", { name: /^Pay / })).toBeNull();
     expect(screen.queryByText(/^Pay before/)).toBeNull();
+    expect(
+      screen.getByText("The payment time ran out. This order is being cancelled and the items go back on the shelf."),
+    ).toBeTruthy();
+  });
+
+  it("online, confirmed while still unpaid: no Pay now and a message that online payment is closed", async () => {
+    await openDetail({
+      can_pay: false,
+      status: "confirmed",
+      confirmed_at: "2026-12-09T11:00:00+00:00",
+      can_cancel: false,
+    });
+    expect(screen.queryByRole("button", { name: /^Pay / })).toBeNull();
+    expect(
+      screen.getByText(
+        "Online payment is closed because the shop has confirmed this order. Pay the shop directly; the shop will mark it paid.",
+      ),
+    ).toBeTruthy();
   });
 
   it("online, paid: no callout, Reorder items and Download invoice, with the paid time", async () => {

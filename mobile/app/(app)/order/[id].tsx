@@ -149,6 +149,24 @@ function paymentNotice(order: OrderOut): { tone: CalloutTone; text: string } | n
   if (order.payment_state === "credit_unpaid") {
     return { tone: "info", text: "You will pay the shop later, as agreed. The shop will tell you how." };
   }
+  if (
+    order.payment_method === "online" &&
+    !order.can_pay &&
+    (order.payment_state === "pending" || order.payment_state === "failed")
+  ) {
+    // Not payable while still Placed means the time ran out and the sweep is about to cancel it;
+    // otherwise the shop has already confirmed the order, which closes online payment.
+    if (order.status === "placed") {
+      return {
+        tone: "warning",
+        text: "The payment time ran out. This order is being cancelled and the items go back on the shelf.",
+      };
+    }
+    return {
+      tone: "info",
+      text: "Online payment is closed because the shop has confirmed this order. Pay the shop directly; the shop will mark it paid.",
+    };
+  }
   return null;
 }
 
