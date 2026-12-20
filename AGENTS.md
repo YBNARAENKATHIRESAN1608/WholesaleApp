@@ -117,9 +117,10 @@ Full list: `.planning/phases/*/NN-CONTEXT.md` (decisions sections). Highlights:
 
 ### Work log: done / in progress / next (keep this list current while working)
 
-**Branches waiting for merge into `master`, in order. Merge only after the owner's phone test:**
+**Merged into `master` on 2026-12-20 after the owner's phone tests, pushed to `origin`:**
 1. `gsd/quick-261218-expo-sdk-58`: SDK 58 upgrade (261218-ins) + status-bar header fix (658a46c).
-2. `gsd/quick-261219-bell-reorder`: branched from (1); holds the bell and re-order work below.
+2. `gsd/quick-261219-bell-reorder`: branched from (1); holds the bell, re-order, payment-message fix and Razorpay pull sync (tip b56d7f1).
+`master` is at b56d7f1 and the tree is clean.
 
 **Done**
 - 2026-12-18: App upgraded to Expo SDK 58 (details below). The owner ran the app on their Android phone via Expo Go and signed in as `ramesh`.
@@ -157,25 +158,19 @@ Full list: `.planning/phases/*/NN-CONTEXT.md` (decisions sections). Highlights:
   - **Fix — pull sync from Razorpay (works without the webhook):** new `RazorpayGateway.order_payments` (`GET /v1/orders/{id}/payments`), `payments.sync_payment` (asks Razorpay for the order's attempts, applies `mark_paid`/`mark_failed` with source `sync`; amount and currency must match; own order only, 404 otherwise; Razorpay call runs with no DB lock), new member route `POST /orders/{id}/payment-sync`. The Payment screen calls it before each order read while checking and stops at once when the sync records the failure ("The payment did not go through" + "Try payment again").
   - In Expo Go the page's "Return to the app" link does not hand back to the app; closing the tab manually works and the app now syncs on return.
   - Checks: ruff clean; backend 201 passed (test_payments, test_pay_page, test_deny_by_default, test_payment_status, test_orders) + 85 passed (test_hardening, test_audit_log); mobile 412 tests, typecheck and lint pass.
-  - A free Cloudflare quick tunnel was used for the webhook (`tools\cloudflared.exe`, owner-run; `tools/` is not yet gitignored). The webhook itself stays useful in production; it is no longer needed for the phone test.
+  - A free Cloudflare quick tunnel was used for the webhook (`tools\cloudflared.exe`, owner-run; `.qoder/` and `tools/` are now in `.gitignore`). The webhook itself stays useful in production; it is no longer needed for the phone test.
 
-**In progress (2026-12-19)**
-- Quick task `261219-cur`: **notification bell**, built; see Done.
-  - Bell with an unread badge on the Home header; Notifications screen; tapping a notification opens the order.
-  - Backend: migration **0006** `member_notifications` (test schema only); `GET /me/notifications`, `POST /me/notifications/read`.
-  - Rows are written on order status and payment events.
-  - **Migration 0006 is NOT applied live.** Applying it to live Supabase needs the owner's OK, with `check_supabase.py` run before and after.
-- Quick task `261219-cut`: **Re-order**.
-  - `POST /orders/{id}/reorder` copies a past order into the cart at today's prices, with stock clamping, and returns the skipped items.
-  - The button is on the order details screen (and in the Orders list if it fits). Afterwards the app opens the Cart with a toast.
-- Plans: `.planning/quick/261219-cur-*/` and `.planning/quick/261219-cut-*/`.
+**Migration 0006** `member_notifications` is live (applied 2026-12-19 with the owner's OK). Bell and re-order are merged.
+
+**Owner tests in 04-UAT.md (2026-12-20): 2 of 6 passed** (1 test-mode payment on the phone; 4 Home banners/featured).
+Remaining owner checks: (2) print an invoice and check the PDF; (3) admin screens at 375/1024/1280 px;
+(5) duplicate-payment and partial-refund flag sanity check; (6) approve the duplicate/late-payment wording.
 
 **Next**
-1. Owner restarts the API window (new sync route) and reloads the app in Expo Go, then retests a failed test-mode payment: close the checkout tab by hand; the order should turn "Payment failed" within seconds, then "Try payment again" → successful → Paid + invoice.
-2. Owner phone test of the remaining screens and 04-UAT checks (bell, re-order, admin panel widths, duplicate/late payment wording).
-3. Commit the uncommitted payment-message fix and the sync backstop; add `.qoder/` and `tools/` to `.gitignore`; revert `mobile/tsconfig.json`; update 04-UAT.md; merge both branches into `master` (owner's OK).
-4. Phase 5 (security hardening and deployment) when the owner says; real webhook delivery to be confirmed at deploy time.
-5. After 2026-12-30: re-pin the newer SDK 58 patches (14-day rule; list in `261218-ins-APPROVALS.md`).
+1. Owner: finish 04-UAT items 2, 3, 5 and 6 (print an invoice, admin screen widths, wording OK).
+2. Phase 5 (security hardening and deployment) when the owner says. Real webhook delivery to confirm on the VPS (webhook URL = the final domain).
+3. Before launch (owner): real Razorpay live keys + webhook secret; SMTP e-mail (Gmail app password or Brevo); Expo account + dev build for push; app name and package id; business details in admin Settings.
+4. After 2026-12-30: re-pin the newer SDK 58 patches (14-day rule; list in `261218-ins-APPROVALS.md`).
 
 **Running the app for the owner:** The PC's Wi-Fi IP can change (it was .6, now .4). Each time it changes, the
 owner runs `write_mobile_env.py` (owner-only). The API must run with `--host 0.0.0.0`. The owner should run the
@@ -183,7 +178,7 @@ servers in their own PowerShell windows, because Claude Code background servers 
 
 **Session 2026-12-18:** The owner's phone has Play Store Expo Go for SDK 58, and Expo Go for SDK 57 would not
 install. With the owner's approval, the app was upgraded to **Expo SDK 58** (quick task `261218-ins`, branch
-`gsd/quick-261218-expo-sdk-58`, **not merged yet**; merge after the owner's phone test). Versions: expo 58.1.1,
+`gsd/quick-261218-expo-sdk-58`, merged into `master` 2026-12-20). Versions: expo 58.1.1,
 react-native 0.88.1, Jest 30, RNTL 14. All 7 mobile checks pass, with 384 tests and no high or critical audit
 findings. Details and pins are in `.planning/quick/261218-ins-*/` (SUMMARY, APPROVALS). The newer SDK 58 patches
 become allowed under the 14-day rule from 2026-12-21 to 2026-12-30; re-pin after that. Expo's yellow
@@ -197,7 +192,7 @@ that change. **Next:** the owner scans the QR (`exp://<PC IP>:8081`), takes scre
 | 1 | Foundation & Secure API Core | ✓ complete, merged |
 | 2 | Catalogue, Stock & Admin Panel | ✓ complete, merged |
 | 3 | Member App, Cart, Checkout & Orders | ✓ complete, merged into `master` (2026-12-11) |
-| 4 | Payments, GST Invoices, Promotions & Dashboard | ✓ built, verified, merged into `master` by the owner (2026-12-15); owner phone tests (04-UAT.md) still pending |
+| 4 | Payments, GST Invoices, Promotions & Dashboard | ✓ built, verified, merged into `master` (2026-12-15); owner phone tests in progress (04-UAT.md: 2 of 6 passed 2026-12-20) |
 | 5 | Security Hardening & Deployment | ○ not started |
 
 **Phase 4 so far:** decisions written (`04-CONTEXT.md`), screen design approved (`04-UI-SPEC.md`),

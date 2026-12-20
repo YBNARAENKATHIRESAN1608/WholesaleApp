@@ -4,9 +4,9 @@ current_phase: 4
 current_phase_name: Payments, GST Invoices, Promotions & Dashboard
 status: executing
 stopped_at: Phase 4 context gathered
-last_updated: "2026-12-19T04:40:13.443Z"
-last_activity: 2026-12-18
-last_activity_desc: Phase 3 complete, transitioned to Phase 4
+last_updated: "2026-12-20T17:30:00.000Z"
+last_activity: 2026-12-20
+last_activity_desc: Owner payment phone test passed; quick branches merged into master
 state_head: cb2bfd264a08e4761d8a0fc67b90c79dcbdf4545
 progress:
   total_phases: 5
@@ -27,10 +27,10 @@ See: .planning/PROJECT.md (updated 2026-12-08)
 
 ## Current Position
 
-Phase: 4 (Payments, GST Invoices, Promotions & Dashboard) — complete, merged into master 2026-12-15 (owner phone tests 04-UAT.md pending)
+Phase: 4 (Payments, GST Invoices, Promotions & Dashboard) — complete, merged into master 2026-12-15; owner phone tests 2 of 6 passed (04-UAT.md, 2026-12-20)
 Plan: —
-Status: Waiting for owner phone tests; Phase 5 not started
-Last activity: 2026-12-19 - Completed quick tasks 261219-cur (bell) and 261219-cut (reorder)
+Status: Quick tasks 261218-ins (SDK 58), 261219-cur (bell), 261219-cut (reorder) and the payment-sync fix merged into master 2026-12-20; waiting for the remaining owner UAT checks; Phase 5 not started
+Last activity: 2026-12-20 - Payment-sync fix merged; branches pushed to origin
 
 Progress: [██████░░░░] 60%
 
@@ -186,7 +186,7 @@ None yet.
 | # | Description | Date | Commit | Directory |
 |---|-------------|------|--------|-----------|
 | 261218-ins | Upgrade mobile app from Expo SDK 57 to SDK 58 (owner approved; Play Store Expo Go) | 2026-12-18 | 2b46a52 | [261218-ins-upgrade-mobile-app-from-expo-sdk-57-to-s](./quick/261218-ins-upgrade-mobile-app-from-expo-sdk-57-to-s/) |
-| 261219-cur | Member notification bell with in-app inbox (owner requested; migration 0006 not live yet) | 2026-12-19 | cb2bfd2 | [261219-cur-member-notification-bell-with-in-app-inb](./quick/261219-cur-member-notification-bell-with-in-app-inb/) |
+| 261219-cur | Member notification bell with in-app inbox (owner requested; migration 0006 live 2026-12-19) | 2026-12-19 | cb2bfd2 | [261219-cur-member-notification-bell-with-in-app-inb](./quick/261219-cur-member-notification-bell-with-in-app-inb/) |
 | 261219-cut | Reorder on My orders rows; short-stock lines added as reduced (owner requested) | 2026-12-19 | 6a41166 | [261219-cut-re-order-button-copies-a-past-order-into](./quick/261219-cut-re-order-button-copies-a-past-order-into/) |
 
 ## Deferred Items
