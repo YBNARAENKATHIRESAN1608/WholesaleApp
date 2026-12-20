@@ -12,7 +12,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   PAYMENT_POLL_MAX,
   PAYMENT_POLL_MS,
+  isOrderId,
   ordersListKey,
+  syncPayment,
   useOrder,
   usePaymentSession,
   useReorder,
@@ -135,6 +137,16 @@ export default function PaymentScreen() {
       if (inFlightRef.current || phaseRef.current !== "checking") return;
       inFlightRef.current = true;
       let fresh: OrderOut | undefined;
+      // First ask the server to look at Razorpay directly (a backstop for a webhook that is late
+      // or missing); best effort, the order read below still answers with what the server knows.
+      let synced: string | null = null;
+      try {
+        if (isOrderId(orderId)) {
+          synced = (await syncPayment(orderId)).result;
+        }
+      } catch {
+        synced = null;
+      }
       try {
         const answer = await refetch();
         fresh = answer.isError ? undefined : answer.data;
@@ -156,7 +168,8 @@ export default function PaymentScreen() {
         if (!failed) toast.show(NOT_COMPLETED, { tone: "info" });
         return;
       }
-      if (failed && hintRef.current === "failed") {
+      // The page said failed, or Razorpay just told the server this attempt failed: no more waiting.
+      if (failed && (hintRef.current === "failed" || synced === "failed")) {
         moveTo("ready");
         return;
       }
@@ -164,7 +177,7 @@ export default function PaymentScreen() {
         moveTo(failed ? "ready" : "unconfirmed");
       }
     },
-    [refetch, moveTo, toast],
+    [orderId, refetch, moveTo, toast],
   );
 
   // While checking: one read straight away, then every 3 s (poll mode). Paused while offline; the

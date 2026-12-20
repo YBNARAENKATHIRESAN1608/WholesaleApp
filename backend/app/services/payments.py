@@ -406,7 +406,7 @@ def mark_paid(
     razorpay_payment_id: str,
     amount_paise: int | None,
     currency: str | None,
-    source: Literal["checkout", "webhook"],
+    source: Literal["checkout", "webhook", "sync"],
     now: datetime | None = None,
 ) -> MarkPaidResult:
     """Record a verified payment. Safe to call any number of times for the same payment.
@@ -895,6 +895,97 @@ def _mark_failed(
     )
     db.commit()
     return "failed"
+
+
+# ---- asking Razorpay directly (a backstop for a webhook that never arrived) ----------------------
+
+SyncResult = Literal[
+    "paid",
+    "already_paid",
+    "late",
+    "duplicate",
+    "ignored",
+    "failed",
+    "already_failed",
+    "none",
+    "unavailable",
+]
+
+
+def sync_payment(
+    db: Session, gateway: RazorpayGateway | None, *, member_id: UUID, order_id: UUID
+) -> SyncResult:
+    """Ask Razorpay what happened to the member's own online order (PAY-02).
+
+    A backstop for a webhook that is late or missing: the app calls this while it checks a
+    payment. The answer comes from Razorpay's own payment list for the order, never from the
+    phone, and is applied through the same ``mark_paid`` / ``mark_failed`` as the webhook. Only
+    a ``captured`` payment with its amount and currency pays the order; each new ``failed``
+    attempt is counted once. Another member's order is a plain 404.
+    """
+    order = db.execute(
+        select(Order).where(Order.id == order_id, Order.member_id == member_id)
+    ).scalar_one_or_none()
+    if order is None:
+        raise ApiError(404, "Not found", "not_found")
+    if order.payment_method != "online" or gateway is None:
+        return "none"
+    payment = db.execute(
+        select(Payment)
+        .where(
+            Payment.order_id == order.id,
+            Payment.provider == "razorpay",
+            Payment.razorpay_order_id.is_not(None),
+        )
+        .order_by(Payment.created_at.desc(), Payment.id)
+        .limit(1)
+    ).scalar_one_or_none()
+    raw_order_id = payment.razorpay_order_id if payment is not None else None
+    razorpay_order_id = raw_order_id if isinstance(raw_order_id, str) and raw_order_id else None
+    settled = payment is not None and payment.status in ("paid", "refunded")
+    # The Razorpay call runs with no lock and no transaction open (BE-WR-05).
+    db.commit()
+    if razorpay_order_id is None:
+        return "none"
+    if settled:
+        return "already_paid"
+    try:
+        attempts = gateway.order_payments(razorpay_order_id)
+    except RazorpayError:
+        return "unavailable"
+    captured = next((item for item in attempts if item.get("status") == "captured"), None)
+    if captured is not None:
+        payment_id = _text(captured.get("id"))
+        amount = _amount(captured.get("amount"))
+        currency = _text(captured.get("currency"))
+        if payment_id is None or amount is None or currency is None:
+            return "ignored"
+        return mark_paid(
+            db,
+            razorpay_order_id=razorpay_order_id,
+            razorpay_payment_id=payment_id,
+            amount_paise=amount,
+            currency=currency,
+            source="sync",
+        )
+    result: SyncResult = "none"
+    for attempt in attempts:
+        if attempt.get("status") != "failed":
+            continue
+        payment_id = _text(attempt.get("id"))
+        if payment_id is None:
+            continue
+        outcome = mark_failed(
+            db,
+            razorpay_order_id=razorpay_order_id,
+            razorpay_payment_id=payment_id,
+            reason=_text(attempt.get("error_description")),
+        )
+        if outcome == "failed":
+            result = "failed"
+        elif outcome == "already_failed" and result == "none":
+            result = "already_failed"
+    return result
 
 
 # ---- the checkout page --------------------------------------------------------------------------

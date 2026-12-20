@@ -148,12 +148,19 @@ class RecordingNotifier:
 
 class FakeRazorpay:
     """Stands in for the Razorpay gateway: records every order it is asked to create and never
-    touches the network. ``fail=True`` makes ``create_order`` raise ``RazorpayError``."""
+    touches the network. ``fail=True`` makes ``create_order`` raise ``RazorpayError``;
+    ``fail_reads=True`` makes ``order_payments`` raise it. ``attempts`` is what
+    ``order_payments`` answers with."""
 
-    def __init__(self, key_id: str = "rzp_test_fake", fail: bool = False) -> None:
+    def __init__(
+        self, key_id: str = "rzp_test_fake", fail: bool = False, fail_reads: bool = False
+    ) -> None:
         self.key_id = key_id
         self.fail = fail
+        self.fail_reads = fail_reads
         self.orders_created: list[dict[str, Any]] = []
+        self.attempts: list[dict[str, Any]] = []
+        self.payments_asked: list[str] = []
 
     def create_order(
         self, *, amount_paise: int, currency: str, receipt: str, notes: dict[str, str]
@@ -174,6 +181,12 @@ class FakeRazorpay:
             "receipt": receipt,
             "status": "created",
         }
+
+    def order_payments(self, razorpay_order_id: str) -> list[dict[str, Any]]:
+        self.payments_asked.append(razorpay_order_id)
+        if self.fail_reads:
+            raise RazorpayError("GET /v1/orders/{order_id}/payments failed with HTTP 500")
+        return [dict(attempt) for attempt in self.attempts]
 
 
 __all__ = [

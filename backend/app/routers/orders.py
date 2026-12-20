@@ -109,6 +109,10 @@ class PaymentSessionOut(BaseModel):
     expires_at: datetime
 
 
+class PaymentSyncOut(BaseModel):
+    result: str
+
+
 class OrderSummaryOut(BaseModel):
     id: UUID
     order_no: str
@@ -234,3 +238,23 @@ def create_payment_session(
     )
     response.headers["Cache-Control"] = "no-store"
     return PaymentSessionOut(path=f"/pay/{token}", expires_at=expires_at)
+
+
+@router.post("/{order_id}/payment-sync", response_model=PaymentSyncOut)
+def sync_payment(
+    order_id: UUID,
+    request: Request,
+    response: Response,
+    principal: Principal = Depends(require_member),
+    db: Session = Depends(get_db),
+) -> PaymentSyncOut:
+    """Ask Razorpay directly what happened to the caller's own online order (PAY-02).
+
+    The app calls this while it checks a payment, so a webhook that is late or missing cannot
+    leave the Payment screen waiting. It writes nothing unless Razorpay's own answer says so.
+    """
+    result = payments.sync_payment(
+        db, request.app.state.razorpay, member_id=principal.user_id, order_id=order_id
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return PaymentSyncOut(result=result)

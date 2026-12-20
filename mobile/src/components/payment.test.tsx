@@ -125,6 +125,10 @@ interface World {
   sessionError: unknown;
   /** The payment-session POST waits for this. */
   sessionGate: Promise<void> | null;
+  /** What POST /orders/{id}/payment-sync answers with (the server's look at Razorpay). */
+  syncResult: string;
+  /** When set, POST payment-sync throws this. */
+  syncError: unknown;
 }
 
 let world: World;
@@ -137,6 +141,8 @@ function resetWorld() {
     readGate: null,
     sessionError: null,
     sessionGate: null,
+    syncResult: "none",
+    syncError: null,
   };
 }
 
@@ -150,6 +156,10 @@ mockApiJson.mockImplementation(async (path: string, init?: RequestInit) => {
     const next = world.script(n);
     if (next instanceof Error) throw next;
     return next;
+  }
+  if (path === `/orders/${ID}/payment-sync` && method === "POST") {
+    if (world.syncError) throw world.syncError;
+    return { result: world.syncResult };
   }
   if (path === `/orders/${ID}/payment-session` && method === "POST") {
     if (world.sessionGate) await world.sessionGate;
@@ -448,6 +458,29 @@ describe("Failed", () => {
     await tapPay();
     expect(await screen.findByText("The payment did not go through")).toBeTruthy();
     expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+
+  it("a failure Razorpay reports through payment-sync stops the wait at once, even when the browser gave no verdict", async () => {
+    world.script = (n) => (n === 1 ? PENDING : FAILED);
+    world.syncResult = "failed";
+    mockOpenAuth.mockResolvedValue({ type: "cancel" });
+    await openReady();
+    await tapPay();
+    expect(await screen.findByText("The payment did not go through")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try payment again" })).toBeTruthy();
+    const syncs = world.calls.filter((call) => call.path === `/orders/${ID}/payment-sync` && call.method === "POST");
+    expect(syncs.length).toBeGreaterThan(0);
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+  });
+
+  it("a payment-sync error does not stop the order read from showing the failed state", async () => {
+    world.script = (n) => (n === 1 ? PENDING : FAILED);
+    world.syncResult = "unavailable";
+    mockOpenAuth.mockResolvedValue(returnedWith("failed"));
+    await openReady();
+    world.syncError = new ApiError(502, "payment_gateway_error", "The payment service did not answer");
+    await tapPay();
+    expect(await screen.findByText("The payment did not go through")).toBeTruthy();
   });
 });
 

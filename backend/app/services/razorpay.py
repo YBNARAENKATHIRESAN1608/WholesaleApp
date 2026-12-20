@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import re
 from decimal import Decimal
 from typing import Protocol
 
@@ -19,6 +20,8 @@ from app.core.config import Settings
 
 ORDERS_URL = "https://api.razorpay.com/v1/orders"
 ORDERS_TEMPLATE = "/v1/orders"
+PAYMENTS_TEMPLATE = "/v1/orders/{order_id}/payments"
+ORDER_ID_RE = re.compile(r"^order_[A-Za-z0-9]{6,40}$")
 TIMEOUT_SECONDS = 10
 
 
@@ -34,6 +37,11 @@ class RazorpayGateway(Protocol):
     ) -> dict:
         """Create a Razorpay order. The result holds at least ``id``, ``amount``, ``currency``
         and ``status``."""
+        ...
+
+    def order_payments(self, razorpay_order_id: str) -> list[dict]:
+        """Every payment attempt Razorpay holds for the order, newest first. Each item is a dict
+        with at least ``id``, ``status``, ``amount`` and ``currency``."""
         ...
 
 
@@ -74,6 +82,35 @@ class HttpRazorpay:
         except ValueError:
             raise RazorpayError(f"POST {ORDERS_TEMPLATE} returned an unexpected body") from None
         return body
+
+    def order_payments(self, razorpay_order_id: str) -> list[dict]:
+        """``GET https://api.razorpay.com/v1/orders/{id}/payments`` with HTTP basic auth."""
+        if not isinstance(razorpay_order_id, str) or not ORDER_ID_RE.fullmatch(
+            razorpay_order_id
+        ):
+            raise RazorpayError(f"GET {PAYMENTS_TEMPLATE} refused a malformed order id")
+        try:
+            response = self._client.get(
+                f"{ORDERS_URL}/{razorpay_order_id}/payments",
+                auth=(self.key_id, self._key_secret),
+                timeout=TIMEOUT_SECONDS,
+            )
+        except httpx.HTTPError as exc:
+            raise RazorpayError(
+                f"GET {PAYMENTS_TEMPLATE} failed: {type(exc).__name__}"
+            ) from None
+        if not response.is_success:
+            raise RazorpayError(
+                f"GET {PAYMENTS_TEMPLATE} failed with HTTP {response.status_code}"
+            )
+        try:
+            body = response.json()
+            items = body.get("items") if isinstance(body, dict) else None
+            if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+                raise ValueError
+        except ValueError:
+            raise RazorpayError(f"GET {PAYMENTS_TEMPLATE} returned an unexpected body") from None
+        return items
 
 
 def build_razorpay(

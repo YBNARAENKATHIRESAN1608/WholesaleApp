@@ -170,6 +170,20 @@ export interface PaymentSessionOut {
   expires_at: string;
 }
 
+export interface PaymentSyncOut {
+  /** "paid", "failed", "already_failed", "none" (nothing new at Razorpay), "unavailable" ... */
+  result: string;
+}
+
+/**
+ * POST /orders/{id}/payment-sync. While the Payment screen checks a payment it asks the server to
+ * look at Razorpay directly, so a webhook that is slow or missing cannot leave the screen waiting.
+ * The server writes only what Razorpay's own answer proves.
+ */
+export function syncPayment(orderId: string): Promise<PaymentSyncOut> {
+  return apiJson<PaymentSyncOut>(`/orders/${encodeURIComponent(orderId)}/payment-sync`, { method: "POST" });
+}
+
 /**
  * POST /orders/{id}/payment-session. Only the return address is sent; the server prices and validates
  * everything (D-01). Callers read `ApiError.code`: payments_not_configured (503), not_payable (409),

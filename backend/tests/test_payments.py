@@ -7,6 +7,7 @@ subtotal 4680.00, GST 234.00 (120.00 + 114.00), total 4914.00.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
 import json
@@ -16,6 +17,7 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 
+import httpx
 import pytest
 from sqlalchemy import func, select
 from sqlalchemy.exc import OperationalError
@@ -38,6 +40,7 @@ from app.models import Profile as ProfileModel
 from app.services import numbering, payments
 from app.services.catalogue import now_utc
 from app.services.invoices import format_invoice_no
+from app.services.razorpay import HttpRazorpay, RazorpayError
 from tests import dbutil
 from tests.conftest import TEST_RAZORPAY_KEY_ID, TEST_RAZORPAY_KEY_SECRET, TEST_WEBHOOK_SECRET
 from tests.fakes import FakeRazorpay
@@ -1018,3 +1021,200 @@ def test_an_order_cancelled_during_the_razorpay_call_is_not_given_a_payment(
         assert db.scalars(
             select(PaymentSession).where(PaymentSession.order_id == order_id)
         ).all() == []
+
+
+# ---- asking Razorpay directly: the backstop for a webhook that never arrived --------------------
+
+
+def failed_attempt(payment_id: str = "pay_FAILED01", **overrides) -> dict:
+    attempt = {
+        "id": payment_id,
+        "status": "failed",
+        "amount": TOTAL_PAISE,
+        "currency": "INR",
+        "error_description": "Payment failed",
+    }
+    attempt.update(overrides)
+    return attempt
+
+
+def captured_attempt(payment_id: str = "pay_TEST0001", **overrides) -> dict:
+    attempt = {
+        "id": payment_id,
+        "status": "captured",
+        "amount": TOTAL_PAISE,
+        "currency": "INR",
+    }
+    attempt.update(overrides)
+    return attempt
+
+
+def sync(db_client, headers, order):
+    return db_client.post(f"/orders/{order.id}/payment-sync", headers=headers)
+
+
+def test_a_failed_payment_is_recorded_by_the_sync_when_no_webhook_arrived(
+    db_client, db_app, db_session, member_headers, started
+):
+    member, order, razorpay_order_id = started
+    db_app.state.razorpay.attempts = [failed_attempt()]
+
+    response = sync(db_client, member_headers(member), order)
+
+    assert response.status_code == 200
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.json() == {"result": "failed"}
+    assert db_app.state.razorpay.payments_asked == [razorpay_order_id]
+    db_session.refresh(order)
+    assert order.payment_status == "failed"
+    assert order.status == "placed"
+    payment = payment_of(db_session, order)
+    assert payment.status == "failed"
+    assert payment.attempts == 1
+    assert payment.failure_reason == "Payment failed"
+    assert audit_actions(db_session, "payment.failed") == 1
+    # The member's own order read now says failed, and the order can still be paid.
+    body = db_client.get(f"/orders/{order.id}", headers=member_headers(member)).json()
+    assert (body["payment_state"], body["can_pay"]) == ("failed", True)
+
+    # Asking again counts nothing twice.
+    assert sync(db_client, member_headers(member), order).json() == {
+        "result": "already_failed"
+    }
+    assert payment_of(db_session, order).attempts == 1
+    assert audit_actions(db_session, "payment.failed") == 1
+
+
+def test_a_captured_payment_is_recorded_by_the_sync_and_issues_the_invoice(
+    db_client, db_app, db_session, member_headers, started
+):
+    member, order, razorpay_order_id = started
+    db_app.state.razorpay.attempts = [captured_attempt(), failed_attempt()]
+
+    response = sync(db_client, member_headers(member), order)
+
+    assert response.json() == {"result": "paid"}
+    db_session.refresh(order)
+    assert order.payment_status == "paid"
+    assert payment_of(db_session, order).status == "paid"
+    assert count(db_session, Invoice) == 1
+    assert audit_actions(db_session, "payment.paid") == 1
+
+    # Once settled, Razorpay is not asked again and nothing is counted twice.
+    assert sync(db_client, member_headers(member), order).json() == {
+        "result": "already_paid"
+    }
+    assert db_app.state.razorpay.payments_asked == [razorpay_order_id]
+    assert count(db_session, Invoice) == 1
+
+
+def test_a_captured_payment_with_the_wrong_amount_never_pays_the_order(
+    db_client, db_app, db_session, member_headers, started
+):
+    member, order, _ = started
+    db_app.state.razorpay.attempts = [captured_attempt(amount=TOTAL_PAISE - 100)]
+
+    assert sync(db_client, member_headers(member), order).json() == {"result": "ignored"}
+    db_session.refresh(order)
+    assert order.payment_status == "pending"
+    assert count(db_session, Invoice) == 0
+    assert audit_actions(db_session, "payment.amount_mismatch") == 1
+
+
+def test_a_captured_payment_without_its_amount_is_not_trusted(
+    db_client, db_app, db_session, member_headers, started
+):
+    member, order, _ = started
+    db_app.state.razorpay.attempts = [captured_attempt(amount=None)]
+
+    assert sync(db_client, member_headers(member), order).json() == {"result": "ignored"}
+    db_session.refresh(order)
+    assert order.payment_status == "pending"
+    assert count(db_session, Invoice) == 0
+
+
+def test_another_members_order_cannot_be_synced(
+    db_client, db_app, member_headers, make_member, started
+):
+    _, order, _ = started
+    other = make_member()
+
+    response = sync(db_client, member_headers(other), order)
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "not_found"
+    assert db_app.state.razorpay.payments_asked == []
+
+
+def test_a_razorpay_error_leaves_the_order_unchanged(
+    db_client, db_app, db_session, member_headers, started
+):
+    member, order, _ = started
+    db_app.state.razorpay.fail_reads = True
+
+    response = sync(db_client, member_headers(member), order)
+
+    assert response.status_code == 200
+    assert response.json() == {"result": "unavailable"}
+    db_session.refresh(order)
+    assert order.payment_status == "pending"
+    assert count(db_session, Invoice) == 0
+
+
+def test_the_http_gateway_reads_the_orders_payments_with_basic_auth():
+    seen: dict[str, str] = {}
+
+    def handler(request):
+        seen["method"] = request.method
+        seen["url"] = str(request.url)
+        seen["auth"] = request.headers.get("authorization", "")
+        return httpx.Response(
+            200, json={"entity": "collection", "count": 1, "items": [failed_attempt()]}
+        )
+
+    gateway = HttpRazorpay(
+        "rzp_test_fake123",
+        "key-secret-value",
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+
+    assert gateway.order_payments("order_FAKE0001") == [failed_attempt()]
+    assert seen["method"] == "GET"
+    assert seen["url"] == "https://api.razorpay.com/v1/orders/order_FAKE0001/payments"
+    expected = base64.b64encode(b"rzp_test_fake123:key-secret-value").decode()
+    assert seen["auth"] == f"Basic {expected}"
+
+
+def test_the_http_gateway_refuses_a_malformed_order_id_without_calling_razorpay():
+    def handler(request):
+        raise AssertionError("Razorpay must not be called")
+
+    gateway = HttpRazorpay(
+        "rzp_test_fake123",
+        "key-secret-value",
+        client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+
+    with pytest.raises(RazorpayError):
+        gateway.order_payments("../orders/evil")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(500),
+        httpx.Response(200, text="not json"),
+        httpx.Response(200, json={"items": "nope"}),
+        httpx.Response(200, json={"items": ["not a dict"]}),
+    ],
+)
+def test_the_http_gateway_refuses_bad_answers(answer):
+    gateway = HttpRazorpay(
+        "rzp_test_fake123",
+        "key-secret-value",
+        client=httpx.Client(transport=httpx.MockTransport(lambda request: answer)),
+    )
+
+    with pytest.raises(RazorpayError):
+        gateway.order_payments("order_FAKE0001")
+
