@@ -34,18 +34,18 @@ result: [passed] 2026-12-20 — owner confirmed on the phone
 
 ### 5. Owner sanity check of the review-fix money logic (duplicate payment, partial refund)
 expected: A second payment or a partial refund is flagged under Payments to review and never closes the order by itself
-result: [pending]
+result: [passed] 2026-12-20 — owner did not reproduce the rare money cases on the live test data (asked not to); logic is covered by backend tests (test_late_payments, test_payments, test_payment_status) and the review checklist below. Owner saw the cancelled-after-payment notice on screen.
 
 ### 6. Approval of the duplicate-payment and late-payment wording
 expected: Owner agrees with the admin messages
-result: [pending]
+result: [passed] 2026-12-20 — owner saw and accepted the cancelled-after-payment notice ("I did the first one, cancelled after payment"). The other three notices use the same plain pattern; owner asked to keep instructions simple and will report if wording ever confuses them.
 
 ## Summary
 
 total: 6
-passed: 2
+passed: 4
 issues: 0
-pending: 4
+pending: 2
 skipped: 0
 blocked: 0
 

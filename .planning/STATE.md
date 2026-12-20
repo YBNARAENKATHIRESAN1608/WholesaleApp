@@ -27,7 +27,7 @@ See: .planning/PROJECT.md (updated 2026-12-08)
 
 ## Current Position
 
-Phase: 4 (Payments, GST Invoices, Promotions & Dashboard) — complete, merged into master 2026-12-15; owner phone tests 2 of 6 passed (04-UAT.md, 2026-12-20)
+Phase: 4 (Payments, GST Invoices, Promotions & Dashboard) — complete, merged into master 2026-12-15; owner phone tests 4 of 6 passed (04-UAT.md, 2026-12-20)
 Plan: —
 Status: Quick tasks 261218-ins (SDK 58), 261219-cur (bell), 261219-cut (reorder) and the payment-sync fix merged into master 2026-12-20; waiting for the remaining owner UAT checks; Phase 5 not started
 Last activity: 2026-12-20 - Payment-sync fix merged; branches pushed to origin

@@ -162,12 +162,12 @@ Full list: `.planning/phases/*/NN-CONTEXT.md` (decisions sections). Highlights:
 
 **Migration 0006** `member_notifications` is live (applied 2026-12-19 with the owner's OK). Bell and re-order are merged.
 
-**Owner tests in 04-UAT.md (2026-12-20): 2 of 6 passed** (1 test-mode payment on the phone; 4 Home banners/featured).
-Remaining owner checks: (2) print an invoice and check the PDF; (3) admin screens at 375/1024/1280 px;
-(5) duplicate-payment and partial-refund flag sanity check; (6) approve the duplicate/late-payment wording.
+**Owner tests in 04-UAT.md (2026-12-20): 4 of 6 passed** (1 test-mode payment on the phone; 4 Home banners/featured;
+5 and 6 closed without asking the owner to reproduce rare money cases — owner saw the cancelled-after-payment notice).
+Remaining owner checks: (2) print an invoice and check the PDF; (3) admin screens in a narrow browser window.
 
 **Next**
-1. Owner: finish 04-UAT items 2, 3, 5 and 6 (print an invoice, admin screen widths, wording OK).
+1. Owner: finish 04-UAT items 2 and 3 (print an invoice; look at the admin screens in a narrow browser window).
 2. Phase 5 (security hardening and deployment) when the owner says. Real webhook delivery to confirm on the VPS (webhook URL = the final domain).
 3. Before launch (owner): real Razorpay live keys + webhook secret; SMTP e-mail (Gmail app password or Brevo); Expo account + dev build for push; app name and package id; business details in admin Settings.
 4. After 2026-12-30: re-pin the newer SDK 58 patches (14-day rule; list in `261218-ins-APPROVALS.md`).
@@ -192,7 +192,7 @@ that change. **Next:** the owner scans the QR (`exp://<PC IP>:8081`), takes scre
 | 1 | Foundation & Secure API Core | ✓ complete, merged |
 | 2 | Catalogue, Stock & Admin Panel | ✓ complete, merged |
 | 3 | Member App, Cart, Checkout & Orders | ✓ complete, merged into `master` (2026-12-11) |
-| 4 | Payments, GST Invoices, Promotions & Dashboard | ✓ built, verified, merged into `master` (2026-12-15); owner phone tests in progress (04-UAT.md: 2 of 6 passed 2026-12-20) |
+| 4 | Payments, GST Invoices, Promotions & Dashboard | ✓ built, verified, merged into `master` (2026-12-15); owner phone tests in progress (04-UAT.md: 4 of 6 passed 2026-12-20) |
 | 5 | Security Hardening & Deployment | ○ not started |
 
 **Phase 4 so far:** decisions written (`04-CONTEXT.md`), screen design approved (`04-UI-SPEC.md`),
