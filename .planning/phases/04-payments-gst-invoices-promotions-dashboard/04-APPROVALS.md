@@ -81,3 +81,9 @@ Target folder: `backend/app/assets/fonts/`.
 | playwright / playwright-core (its dependencies) | 1.66.0-alpha-2026-11-18 | 2026-11-18 | same | OSV: no known issues |
 
 Reason: the owner asked (2026-12-11) to install https://github.com/microsoft/playwright-cli (Microsoft, Apache-2.0) and use it to test the admin website. 0.1.26 (published 2026-12-10) was skipped by the 14-day rule.
+
+Update 2026-12-22: the owner asked for the latest version. Global @playwright/cli is now 0.1.27 (exact, published 2026-12-17, 5 days old: owner-requested exception to the 14-day rule), with playwright / playwright-core 1.67.0-alpha-2026-12-17, installed with --ignore-scripts. Dev machine only, not in any project manifest. Claude Code skill added in `.claude/skills/playwright-cli/`.
+
+Update 2026-12-22: the owner asked for the official Chrome DevTools integration. Claude Code plugin chrome-devtools-mcp@chrome-devtools-plugins 1.17.0 (Google ChromeDevTools, user scope) and global npm chrome-devtools-mcp 1.17.0 (exact, --ignore-scripts; published 2026-12-17; owner-requested exception if under 14 days). Dev machine only, not in any project manifest.
+
+Update 2026-12-22: the owner asked to resolve the mobile `npm audit` warnings (17 high, 19 moderate). `mobile/package.json` now has exact `overrides` for indirect build/test packages; no direct dependency changed. All were published 14+ days earlier: parse5 8.1.1 (2026-11-07), plist 5.1.2 (2026-11-19), glob 14.0.8 (2026-12-06, replaces glob 10 and 13), minimatch 11.0.10 (2026-11-30, replaces minimatch 9 and 10). They bring entities 9.0.0, path-scurry 3.0.3 and @isaacs/nonrecursive-glob-match 1.1.0. No install scripts. Result: 0 vulnerabilities. These are major versions beyond what their parents ask for, so re-check or remove the overrides at the next Expo/Jest update.
