@@ -34,6 +34,7 @@ export function Button({
   disabled,
   className,
   children,
+  onMouseDown,
   ...rest
 }: ButtonProps) {
   const classes = [
@@ -53,6 +54,13 @@ export function Button({
       className={classes}
       disabled={disabled || pending}
       aria-busy={pending || undefined}
+      onMouseDown={(event) => {
+        onMouseDown?.(event);
+        // Keep the focus in the field while Save is pressed. A blur would re-check the field and
+        // could remove its error line, moving this button from under the mouse so the click is lost.
+        // The form checks every field on submit anyway.
+        if (type === "submit") event.preventDefault();
+      }}
     >
       {pending ? <Spinner /> : icon ? <Icon name={icon} /> : null}
       {pending && pendingLabel ? pendingLabel : children}

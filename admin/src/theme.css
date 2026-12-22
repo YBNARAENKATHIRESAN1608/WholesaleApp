@@ -848,6 +848,8 @@ a {
 }
 
 .table-region {
+  /* Positioned, so hidden screen-reader text in a wide row scrolls here and not the whole page. */
+  position: relative;
   overflow-x: auto;
   background: var(--card);
   border: 1px solid var(--hairline);
