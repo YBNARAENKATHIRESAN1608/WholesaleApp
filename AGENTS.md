@@ -113,7 +113,19 @@ Full list: `.planning/phases/*/NN-CONTEXT.md` (decisions sections). Highlights:
 
 ## 6. Current status (update every session)
 
-**Last updated:** 2026-12-20
+**Last updated:** 2026-12-22
+
+### Latest: 2026-12-22 (read this first)
+
+- **Full test done by Claude; report: `docs/TEST_REPORT_CLAUDE_2026-12-22.md`.** Antigravity's earlier report: `docs/TEST_REPORT_2026-12-22.md` (its fixes are commit 4ef248e).
+- Result: backend 1,642 passed; admin and mobile pass (9 failures under low memory all passed on re-run); live `check_supabase.py` ALL CHECKS PASSED.
+- **Fixed at the owner's request, on branch `gsd/quick-261222-test-fixes` (not merged, not pushed):** Save ignoring the first click (543536c, shared `Button.tsx`); Audit log too wide on a phone (543536c, `.table-region`); mobile package warnings now 0 (d64ac72, `overrides` in `mobile/package.json`, reasons in `04-APPROVALS.md`). Checked in a real browser; admin 712/712, mobile 412/412.
+- Still open: the small items 4 to 7 in the report; owner to tap through the phone app once.
+- Not tested: the phone app on a screen (playwright-cli cannot open it), real e-mail, push.
+- Run the suites one after another, or few at a time: this PC runs low on memory and tests then time out.
+- Added since 2026-12-20 by others: customer thank-you + GST invoice e-mail and member e-mail field (a940359), `instructions.md` (1d4802e), Vercel files (1ac99e7, d5e98fc). The backend as built does not suit Vercel (files on local disk, background sweep, in-memory rate limits); the hosting choice is still open.
+- Tools set up: playwright-cli 0.1.27 (skill in `.claude/skills/playwright-cli`) and Chrome DevTools MCP 1.17.0; see `04-APPROVALS.md`.
+- Next: owner checks, then merge the branch into `master` and push.
 
 ### Work log: done / in progress / next (keep this list current while working)
 

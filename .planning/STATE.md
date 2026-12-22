@@ -4,10 +4,10 @@ current_phase: 4
 current_phase_name: Payments, GST Invoices, Promotions & Dashboard
 status: complete
 stopped_at: Phase 4 owner checks complete; Phase 5 not yet approved
-last_updated: "2026-12-20T17:30:00.000Z"
+last_updated: "2026-12-22T16:56:16.306Z"
 last_activity: 2026-12-20
 last_activity_desc: Owner payment phone test passed; quick branches merged into master
-state_head: cb2bfd264a08e4761d8a0fc67b90c79dcbdf4545
+state_head: d64ac72dd4134ea7371be75f02b3f5681f2f0285
 progress:
   total_phases: 5
   completed_phases: 3
@@ -188,6 +188,7 @@ None yet.
 | 261218-ins | Upgrade mobile app from Expo SDK 57 to SDK 58 (owner approved; Play Store Expo Go) | 2026-12-18 | 2b46a52 | [261218-ins-upgrade-mobile-app-from-expo-sdk-57-to-s](./quick/261218-ins-upgrade-mobile-app-from-expo-sdk-57-to-s/) |
 | 261219-cur | Member notification bell with in-app inbox (owner requested; migration 0006 live 2026-12-19) | 2026-12-19 | cb2bfd2 | [261219-cur-member-notification-bell-with-in-app-inb](./quick/261219-cur-member-notification-bell-with-in-app-inb/) |
 | 261219-cut | Reorder on My orders rows; short-stock lines added as reduced (owner requested) | 2026-12-19 | 6a41166 | [261219-cut-re-order-button-copies-a-past-order-into](./quick/261219-cut-re-order-button-copies-a-past-order-into/) |
+| 4 | Fix lost first Save click, audit log phone overflow, and mobile npm audit warnings (owner requested) | 2026-12-22 | d64ac72 | — |
 
 ## Deferred Items
 

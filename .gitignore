@@ -27,3 +27,5 @@ backend/.local_auth/
 # Local tooling: assistant wiki and downloaded tools (cloudflared.exe etc.), never committed
 .qoder/
 tools/
+# Playwright CLI output (may contain credentials)
+.playwright-cli/
