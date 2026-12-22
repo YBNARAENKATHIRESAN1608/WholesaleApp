@@ -126,7 +126,7 @@ Full list: `.planning/phases/*/NN-CONTEXT.md` (decisions sections). Highlights:
 - Added since 2026-12-20 by others: customer thank-you + GST invoice e-mail and member e-mail field (a940359), `instructions.md` (1d4802e), Vercel files (1ac99e7, d5e98fc). The backend as built does not suit Vercel (files on local disk, background sweep, in-memory rate limits); the hosting choice is still open.
 - Tools set up: playwright-cli 0.1.27 (skill in `.claude/skills/playwright-cli`) and Chrome DevTools MCP 1.17.0; see `04-APPROVALS.md`.
 - **Second full test with Chrome DevTools MCP, after the merge: all pass** (backend 1,642, admin 712, mobile 412). See section 7 of the report.
-- **No-internet problems (report items 8 and 9) fixed:** 2f07b18 on branch `gsd/quick-261222-offline-messages`, new `admin/src/lib/queryClient.ts`; admin 714/714 on the second full run (`BannersTab.test.tsx` fails now and then under load; use `--maxWorkers=2`). Next: merge into `master` and push when the owner says.
+- **No-internet problems (report items 8 and 9) fixed:** 2f07b18 merged into `master` and pushed 2026-12-22, new `admin/src/lib/queryClient.ts`; admin 714/714 on the second full run (`BannersTab.test.tsx` fails now and then under load; use `--maxWorkers=2`). Next: owner taps through the phone app once; then the owner decides on hosting and Phase 5.
 
 ### Work log: done / in progress / next (keep this list current while working)
 
