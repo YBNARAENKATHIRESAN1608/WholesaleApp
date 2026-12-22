@@ -122,3 +122,15 @@ No application code was changed in this round.
 Likely cause of both: React Query pauses requests while the browser is offline. Likely fix: `networkMode: "always"` as the default in `admin/src/main.tsx`, so the usual "Cannot reach the server" message appears. Not tried.
 
 **Still not tested:** the phone app on a real screen, real Supabase sign-in, real Razorpay, e-mail and push.
+
+## 8. Offline problems 8 and 9 fixed (owner's request, 2026-12-22)
+
+Commit 2f07b18 on branch `gsd/quick-261222-offline-messages`. New `admin/src/lib/queryClient.ts` lets requests fail
+while offline instead of being paused, does not retry while offline, and still reloads lists when back online.
+
+- New `queryClient.test.tsx`: both tests failed before, pass after.
+- Real browser with the internet switched off: order status, mark paid, accept request and reject request all show
+  "Cannot reach the server" in under 0.1 s and unlock the buttons. Nothing is sent by itself later; pressing again works.
+- Audit log, Orders and Members filters say the list could not load, then reload by themselves when back online.
+- An open order page stays open when the internet drops.
+- Full admin run: 714/714, lint, typecheck, build and secret scan clean. Backend and phone app unchanged.
