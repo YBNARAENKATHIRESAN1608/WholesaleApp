@@ -87,3 +87,38 @@ Branch `gsd/quick-261222-test-fixes`; not merged.
 
 Full runs afterwards: admin 712/712, mobile 412/412. Backend unchanged.
 An earlier admin run had one failure in `AuditLogPage.test.tsx`; it passed 6 of 6 repeats (with and without the change) and in the final full run.
+
+## 7. Second full test, with Chrome DevTools MCP (2026-12-22, after the merge)
+
+Code: `master` at `37de0eb` (fixes merged and pushed). Same kind of throwaway sandbox; live records not touched.
+No application code was changed in this round.
+
+**Result:** everything passes. Two new low-level offline problems found (below).
+
+| Suite | Result |
+|---|---|
+| Backend | 1,642 passed, ruff clean |
+| Admin | 712/712, typecheck and lint clean, `npm audit` 0 |
+| Mobile | 412/412, typecheck and lint clean, `npm audit` 0 |
+| Live `check_supabase.py` | ALL CHECKS PASSED |
+
+**In Chrome DevTools**
+- The Save fix holds with real clicks: Change password and Add member each saved on one click after a typo.
+- Audit log at 375px with 25 rows, phone emulation: page 0px too wide; only the table scrolls.
+- 15 screens at 1280, 1024 and 375px: none too wide, no error messages, no unlabelled controls.
+- Lighthouse, login (mobile) and dashboard: Accessibility 100, Best Practices 100. SEO is low on purpose (`robots.txt` blocks search engines).
+- Jobs not covered in the first round now pass: credit order marked paid (invoice created), request rejected (reason required), banner deleted, featured product added, CSV import that changed a price. These were clicked by script inside the page.
+- Order, payment, stock and privacy checks repeated: same results as section 3. No server 500 errors.
+- Console: no errors apart from expected ones (403 before the first password change; the offline test).
+- Finished build, slow 4G and a 4x slower processor: login appears in 3.6 s (one run). On the PC, development server: 1.1 s.
+
+**New problems (not fixed; owner to decide)**
+
+| # | Level | Problem | Evidence and likely fix |
+|---|---|---|---|
+| 8 | Low | With no internet, **Confirm order stays on "Saving…"** with both buttons locked and no message. It completes by itself when the internet returns. | Reproduced on Confirm order. The same method (`useMutation`) is used in 4 places: order status, payment marking, accept request, reject request; only the first was tried. Saving a category offline shows a proper message. |
+| 9 | Low | With no internet, changing a list filter keeps showing the old rows with no message. Corrects itself when the internet returns. | Reproduced on Audit log; Orders and Members use the same `keepPreviousData` setting but were not tried. |
+
+Likely cause of both: React Query pauses requests while the browser is offline. Likely fix: `networkMode: "always"` as the default in `admin/src/main.tsx`, so the usual "Cannot reach the server" message appears. Not tried.
+
+**Still not tested:** the phone app on a real screen, real Supabase sign-in, real Razorpay, e-mail and push.
