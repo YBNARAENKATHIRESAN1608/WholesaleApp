@@ -1361,7 +1361,9 @@ textarea.input {
 
 .product-side {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-md);
+  min-width: 0;
 }
 
 .side-card[aria-disabled="true"] {

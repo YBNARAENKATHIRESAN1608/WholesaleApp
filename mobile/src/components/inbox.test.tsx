@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, within } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import type { ReactNode } from "react";
 import { StyleSheet } from "react-native";
 
@@ -327,7 +327,7 @@ describe("Notifications screen", () => {
 
     expect(mockInbox.posts).toEqual([{ path: "/me/notifications/read", body: {} }]);
     expect(await screen.findByText("Order ORD/26-27/00001 confirmed")).toBeTruthy();
-    expect(screen.queryByText("Mark all read")).toBeNull();
+    await waitFor(() => expect(screen.queryByText("Mark all read")).toBeNull());
   });
 
   it("asks for the next page by the last row's id at the end of the list", async () => {

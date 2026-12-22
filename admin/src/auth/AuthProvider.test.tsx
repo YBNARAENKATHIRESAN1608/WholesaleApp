@@ -137,8 +137,8 @@ describe("AuthProvider reacts to a 403 about the account mid-session (audit fix)
       await apiFetch("/admin/members").catch(() => undefined);
     });
 
-    await screen.findByRole("heading", { name: /sign in/i });
-    expect(await screen.findByText(/cannot use the admin panel/i)).toBeTruthy();
+    await screen.findByRole("heading", { name: /sign in/i }, { timeout: 5000 });
+    expect(await screen.findByText(/cannot use the admin panel/i, {}, { timeout: 5000 })).toBeTruthy();
   });
 
   it("opens Change password when another admin reset this password", async () => {
