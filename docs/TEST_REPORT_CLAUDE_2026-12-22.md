@@ -133,4 +133,4 @@ while offline instead of being paused, does not retry while offline, and still r
   "Cannot reach the server" in under 0.1 s and unlock the buttons. Nothing is sent by itself later; pressing again works.
 - Audit log, Orders and Members filters say the list could not load, then reload by themselves when back online.
 - An open order page stays open when the internet drops.
-- Full admin run: 714/714, lint, typecheck, build and secret scan clean. Backend and phone app unchanged.
+- Full admin run: first 713/714, then 714/714 on a repeat with 2 workers. The one failure (`BannersTab.test.tsx`, "shows every status") passed 3 of 3 alone and does not use the changed client. That file also slipped once in section 3, so it is timing-sensitive on this PC; the exact cause was not found. Lint, typecheck, build and secret scan clean. Backend and phone app unchanged.
